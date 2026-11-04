@@ -17,6 +17,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         import { createRoot } from "react-dom/client";
         import Modal from "./client/src/components/CustomerProductModal";
         const row = JSON.parse(new URLSearchParams(location.search).get("row") || "{}");
+        window.analytics=[];window.umami={track:(name,data)=>window.analytics.push({name,data})};
         createRoot(document.getElementById("root")).render(<Modal row={row}
           onSaved={() => { window.saved = true; }}
           onClose={() => { window.closed = true; }} />);
@@ -66,6 +67,10 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         await page.getByRole("button", { name: "الاستمرار في الحفظ" }).click();
       }
       await page.waitForFunction(() => window.saved === true);
+      const analytics = await page.evaluate(() => window.analytics);
+      assert.ok(analytics.some(e => e.name === "customer_product" && e.data.stage === "opened"));
+      assert.ok(analytics.some(e => e.name === "customer_product" && e.data.stage === "result" && e.data.outcome === "succeeded"));
+      assert.ok(analytics.every(e => !("customer_id" in e.data) && !("name" in e.data)));
     };
     for (const width of [390, 768, 1024]) {
       await open(width);

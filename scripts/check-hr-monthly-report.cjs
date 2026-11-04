@@ -38,6 +38,7 @@ const path = require("node:path");
         rows:rows.slice(0,count).map(r=>({nameAr:r.display_name_ar,nameEn:r.display_name,section:r.section_name,worked:'205 h 45 min',days:r.daysWorked,absent:r.absentDays,incomplete:r.incompleteDays,overtime:'14 h 10 min'}))});
       window.fixtureReady=true;
       window.printCalls=[];
+      window.analytics=[];window.umami={track:(name,data)=>window.analytics.push({name,data})};
       new MutationObserver(records=>records.forEach(record=>record.addedNodes.forEach(frame=>{
         if(frame.tagName==='IFRAME'&&frame.hasAttribute('data-hr-monthly-report'))frame.addEventListener('load',()=>{
           frame.contentWindow.print=()=>{window.printCalls.push({rows:frame.contentDocument.querySelectorAll('tbody tr').length,
@@ -175,6 +176,9 @@ const path = require("node:path");
       assert.equal(sheet.getCell("B2").value, "Modern Plastic Bag Factory"); assert.equal(sheet.getCell("B4").value.includes("2026-10"), true);
       assert.equal(sheet.getCell("A7").value, "موظف تجريبي 1\nEmployee 001");
       assert.equal(sheet.getCell("A86").value, "موظف تجريبي 80\nEmployee 080");
+      const reportEvents = await evaluate("window.analytics.filter(e=>e.name==='monthly_report')");
+      for (const format of ["print","pdf","excel"]) assert.ok(reportEvents.some(e=>e.data.format===format&&e.data.stage==="result"&&e.data.outcome==="ready"), `${format} handoff tracked`);
+      assert.ok(!JSON.stringify(reportEvents).includes("Employee"), "report employee names never enter analytics");
       // Missing branding must fail visibly and never produce a brandless report.
       assert.ok(await evaluate(`(async()=>{window.failBranding=true;try{await report.loadReportBranding('${en ? "en" : "ar"}');return false}catch{return true}finally{window.failBranding=false}})()`));
       console.log("PASS reports, pagination, PDF, Excel", width, en ? "en" : "ar");

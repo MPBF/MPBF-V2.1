@@ -8,6 +8,6 @@ export const hrApi = async <T,>(path: string, options: RequestInit = {}): Promis
     ...options,
   });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(translateError(body.message || "تعذر تنفيذ الطلب"));
+  if (!response.ok) throw Object.assign(new Error(translateError(body.message || "تعذر تنفيذ الطلب")), { status: response.status });
   return body as T;
 };

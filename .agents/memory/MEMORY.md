@@ -118,3 +118,4 @@
 - [Shared CSS cascade](shared-css-cascade.md) — identical rules can change behavior when moved; keep reduced-motion overrides after local animation shorthands in lazy components.
 - [Table width verification](table-column-width-verification.md) — compare rendered before/after widths in both languages; auto-layout widths can exceed declared CSS widths.
 - [Factory report branding](report-branding-policy.md) — every future report design in this project must include the factory logo and factory name.
+- [Workflow analytics privacy](workflow-analytics-privacy.md) — approved aggregate-only tracking; no identities, business content or raw errors; distinguish unconfirmed saves and print handoffs.
