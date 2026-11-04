@@ -26,6 +26,7 @@ const WebSocket=require("ws");
       const events=sessions.flatMap(s=>s.times.flatMap((time,i)=>time?[{...employee,id:s.id*10+i,user_id:7,session_id:s.id,
         shift_date:s.date,expected_minutes:s.expected,shift_id:'N',shift_name_ar:'وردية تجريبية',shift_name_en:'Test shift',
         action:actions[i],updated_at:'2026-10-20T00:00:00.000Z',occurred_at:(s.id===3&&i===3?'2026-10-19':s.date)+'T'+time+':00+03:00'}]:[]));
+      window.analytics=[];window.umami={track:(name,data)=>window.analytics.push({name,data})};
       window.calls=[];window.writes=[];window.failBulk=false;window.emptyAudit=false;window.failCalendar=false;window.fetch=async(path,options={})=>{
         if(options.method&&options.method!=='GET'){
           if(!/\\/attendance-corrections(?:\\/bulk)?$/.test(String(path)))throw Error('Unexpected write');
@@ -133,6 +134,12 @@ const WebSocket=require("ws");
       await evaluate("window.failBulk=false;document.querySelector('.hr-correction-modal footer button').click()");
       await wait("!document.querySelector('.hr-correction-modal')");
       assert.equal(await evaluate("document.querySelectorAll('.hr-audit-table tbody input:checked').length"),0,"success clears selection");
+      const analytics = await evaluate("window.analytics.filter(e=>e.name==='attendance_correction')");
+      assert.ok(analytics.some(e=>e.data.stage==="opened"&&e.data.mode==="single"));
+      assert.ok(analytics.some(e=>e.data.stage==="opened"&&e.data.mode==="bulk"&&e.data.record_count===2));
+      assert.ok(analytics.some(e=>e.data.stage==="result"&&e.data.error_category==="conflict"&&e.data.outcome==="rejected"));
+      assert.ok(analytics.some(e=>e.data.stage==="result"&&e.data.mode==="bulk"&&e.data.outcome==="succeeded"));
+      assert.ok(!JSON.stringify(analytics).includes("2026-10-19"),"attendance dates never enter analytics");
       const batch=await evaluate("window.writes[1].corrections");
       assert.equal(batch.length,2);
       assert.deepEqual(batch.map(e=>e.shift_date),["2026-10-19","2026-10-16"]);

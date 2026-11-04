@@ -6,6 +6,7 @@ import "./DataTransferAdmin.css";
 import DatabaseBackupsPanel from "./DatabaseBackupsPanel";
 import { clearableMappingColumns, exactMappingSuggestions, mappedNullColumns, writableMappingColumns } from "../../lib/data-transfer-mapping";
 import ImportRowRepair from "./ImportRowRepair";
+import { analyticsFailure, trackEvent } from "../../lib/analytics";
 
 type Props = { refreshToken?: number };
 type ErrorInfo = { message: string; detail: string };
@@ -320,6 +321,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
   const createPreview = async (mapping: TransferMapping) => {
     if(pendingApply.current)return;
     if (!file || !selectedFileTable || !targetTable) return;
+    const started = performance.now();
     setBusy("preview");
     setError(null);
     setNotice("");
@@ -332,8 +334,12 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
         method: "POST",
         body: JSON.stringify({ version: schema?.version, file: { receipt: file.receipt }, mappings: [mapping], confirmLocalIds: file.source === "external" && confirmLocalIds }),
       }) as TransferPreview;
+      trackEvent("data_import", { stage: "preview", outcome: "ready", record_count: result.rows.filter(row => row.status === "new").length, rejected_count: result.rows.filter(row => row.status === "invalid" || row.status === "conflict").length, skipped_count: result.skippedExisting ?? 0, duration_ms: performance.now() - started });
       setPreview(result);
-    } catch (e) { setError(localError(e, tr)); }
+    } catch (e) {
+      trackEvent("data_import", { stage: "preview", ...analyticsFailure(e), duration_ms: performance.now() - started });
+      setError(localError(e, tr));
+    }
     finally { setBusy(""); }
   };
 
@@ -377,6 +383,11 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
     const hasNew = preview.rows.some((row) => row.status === "new");
     if (hasNew && !confirmNew) return;
     if (preview.requiresAdminConfirmation && !confirmAdminGrants) return;
+    const started = performance.now();
+    const isImport = preview.kind === "import";
+    const context = { record_count: preview.rows.filter(row => row.status === "new").length, skipped_count: preview.skippedExisting ?? 0 };
+    if (isImport) trackEvent("data_import", { stage: "started", ...context });
+    let appliedSuccessfully = false;
     setBusy("apply");
     setError(null);
     const payload=pendingApply.current??{previewId:preview.id,approvals:approvalsPayload,confirmNew,confirmAdminGrants};
@@ -386,6 +397,8 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
         method: "POST",
         body: JSON.stringify(payload),
       }) as TransferApplyResult;
+      appliedSuccessfully = true;
+      if (isImport) trackEvent("data_import", { stage: "result", ...context, outcome: "succeeded", inserted_count: result.counts.inserted, rejected_count: result.counts.rejected ?? 0, duration_ms: performance.now() - started });
       if (preview.kind === "import") setLastImport(result);
       setNotice(tr("اكتمل النقل بنجاح", "Transfer completed successfully"));
       pendingApply.current=null;setUncertain(false);
@@ -401,6 +414,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
       importTargetRef.current = "";
       await loadData();
     } catch (e) {
+      if (isImport && !appliedSuccessfully) trackEvent("data_import", { stage: "result", ...context, ...analyticsFailure(e), duration_ms: performance.now() - started });
       setError(localError(e,tr));
       if(e instanceof TransferRequestError && [400,401,403,404,409,410,422].includes(e.status)){
         pendingApply.current=null;setUncertain(false);
@@ -411,14 +425,19 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
 
   const correctRow = async (row: TransferPreviewRow, values: TransferRow) => {
     if (!preview || pendingApply.current) return;
+    const started = performance.now();
     setBusy("correct"); setError(null);
     try {
       const next = await api(`/data-transfer/previews/${encodeURIComponent(preview.id)}/correct`, {
         method: "POST", body: JSON.stringify({ index: row.index, values }),
       }) as TransferPreview;
+      trackEvent("data_import", { stage: "repair", outcome: "ready", record_count: 1, rejected_count: next.rows.filter(row => row.status === "invalid" || row.status === "conflict").length, duration_ms: performance.now() - started });
       setPreview(next); setEditingRow(null); setApprovals({}); setConfirmNew(false); setConfirmAdminGrants(false);
       setNotice(tr("تمت إعادة التحقق من بيانات الاستيراد. راجع الحالة الجديدة قبل التأكيد.", "Import data was revalidated. Review the new status before confirming."));
-    } catch (e) { setError(localError(e, tr)); }
+    } catch (e) {
+      trackEvent("data_import", { stage: "repair", ...analyticsFailure(e), record_count: 1, duration_ms: performance.now() - started });
+      setError(localError(e, tr));
+    }
     finally { setBusy(""); }
   };
 

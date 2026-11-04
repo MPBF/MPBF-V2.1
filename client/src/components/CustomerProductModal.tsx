@@ -1,6 +1,7 @@
 import { localizedName, translate, translateError } from "../i18n";
 import { AlertCircle, Check, ChevronDown, CircleHelp, FileImage, LoaderCircle, Package, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type SyntheticEvent, type KeyboardEvent } from "react";
+import { analyticsFailure, trackEvent } from "../lib/analytics";
 
 import { PRINTING_CYLINDERS, customerProductFacingNotice, defaultPunching, deriveCustomerProductFields, isManualCuttingProduct, punchingOptions, type ProductInput } from "../../../shared/customer-product-fields";
 
@@ -87,6 +88,11 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
   const restoreCustomerFocus = useRef(false);
   const warningRef = useRef<HTMLDivElement>(null);
   const titleId = "customer-product-title";
+  const analyticsOpened = useRef(false);
+  useEffect(() => {
+    if (!analyticsOpened.current) trackEvent("customer_product", { stage: "opened", mode: row.id ? "edit" : "create" });
+    analyticsOpened.current = true;
+  }, [row.id]);
 
   useEffect(() => {
     live.current = true;
@@ -195,12 +201,14 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
     const file = event.target.files?.[0];
     if (!file) return;
     const token = ++fileTokens.current[side];
+    const started = performance.now();
+    trackEvent("artwork_colors", { stage: "started", side });
     setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: "" } }));
-    if (!imageTypes.has(file.type)) { setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: translate("نوع الملف غير مدعوم. استخدم PNG أو JPEG أو GIF أو WebP أو BMP أو AVIF.") } })); event.target.value = ""; return; }
-    if (file.size > 5 * 1024 * 1024) { setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: translate("حجم الصورة يتجاوز 5 ميغابايت.") } })); event.target.value = ""; return; }
+    if (!imageTypes.has(file.type)) { trackEvent("artwork_colors", { stage: "result", side, outcome: "rejected", error_category: "validation" }); setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: translate("نوع الملف غير مدعوم. استخدم PNG أو JPEG أو GIF أو WebP أو BMP أو AVIF.") } })); event.target.value = ""; return; }
+    if (file.size > 5 * 1024 * 1024) { trackEvent("artwork_colors", { stage: "result", side, outcome: "rejected", error_category: "validation" }); setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: translate("حجم الصورة يتجاوز 5 ميغابايت.") } })); event.target.value = ""; return; }
     setImageStatus((prev) => ({ ...prev, [side]: { loading: true, error: "" } }));
     const reader = new FileReader();
-    reader.onerror = () => { if (live.current && fileTokens.current[side] === token) setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: translate("تعذر قراءة الملف. أعد المحاولة.") } })); };
+    reader.onerror = () => { if (live.current && fileTokens.current[side] === token) { trackEvent("artwork_colors", { stage: "result", side, outcome: "not_confirmed", error_category: "unknown", duration_ms: performance.now() - started }); setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: translate("تعذر قراءة الملف. أعد المحاولة.") } })); } };
     reader.onload = async () => {
       if (!live.current || fileTokens.current[side] !== token || typeof reader.result !== "string") return;
       const source = reader.result;
@@ -208,6 +216,7 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
         const { preparePrintArtwork } = await import("../lib/print-color-extraction");
         const { image, colors } = await preparePrintArtwork(source);
         if (!live.current || fileTokens.current[side] !== token) return;
+        trackEvent("artwork_colors", { stage: "result", side, outcome: colors.length ? "succeeded" : "no_colors", color_count: colors.length, duration_ms: performance.now() - started });
         const key = side === "front" ? "front_print_colors" : "back_print_colors";
         setForm((prev) => ({ ...prev, [idField(side)]: image, [key]: colors }));
         setImageStatus((prev) => ({ ...prev, [side]: {
@@ -216,6 +225,7 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
         } }));
       } catch {
         if (!live.current || fileTokens.current[side] !== token) return;
+        trackEvent("artwork_colors", { stage: "result", side, outcome: "not_confirmed", error_category: "unknown", duration_ms: performance.now() - started });
         // Keep the old palette and artwork together on failure; don't silently
         // attach a new image to unrelated ink colors.
         setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: translate("تعذر تحليل ألوان الصورة. أعد المحاولة بصورة صالحة.") } }));
@@ -242,24 +252,29 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
   const save = async (event: SyntheticEvent, confirmUnequalSides = false) => {
     event.preventDefault();
     if (saveLock.current) return;
+    const started = performance.now();
+    const context = { mode: row.id ? "edit" as const : "create" as const };
+    trackEvent("customer_product", { stage: "started", ...context });
+    const invalid = () => trackEvent("customer_product", { stage: "result", ...context, outcome: "rejected", error_category: "validation", duration_ms: performance.now() - started });
     setError("");
     setFacingWarning("");
-    if (loading || optionError) { setError(translate("حمّل خيارات النموذج بنجاح قبل الحفظ.")); return; }
+    if (loading || optionError) { invalid(); setError(translate("حمّل خيارات النموذج بنجاح قبل الحفظ.")); return; }
     const validation = validateCustomerProductForm(form, {
       customers: options.customers,
       items: options.items,
       categoryId: form.category_id,
       validateCuttingLength: manualCut || (initialEditCut.current && !userCutChanged),
     });
-    if (validation) { setError(translateError(validation)); return; }
-    if (!selectedCustomerValid) { setError(translate("اختر عميلاً صالحاً من القائمة.")); return; }
-    if (!itemValid) { setError(translate("الصنف المحفوظ لا يتبع التصنيف المحدد. اختر صنفاً متوافقاً أو امسح الصنف.")); return; }
-    if (imageStatus.front.loading || imageStatus.back.loading) { setError(translate("انتظر اكتمال قراءة الصور قبل الحفظ.")); return; }
+    if (validation) { invalid(); setError(translateError(validation)); return; }
+    if (!selectedCustomerValid) { invalid(); setError(translate("اختر عميلاً صالحاً من القائمة.")); return; }
+    if (!itemValid) { invalid(); setError(translate("الصنف المحفوظ لا يتبع التصنيف المحدد. اختر صنفاً متوافقاً أو امسح الصنف.")); return; }
+    if (imageStatus.front.loading || imageStatus.back.loading) { invalid(); setError(translate("انتظر اكتمال قراءة الصور قبل الحفظ.")); return; }
       const payload = buildCustomerProductPayload(form, {
       categoryName,
       preserveCuttingLength: initialEditCut.current && !userCutChanged,
     });
     if (payload.cutting_length_cm != null && (!Number.isInteger(payload.cutting_length_cm) || payload.cutting_length_cm <= 0)) {
+      invalid();
       setError(translate("طول القطع يجب أن يكون عدداً صحيحاً موجباً.")); return;
     }
     const facingNotice = customerProductFacingNotice(form);
@@ -268,6 +283,7 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
       return;
     }
     saveLock.current = true; setSaving(true);
+    let savedSuccessfully = false;
     try {
       const response = await fetch(`/api/customer-products${row.id ? `/${encodeURIComponent(String(row.id))}` : ""}`, {
         method: row.id ? "PUT" : "POST", credentials: "include",
@@ -277,7 +293,9 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
           : { ...payload, ...(row.__clone_source_id ? { clone_source_id: row.__clone_source_id } : {}) }),
       });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(translateError(body.message || "تعذر حفظ المنتج. تحقق من البيانات وحاول مجدداً."));
+      if (!response.ok) throw Object.assign(new Error(translateError(body.message || "تعذر حفظ المنتج. تحقق من البيانات وحاول مجدداً.")), { status: response.status });
+      savedSuccessfully = true;
+      trackEvent("customer_product", { stage: "result", ...context, outcome: "succeeded", duration_ms: performance.now() - started });
       if (onAddedToOrder) {
         const saved = body?.data ?? body;
         if (!saved || !Number.isInteger(Number(saved.id)) || Number(saved.id) <= 0 ||
@@ -288,7 +306,10 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
         return;
       }
       onSaved();
-    } catch (e) { setError((e as Error).message || "تعذر حفظ المنتج."); }
+    } catch (e) {
+      if (!savedSuccessfully) trackEvent("customer_product", { stage: "result", ...context, ...analyticsFailure(e), duration_ms: performance.now() - started });
+      setError((e as Error).message || "تعذر حفظ المنتج.");
+    }
     finally { saveLock.current = false; if (live.current) setSaving(false); }
   };
 

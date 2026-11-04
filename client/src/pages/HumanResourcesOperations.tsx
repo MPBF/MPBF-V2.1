@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 
 import i18n, { intlLocale, translate } from "../i18n";
 import { hrApi } from "../lib/hr-api";
+import { analyticsFailure, trackEvent } from "../lib/analytics";
 import { groupAttendanceEvents, type AttendanceAction, type AttendanceAuditGroup } from "../lib/hr-audit-grouping";
 import { auditWorkMinutes } from "../lib/hr-audit-hours";
 import { buildBulkCorrections } from "../lib/hr-bulk-correction";
@@ -153,6 +154,13 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
   const [calendarLeaves, setCalendarLeaves] = useState<AuditApprovedLeave[] | null>(null);
   const [openSessions, setOpenSessions] = useState<OpenSession[]>([]);
   const [correction, setCorrection] = useState<AttendanceCorrection | null>(null);
+  const correctionWasOpen = useRef(false);
+  useEffect(() => {
+    if (correction && !correctionWasOpen.current) {
+      trackEvent("attendance_correction", { stage: "opened", mode: correction.bulkGroups ? "bulk" : "single", record_count: correction.bulkGroups?.length ?? 1 });
+    }
+    correctionWasOpen.current = Boolean(correction);
+  }, [correction]);
   const [selectedAuditKeys, setSelectedAuditKeys] = useState<string[]>([]);
   const [bulkConfirmed, setBulkConfirmed] = useState(false);
   const [summary, setSummary] = useState<SummaryRow[]>([]);
@@ -232,17 +240,24 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
   const correctAttendance = async (event: FormEvent) => {
     event.preventDefault();
     if (!correction) return;
-    if (correction.duplicateActions.length) return;
-    if (correction.bulkGroups && (!bulkConfirmed || correctionRows.some((entry) => !isCompleteCorrectionTime(entry.occurred_at)))) return;
+    const started = performance.now();
+    const context = { mode: correction.bulkGroups ? "bulk" as const : "single" as const, record_count: correction.bulkGroups?.length ?? 1 };
+    trackEvent("attendance_correction", { stage: "started", ...context });
+    const invalid = () => trackEvent("attendance_correction", { stage: "result", ...context, outcome: "rejected", error_category: "validation", duration_ms: performance.now() - started });
+    if (correction.duplicateActions.length) { invalid(); return; }
+    if (correction.bulkGroups && (!bulkConfirmed || correctionRows.some((entry) => !isCompleteCorrectionTime(entry.occurred_at)))) { invalid(); return; }
     if (correctionRows.some((entry) => entry.occurred_at && !isCompleteCorrectionTime(entry.occurred_at))) {
+      invalid();
       setError(auditTranslate("أكمل اختيار الساعة والدقيقة لكل وقت تم تغييره.", "Choose both an hour and minute for every time you edit."));
       return;
     }
     if (Boolean(correction.breakStart.occurred_at) !== Boolean(correction.breakEnd.occurred_at)) {
+      invalid();
       setError(auditTranslate("يجب إدخال وقتي بدء الاستراحة وانتهائها معًا، أو تركهما فارغين.", "Enter both break times, or leave both blank."));
       return;
     }
     if (!correction.checkIn.occurred_at || !correction.checkOut.occurred_at) {
+      invalid();
       setError(auditTranslate("وقت الحضور ووقت الانصراف مطلوبان.", "Check-in and check-out times are required."));
       return;
     }
@@ -252,6 +267,7 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
         const times = Object.fromEntries(correctionRows.map((entry) => [entry.action, entry.occurred_at])) as Record<CorrectionAction, string>;
         const corrections = buildBulkCorrections(correction.bulkGroups, times);
         await hrApi("/attendance-corrections/bulk", { method: "POST", body: JSON.stringify({ corrections }) });
+        trackEvent("attendance_correction", { stage: "result", ...context, outcome: "succeeded", duration_ms: performance.now() - started });
         setCorrection(null); setSelectedAuditKeys([]);
         await load();
         setNotice(auditTranslate("تم تصحيح {{count}} سجلًا.", "Corrected {{count}} records.", { count: corrections.length }));
@@ -278,10 +294,14 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
           events: eventsPayload,
         }),
       });
+      trackEvent("attendance_correction", { stage: "result", ...context, outcome: "succeeded", duration_ms: performance.now() - started });
       setCorrection(null);
       setNotice(translate("تم حفظ تصحيح الحضور."));
       await load();
-    } catch (cause) { setError((cause as Error).message); }
+    } catch (cause) {
+      trackEvent("attendance_correction", { stage: "result", ...context, ...analyticsFailure(cause), duration_ms: performance.now() - started });
+      setError((cause as Error).message);
+    }
     finally { setBusy(""); }
   };
 
@@ -338,6 +358,9 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
     })),
   });
   const runReport = async (kind: "print" | "pdf" | "excel", rows = summary) => {
+    const started = performance.now();
+    const context = { format: kind, record_count: rows.length };
+    trackEvent("monthly_report", { stage: "started", ...context });
     setBusy(kind); setError("");
     try {
       const report = monthlyReport(rows);
@@ -345,7 +368,9 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
       if (kind === "print") await module.printMonthlyReport(report);
       else if (kind === "pdf") await module.downloadMonthlyPdf(report);
       else await module.downloadMonthlyExcel(report);
+      trackEvent("monthly_report", { stage: "result", ...context, outcome: "ready", duration_ms: performance.now() - started });
     } catch (cause) {
+      trackEvent("monthly_report", { stage: "result", ...context, ...analyticsFailure(cause), duration_ms: performance.now() - started });
       setError((cause as Error).message);
     } finally { setBusy(""); }
   };
