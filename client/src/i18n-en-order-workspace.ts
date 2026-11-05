@@ -1,5 +1,5 @@
 const orderWorkspaceEnglish: Record<string, string> = {
-  "تأكيد حذف الطلب نهائيًا؟ سيتم حذف جميع أوامر الإنتاج والرولات والاستلامات وحركات وأرصدة المخزون المرتبطة به. الاستلامات المشتركة ستحتفظ ببنود الطلبات الأخرى. لا يمكن التراجع عن هذا الحذف.": "Permanently delete this order? All its production orders, rolls, receipt items, stock movements and inventory balances will be deleted. Shared receipts will retain other orders' items. This deletion cannot be undone.",
+  "تأكيد حذف الطلب نهائيًا؟ سيتم حذف أوامر الإنتاج والرولات وسجلات الإنتاج وبنود الاستلام والتسليم وحركات وأرصدة المخزون وروابط استهلاك الخلطات التابعة له. ستبقى الخلطات وصرف خاماتها وبنود الطلبات الأخرى في السندات المشتركة. لا يمكن التراجع عن هذا الحذف.": "Permanently delete this order? Its production orders, rolls, production records, receipt and delivery items, stock movements, inventory balances and mix consumption links will be deleted. Mixes, their raw-material issues and other orders' items in shared vouchers will remain. This deletion cannot be undone.",
   "الكل": "All",
   "جديد": "New",
   "الإنتاج": "Production",
@@ -49,7 +49,7 @@ const orderWorkspaceEnglish: Record<string, string> = {
   "تحميل المزيد": "Load more",
   "حذف الطلبات المحددة": "Delete selected orders",
   "عدد الطلبات المحددة": "Number of selected orders",
-  "تأكيد حذف الطلبات المحددة نهائيًا؟ سيتم حذف جميع أوامر الإنتاج والرولات والاستلامات وحركات وأرصدة المخزون المرتبطة بها. الاستلامات المشتركة ستحتفظ ببنود الطلبات الأخرى. لا يمكن التراجع عن هذا الحذف. إذا تعذر حذف أي طلب فلن يُحذف أي منها.": "Permanently delete the selected orders? All their production orders, rolls, receipt items, stock movements and inventory balances will be deleted. Shared receipts will retain other orders' items. This deletion cannot be undone. If any order cannot be deleted, none will be deleted.",
+  "تأكيد حذف الطلبات المحددة نهائيًا؟ سيتم حذف أوامر الإنتاج والرولات وسجلات الإنتاج وبنود الاستلام والتسليم وحركات وأرصدة المخزون وروابط استهلاك الخلطات التابعة لها. ستبقى الخلطات وصرف خاماتها وبنود الطلبات الأخرى في السندات المشتركة. لا يمكن التراجع عن هذا الحذف. إذا تعذر حذف أي طلب فلن يُحذف أي منها.": "Permanently delete the selected orders? Their production orders, rolls, production records, receipt and delivery items, stock movements, inventory balances and mix consumption links will be deleted. Mixes, their raw-material issues and other orders' items in shared vouchers will remain. This deletion cannot be undone. If any order cannot be deleted, none will be deleted.",
 };
 
 export default orderWorkspaceEnglish;

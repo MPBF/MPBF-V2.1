@@ -103,6 +103,12 @@ describe("atomic order bulk deletion", () => {
     expect(statements[3]).toBe("LOCK PARENTS");
     expect(statements.filter((sql) => sql.startsWith("DELETE PARENT"))).toEqual(["DELETE PARENT 1", "DELETE PARENT 2"]);
     expect(statements.some((sql) => sql.includes("ri.production_order_id NOT IN"))).toBe(true);
+    expect(statements.some((sql) => sql.includes("di.production_order_id NOT IN"))).toBe(true);
+    for (const table of ["factory_delivery_movements", "factory_delivery_items", "factory_mix_allocations",
+      "factory_roll_mix_tracking", "factory_production_events"]) {
+      expect(statements.some((sql) => sql.includes(`DELETE FROM ${table}`))).toBe(true);
+    }
+    expect(statements.some((sql) => /DELETE FROM factory_(mixes|mix_items|raw_movements)\b/.test(sql))).toBe(false);
   });
   it("retains all parents and production when deletion fails after the first order", async () => {
     failOnSecond = true;

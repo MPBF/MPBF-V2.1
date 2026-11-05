@@ -54,3 +54,12 @@ restoration or changes to deduction and FIFO consumption.
 
 **How to apply:** preserve this boundary when extending audit navigation,
 reports, or exports; broader mix-history viewing is not correction-audit access.
+
+Deleting a customer order removes its roll-to-mix consumption links, not the
+mixes, ingredients or raw-material issues. Preserve other orders' consumption.
+
+**Why:** the user explicitly chose «حذف روابط الاستهلاك فقط» when extending
+order deletion to all dependent production and warehouse records.
+
+**How to apply:** apply this boundary to both single and bulk order deletion;
+never infer that deleting an order physically returned raw materials to stock.
