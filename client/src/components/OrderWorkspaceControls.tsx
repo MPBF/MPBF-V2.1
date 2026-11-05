@@ -77,7 +77,7 @@ export default function OrderWorkspaceControls(props: Props) {
   const remove = async () => {
     if (!props.canDelete || !props.onDelete || props.busy || overLimit || !selectedRows.length
       || selectedRows.length !== props.selected.length) return;
-    const warning = "تأكيد حذف الطلبات المحددة نهائيًا؟ سيتم حذف جميع أوامر الإنتاج والرولات والاستلامات وحركات وأرصدة المخزون المرتبطة بها. الاستلامات المشتركة ستحتفظ ببنود الطلبات الأخرى. لا يمكن التراجع عن هذا الحذف. إذا تعذر حذف أي طلب فلن يُحذف أي منها.";
+    const warning = "تأكيد حذف الطلبات المحددة نهائيًا؟ سيتم حذف أوامر الإنتاج والرولات وسجلات الإنتاج وبنود الاستلام والتسليم وحركات وأرصدة المخزون وروابط استهلاك الخلطات التابعة لها. ستبقى الخلطات وصرف خاماتها وبنود الطلبات الأخرى في السندات المشتركة. لا يمكن التراجع عن هذا الحذف. إذا تعذر حذف أي طلب فلن يُحذف أي منها.";
     if (!window.confirm(`${translate(warning)}\n\n${translate("عدد الطلبات المحددة")}: ${selectedRows.length}`)) return;
     await props.onDelete(selectedRows.map((row) => ({ id: row.id, expected_status: row.status })));
   };
