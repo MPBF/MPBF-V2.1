@@ -97,12 +97,6 @@ TWILIO_ALLOWED_NUMBERS = "+966550609050,+966539911985"
 PUBLIC_BASE_URL = "https://m.modplastic.com"
 TWILIO_ALLOWED_NUMBERS = "+966550609050,+966539911985"
 
-[[ports]]
-localPort = 5000
-
-[[ports]]
-localPort = 24678
-
 [postMerge]
 path = "scripts/post-merge.sh"
 timeoutMs = 300000
