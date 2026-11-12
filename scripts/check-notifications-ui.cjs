@@ -1,0 +1,136 @@
+// Production-built UI on a fixture-only server. Never accesses the app database,
+// real accounts, Meta, or actual API keys. All API writes are in-memory fixtures.
+const assert = require("node:assert/strict");
+const http = require("node:http");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const os = require("node:os");
+const { spawn, execFileSync } = require("node:child_process");
+const WebSocket = require("ws");
+
+(async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "notifications-ui-"));
+  const root = path.resolve("dist/public"), pending = new Map(), errors = [], calls = [];
+  const template = { id: 1, meta_id: "fixture", name: "employee_notice", language: "ar", status: "APPROVED",
+    category: "UTILITY", body: "Hello {{1}}.", parameter_count: 1, supported: true, unsupported_reason: null, synced_at: new Date().toISOString() };
+  const settings = { waba_id: "123", phone_number_id: "456", graph_version: "v23.0", enabled: false,
+    has_app_secret: true, has_verify_token: true, webhook_path: "/api/notifications/webhook" };
+  const logs = [{ id: 1, batch_id: "fixture", user_id: 2, recipient_name: "Fixture employee", phone: "966551234567",
+    template_name: template.name, language: "ar", body: "Hello fixture.", category: "administrative", status: "unknown",
+    error_code: "NETWORK_OUTCOME_UNKNOWN", retryable: false, attempts: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }];
+  let keys = [];
+  const json = (res, value, status = 200) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(value)); };
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, "http://fixture"), route = url.pathname;
+      if (route.startsWith("/api/")) {
+        calls.push(`${req.method} ${url.pathname}${url.search}`);
+        let raw = ""; for await (const chunk of req) raw += chunk;
+        const input = raw ? JSON.parse(raw) : {};
+        if (route === "/api/me") return json(res, { success: true, user: { id: 1, username: "fixture", display_name: "Fixture admin", display_name_ar: "مسؤول تجريبي", permissions: ["admin"], role_id: 10, role_name: "Administrator", must_change_password: false } });
+        if (route === "/api/public-branding") return json(res, {});
+        if (route === "/api/notifications/overview") return json(res, { counts: { unknown: 1 }, total: 1, opted_in_users: 1, approved_templates: 1, channels: { whatsapp: false, sms: false, internal: false } });
+        if (route === "/api/notifications/settings") return json(res, settings);
+        if (route === "/api/notifications/templates") return json(res, { rows: [template] });
+        if (route === "/api/notifications/sections") return json(res, { rows: [{ id: "S1", name: "Factory", name_ar: "المصنع" }] });
+        if (route === "/api/notifications/recipients") return json(res, { rows: [{ id: 2, name: "Fixture employee", name_ar: "موظف تجريبي", username: "fixture", phone: "0551234567", consented: true, section_id: "S1" }], total: 1 });
+        if (route === "/api/notifications/messages") return json(res, { rows: logs, total: 1 });
+        if (route === "/api/integrations/keys" && req.method === "POST") {
+          const key = { id: 1, name: input.name, prefix: "mpbf_fixture", scopes: input.scopes,
+            expires_at: input.expires_at, revoked_at: null, last_used_at: null, created_at: new Date().toISOString() };
+          keys.push(key); return json(res, { key, token: "mpbf_FIXTURE_ONLY_NOT_A_REAL_KEY" }, 201);
+        }
+        if (route === "/api/integrations/keys") return json(res, { rows: keys, scopes: ["users:read", "orders:read", "production:read"] });
+        if (route === "/api/integrations/connections" || route === "/api/integrations/audit") return json(res, { rows: [] });
+        if (route === "/api/integrations/docs") return json(res, { base_path: "/api/integration/v1", rate_limit: 120, endpoints: [{ path: "/users", scope: "users:read", description: "Read-only fixture" }] });
+        // The harness rejects every unexpected write instead of passing through.
+        if (req.method !== "GET") return json(res, { message: `Unexpected fixture write: ${route}` }, 400);
+        return json(res, []);
+      }
+      const file = route.startsWith("/assets/") ? path.join(root, route) : path.join(root, "index.html");
+      if (!file.startsWith(root + path.sep)) { res.writeHead(403); return res.end(); }
+      res.setHeader("Content-Type", file.endsWith(".js") ? "application/javascript" : file.endsWith(".css") ? "text/css" : "text/html");
+      res.end(await fs.readFile(file));
+    } catch { res.writeHead(500); res.end(); }
+  });
+  let chrome, ws, session, sequence = 0;
+  try {
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    chrome = spawn(execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(), ["--headless=new", "--no-sandbox",
+      "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${temp}/profile`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+    const address = await new Promise((resolve, reject) => {
+      let output = ""; const timer = setTimeout(() => reject(Error("Chromium startup timeout")), 20000);
+      chrome.stderr.on("data", chunk => { output += chunk; const match = output.match(/DevTools listening on (ws:\/\/\S+)/);
+        if (match) { clearTimeout(timer); resolve(match[1]); } });
+      chrome.on("error", reject);
+    });
+    ws = new WebSocket(address); await new Promise(resolve => ws.once("open", resolve));
+    const send = (method, params = {}, sid = session) => new Promise((resolve, reject) => {
+      const id = ++sequence; pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params, ...(sid ? { sessionId: sid } : {}) }));
+    });
+    ws.on("message", raw => {
+      const event = JSON.parse(String(raw));
+      if (event.id && pending.has(event.id)) {
+        const entry = pending.get(event.id); pending.delete(event.id);
+        event.error ? entry.reject(Error(event.error.message)) : entry.resolve(event.result);
+      } else if (event.method === "Runtime.exceptionThrown") errors.push(event.params.exceptionDetails.exception?.description);
+    });
+    const target = await send("Target.createTarget", { url: "about:blank" }, null);
+    session = (await send("Target.attachToTarget", { targetId: target.targetId, flatten: true }, null)).sessionId;
+    await send("Page.enable"); await send("Runtime.enable");
+    const evaluate = async expression => {
+      const result = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+      if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description);
+      return result.result.value;
+    };
+    const wait = async expression => {
+      for (let i = 0; i < 120; i++) {
+        if (await evaluate(expression)) return;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      throw Error(`UI wait timed out: ${expression}`);
+    };
+    const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    const input = (selector, value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    const open = async route => { await send("Page.navigate", { url: `${origin}${route}` }); };
+    await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 850, deviceScaleFactor: 1, mobile: false });
+    await open("/notifications"); await wait("!!document.querySelector('.notify-page') && document.body.innerText.includes('موظف تجريبي')");
+    assert.equal(await evaluate("document.body.innerText.includes('غير مفعّلة')"), true);
+    await fs.mkdir("generated-artifacts", { recursive: true });
+    await fs.writeFile("generated-artifacts/notifications-ui-desktop.png", Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+    await click("#notify-tab-logs"); await wait("!!document.querySelector('select[aria-label=\"تصفية حسب الحالة\"]')");
+    assert.equal(await evaluate("Array.from(document.querySelectorAll('.notify-log-row button')).some(b=>b.innerText.includes('إعادة'))"), false);
+    await evaluate("(()=>{const e=document.querySelector('select[aria-label=\"تصفية حسب الحالة\"]');e.value='unknown';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    await wait("document.querySelector('select[aria-label=\"تصفية حسب الحالة\"]').value==='unknown'");
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.ok(calls.some(call => call.includes("status=unknown")), "Status filtering must reach the server");
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(await evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"), true, "Notifications mobile overflow");
+    await fs.writeFile("generated-artifacts/notifications-ui-mobile.png", Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+    await open("/admin"); await wait("!!document.querySelector('#admin-tab-api-integrations')");
+    await click("#admin-tab-api-integrations"); await wait("!!document.querySelector('.integrations-page')");
+    assert.equal(await evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"), true, "Integrations mobile overflow");
+    const create = await evaluate("(()=>{const b=Array.from(document.querySelectorAll('button')).find(b=>b.innerText.includes('إنشاء مفتاح')); if(!b)return false;b.click();return true;})()");
+    assert.ok(create, "Key creation available");
+    await wait("!!document.querySelector('#api-key-name')");
+    await input("#api-key-name", "Fixture key");
+    const expirySelector = await evaluate("document.querySelector('input[type=\"datetime-local\"]')?.id || document.querySelector('input[type=\"date\"]')?.id");
+    await input(`#${expirySelector}`, new Date(Date.now() + 86400000).toISOString().slice(0, 16));
+    await evaluate("document.querySelector('input[type=\"checkbox\"]').click()");
+    await evaluate("document.querySelector('.integration-form').requestSubmit()");
+    await wait("document.body.innerText.includes('mpbf_FIXTURE_ONLY_NOT_A_REAL_KEY')");
+    assert.equal(await evaluate("Object.values(localStorage).some(v=>v.includes('mpbf_FIXTURE')) || Object.values(sessionStorage).some(v=>v.includes('mpbf_FIXTURE'))"), false);
+    const dismissed = await evaluate("(()=>{const b=document.querySelector('.integration-token button[aria-label]');if(!b)return false;b.click();return true;})()");
+    assert.ok(dismissed, "One-time key has explicit dismiss");
+    await wait("!document.body.innerText.includes('mpbf_FIXTURE_ONLY_NOT_A_REAL_KEY')");
+    assert.deepEqual(errors, [], "No runtime exceptions");
+    console.log("PASS fixture browser: WhatsApp disabled channels, status filtering, unknown-no-retry, mobile layouts, admin key creation, one-time key dismissal and no browser persistence. No real service called.");
+  } finally {
+    if (ws) ws.terminate(); if (chrome) chrome.kill();
+    await new Promise(resolve => server.close(resolve));
+    await fs.rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
