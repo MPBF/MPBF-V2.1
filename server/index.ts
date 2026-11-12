@@ -9,6 +9,7 @@ import { pool, sessionPool } from "./db";
 import api from "./routes";
 import { serveStatic, setupVite } from "./vite";
 import { createWhatsAppWebhook, startNotificationWorker } from "./notifications/delivery";
+import { startAttendanceNotificationWorker } from "./notifications/attendance";
 import type { Database } from "./integrations/common";
 
 const app = express();
@@ -96,7 +97,9 @@ async function start() {
     console.log(`Minimal ERP server listening on 0.0.0.0:${port}`);
   });
   const stopNotifications = startNotificationWorker(pool as unknown as Database);
+  const stopAttendanceNotifications = startAttendanceNotificationWorker(pool as unknown as Database);
   server.once("close", stopNotifications);
+  server.once("close", stopAttendanceNotifications);
 }
 
 void start().catch((error) => {

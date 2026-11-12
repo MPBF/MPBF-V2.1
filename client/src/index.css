@@ -104,9 +104,6 @@ tr:hover td { background:var(--theme-app-search-surface); }
 .order-production-list { display:grid; gap:6px; min-width:0; }
 .order-production-item { display:flex; align-items:center; flex-wrap:wrap; gap:3px 10px; padding:6px 0; border-bottom:1px solid var(--line); font-size:12px; white-space:normal; }
 .order-production-item:last-child { border-bottom:0; }
-.order-production-item strong { color:var(--teal-deep); direction:ltr; unicode-bidi:isolate; }
-.order-production-item span { overflow-wrap:anywhere; }
-.order-production-quantity { font-weight:700; color:var(--ink); }
 @media(max-width:700px){ .entity-card .card-line:has(.order-production-list){display:block}.entity-card .card-line b:has(.order-production-list){display:block;max-width:100%;white-space:normal;overflow:visible;margin-top:6px} }
 .empty { padding:55px 20px; text-align:center; color:var(--muted); } .empty strong { display:block;color:var(--ink);font-size:16px;margin-bottom:4px; }
 .error { background:var(--theme-app-tag-red-surface); color:var(--danger); padding:12px 15px; margin-bottom:15px; border:1px solid var(--theme-app-error-border); }

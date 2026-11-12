@@ -13,9 +13,22 @@ integration management, then approved implementing the deferred internal channel
 
 **How to apply:** keep unavailable channels clearly labeled. Do not interpret
 the center's presence as permission to activate attendance schedules, send
-credentials or send test messages to real users. Both attendance confirmations
-and reminders are requested, but their timing defaults and activation still
-need agreement.
+credentials or send test messages to real users. The user approved attendance
+confirmations after check-in and checkout, start reminders 30 minutes before
+the shift, and end reminders 15 minutes before its end, in Riyadh time.
+They explicitly chose preparation with automatic sending kept disabled.
+
+**Why:** the user confirmed these timings and declined immediate activation.
+**How to apply:** preserve disabled rollout and never treat approval of timing
+as approval to activate sending or contact a real test recipient.
+
+Optional attendance preparation must not interrupt ordinary WhatsApp sending
+before its separate schema migration has been approved and applied.
+
+**Why:** production schema changes are approved separately from this disabled
+rollout, so the existing channel must remain usable during that interval.
+**How to apply:** verify the ordinary queue against the pre-attendance schema
+whenever adding shared dispatch checks for attendance automation.
 
 Personal notification access must not grant access to global WhatsApp logs or
 employee phone lists. Internal alerts remain separate from self-service employee

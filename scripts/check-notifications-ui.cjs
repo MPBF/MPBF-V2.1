@@ -15,6 +15,8 @@ const WebSocket = require("ws");
     category: "UTILITY", body: "Hello {{1}}.", parameter_count: 1, supported: true, unsupported_reason: null, synced_at: new Date().toISOString() };
   const settings = { waba_id: "123", phone_number_id: "456", graph_version: "v23.0", enabled: false,
     has_app_secret: true, has_verify_token: true, webhook_path: "/api/notifications/webhook" };
+  let attendance = { enabled:false,confirmations:true,reminders:true,start_minutes:30,end_minutes:15,
+    check_in_template:null,check_out_template:null,start_template:null,end_template:null };
   const logs = [{ id: 1, batch_id: "fixture", user_id: 2, recipient_name: "Fixture employee", phone: "966551234567",
     template_name: template.name, language: "ar", body: "Hello fixture.", category: "administrative", status: "unknown",
     error_code: "NETWORK_OUTCOME_UNKNOWN", retryable: false, attempts: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }];
@@ -58,7 +60,12 @@ const WebSocket = require("ws");
         }
         if (route === "/api/notifications/overview") return json(res, { counts: { unknown: 1 }, total: 1, opted_in_users: 1, approved_templates: 1, channels: { whatsapp: false, sms: false, internal: true } });
         if (route === "/api/notifications/settings") return json(res, settings);
-        if (route === "/api/notifications/templates") return json(res, { rows: [template] });
+        if (route === "/api/notifications/attendance") {
+          if (req.method === "PUT") attendance = input;
+          return json(res,attendance);
+        }
+        if (route === "/api/notifications/templates") return json(res, { rows: [template,
+          {...template,id:2,name:"attendance_three_parameters",body:"Hello {{1}} date {{2}} time {{3}}.",parameter_count:3}] });
         if (route === "/api/notifications/sections") return json(res, { rows: [{ id: "S1", name: "Factory", name_ar: "المصنع" }] });
         if (route === "/api/notifications/recipients") return json(res, { rows: [{ id: 2, name: "Fixture employee", name_ar: "موظف تجريبي", username: "fixture", phone: "0551234567", consented: true, section_id: "S1" }], total: 1 });
         if (route === "/api/notifications/messages") return json(res, { rows: logs, total: 1 });
@@ -182,6 +189,31 @@ const WebSocket = require("ws");
     assert.equal(await evaluate("document.body.innerText.includes('غير مفعّلة')"), true);
     await fs.mkdir("generated-artifacts", { recursive: true });
     await fs.writeFile("generated-artifacts/notifications-ui-desktop.png", Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+    await click("#notify-tab-attendance"); await wait("!!document.querySelector('#attendance-enabled')");
+    assert.equal(await evaluate("document.querySelector('#attendance-enabled').checked"),false);
+    assert.equal(await evaluate("document.querySelector('#attendance-start-minutes').value"),"30");
+    assert.equal(await evaluate("document.querySelector('#attendance-end-minutes').value"),"15");
+    assert.equal(await evaluate("document.querySelector('#attendance-check_in-template').options.length"),2,"Only supported three-parameter templates allowed");
+    await click("#attendance-enabled");
+    assert.equal(await evaluate("document.querySelector('#attendance-save').disabled"),true,"Activation requires explicit confirmation");
+    await click("#attendance-enabled");
+    await input("#attendance-start-minutes","35");
+    await click("#attendance-save");
+    await wait("document.body.innerText.includes('تم حفظ إعدادات رسائل الحضور')");
+    assert.equal(attendance.enabled,false,"Preparation must not enable sending");
+    assert.equal(attendance.start_minutes,35,"Timing changes must persist");
+    for (const width of [390,768,1280]) {
+      await send("Emulation.setDeviceMetricsOverride",{width,height:850,deviceScaleFactor:1,mobile:width===390});
+      await evaluate("document.querySelector('#notify-panel-attendance').scrollIntoView({block:'start'})");
+      await new Promise(resolve=>setTimeout(resolve,120));
+      assert.equal(await evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"),true,`Attendance overflow at ${width}`);
+      assert.equal(await evaluate("Array.from(document.querySelectorAll('#notify-panel-attendance input,#notify-panel-attendance select')).every(e=>!!e.labels?.length)"),true,"Attendance controls have associated labels");
+      await fs.writeFile(`generated-artifacts/attendance-ui-${width}.png`,Buffer.from((await send("Page.captureScreenshot",{format:"png"})).data,"base64"));
+    }
+    await evaluate("document.querySelector('#attendance-start-minutes').focus()");
+    await send("Input.dispatchKeyEvent",{type:"keyDown",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
+    await send("Input.dispatchKeyEvent",{type:"keyUp",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
+    assert.equal(await evaluate("document.activeElement.id"),"attendance-end-minutes","Attendance inputs support keyboard navigation");
     await click("#notify-tab-logs"); await wait("!!document.querySelector('select[aria-label=\"تصفية حسب الحالة\"]')");
     assert.equal(await evaluate("Array.from(document.querySelectorAll('.notify-log-row button')).some(b=>b.innerText.includes('إعادة'))"), false);
     await evaluate("(()=>{const e=document.querySelector('select[aria-label=\"تصفية حسب الحالة\"]');e.value='unknown';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
@@ -209,7 +241,7 @@ const WebSocket = require("ws");
     assert.ok(dismissed, "One-time key has explicit dismiss");
     await wait("!document.body.innerText.includes('mpbf_FIXTURE_ONLY_NOT_A_REAL_KEY')");
     assert.deepEqual(errors, [], "No runtime exceptions");
-    console.log("PASS fixture browser: private inbox, read/reload persistence, safe links, targeted internal send, unread badges in mobile More and minimum-reader navigation, internal-only sender, WhatsApp status filtering, unknown-no-retry, mobile layouts, admin keys. No real service called.");
+    console.log("PASS fixture browser: attendance disabled preparation, timing save, template filtering, activation confirmation, labels, keyboard navigation and phone/tablet/desktop layouts; private inbox, read/reload persistence, safe links, targeted internal send, unread badges and minimum-reader navigation; WhatsApp logs and API-key flows. No real service called.");
   } finally {
     if (ws) ws.terminate(); if (chrome) chrome.kill();
     await new Promise(resolve => server.close(resolve));

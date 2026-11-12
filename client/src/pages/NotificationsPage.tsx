@@ -8,6 +8,7 @@ import i18n from "../i18n";
 import { api } from "../lib/app-api";
 
 import "./notifications.css";
+import AttendanceNotificationControls from "./AttendanceNotificationControls";
 
 type Props = { user: { id?: number; permissions?: string[] } };
 type Section = { id: string; name: string; name_ar: string | null };
@@ -192,6 +193,7 @@ export default function NotificationsPage({ user }: Props) {
     ["compose", tx("إرسال رسالة", "Compose"), Send],
     ["templates", tx("القوالب والموافقة", "Templates & consent"), MessageSquareText],
     ["logs", tx("سجل الإرسال", "Message log"), Activity],
+    ["attendance", tx("رسائل الحضور", "Attendance messages"), Clock3],
     ["settings", tx("اتصال واتساب", "WhatsApp connection"), Settings2],
     ] as const : []),
   ] as const;
@@ -208,7 +210,7 @@ export default function NotificationsPage({ user }: Props) {
         [tx("تم التسليم", "Delivered"), overview.counts.delivered || 0],
       ].map(([label, value]) => <div className="notify-metric" key={String(label)}><span>{label}</span><strong>{value}</strong></div>)}
     </section> : <div className="notify-skeleton" aria-label={tx("جارٍ التحميل", "Loading")}><div className="skeleton" /><div className="skeleton" /></div>)}
-    <div className="notify-note"><strong>{tx("النطاق الحالي", "Available now")}: </strong>{tx("التنبيهات الداخلية وواتساب حسب الصلاحيات. الرسائل النصية غير مفعّلة. كلمات المرور المحفوظة لا تُرسل.", "Internal notifications and WhatsApp according to permissions. SMS is disabled. Stored passwords are never sent.")}</div>
+    <div className="notify-note"><strong>{tx("النطاق الحالي", "Available now")}: </strong>{tx("التنبيهات الداخلية وواتساب حسب الصلاحيات. الرسائل النصية غير مفعّلة. رسائل الحضور لها إعدادات مستقلة وهي متوقفة افتراضيًا؛ كلمات المرور المحفوظة لا تُرسل.", "Internal notifications and WhatsApp according to permissions. SMS is disabled. Attendance messages have separate settings and are disabled by default; stored passwords are never sent.")}</div>
     <div className="notify-tabs" role="tablist" aria-label={tx("أقسام الإشعارات", "Notification sections")}>
       {tabs.map(([id, label, Icon]) => <button type="button" key={id} role="tab" id={`notify-tab-${id}`} aria-controls={`notify-panel-${id}`} aria-selected={tab === id} onClick={() => setTab(id)}><Icon size={16} />{label}</button>)}
     </div>
@@ -256,6 +258,7 @@ export default function NotificationsPage({ user }: Props) {
         {messages.map((m) => <article className="notify-log-row" key={m.id}><div><strong>{m.recipient_name || "—"}</strong><small className="cell-sub">{m.phone || "—"} · {m.template_name}</small></div><span className={`notify-tag ${statusClass(m.status)}`}>{statusCopy(m.status)}</span><span><small>{tx("تحديث", "Updated")}: {fmt(m.updated_at)}</small><small className="cell-sub">{tx("المحاولات", "Attempts")}: {m.attempts} · {m.error_code || ""}</small></span><div className="notify-log-actions">{m.status === "failed" && m.retryable && <button className="btn btn-muted" onClick={() => void messageAction(m, "retry")}>{tx("إعادة المحاولة", "Retry")}</button>}{m.status === "queued" && <button className="btn btn-danger" onClick={() => void messageAction(m, "cancel")}>{tx("إلغاء", "Cancel")}</button>}</div></article>)}
         {!messages.length && <div className="notify-empty"><strong>{tx("لا توجد رسائل في السجل", "No messages in this log")}</strong>{tx("ستظهر الرسائل بعد إرسالها إلى قائمة الانتظار.", "Messages appear here once queued.")}</div>}
       </div><div className="notify-pagination"><button className="btn btn-muted" disabled={!messageOffset} onClick={() => setMessageOffset(Math.max(0, messageOffset - 25))}>{tx("السابق", "Previous")}</button><span>{messageTotal ? messageOffset + 1 : 0}–{Math.min(messageOffset + 25, messageTotal)} / {messageTotal}</span><button className="btn btn-muted" disabled={messageOffset + 25 >= messageTotal} onClick={() => setMessageOffset(messageOffset + 25)}>{tx("التالي", "Next")}</button></div></>}
+      {tab === "attendance" && <AttendanceNotificationControls manager={manager} templates={templates} />}
       {tab === "settings" && <><div className="notify-panel-head"><h3>{tx("تهيئة اتصال WhatsApp Business", "WhatsApp Business connection")}</h3><span className={`notify-tag ${settings?.enabled ? "good" : "bad"}`}>{settings?.enabled ? tx("الإرسال مفعّل", "Sending enabled") : tx("الإرسال متوقف", "Sending disabled")}</span></div><div className="notify-panel-body">
         {!manager && <div className="notify-note warning">{tx("إعدادات للعرض فقط. مفاتيح الاتصال الحساسة لا تُعرض بعد الحفظ.", "Read-only settings. Sensitive credentials are never shown after saving.")}</div>}
         <form className="notify-grid" onSubmit={saveSettings}>

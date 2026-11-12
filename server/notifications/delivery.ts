@@ -5,6 +5,7 @@ import { endpoint, httpError, transaction, type Database, type Queryable } from 
 import { decryptCredential, normalizeWhatsAppPhone, safeEqual } from "../integrations/security";
 import { graphCall, GraphError, type GraphCall } from "./provider";
 import { readSettings } from "./service";
+import { attendanceDispatchAllowed } from "./attendance";
 
 export async function applyDeliveryEvent(db: Queryable, providerId: string, status: string, code: string | null) {
   const predecessor: Record<string, string[]> = {
@@ -69,7 +70,7 @@ export function createWhatsAppWebhook(db: Database) {
 }
 
 /** Durable claim; sending/unknown records are never automatically retried. */
-export async function dispatchOne(db: Database, graph: GraphCall = graphCall) {
+export async function dispatchOne(db: Database, graph: GraphCall = graphCall, now = new Date()) {
   // Reconcile the inbox as well as handling webhooks immediately: an early
   // webhook and the provider acknowledgement may commit in either order.
   await db.query(`WITH candidate AS (
@@ -97,6 +98,11 @@ export async function dispatchOne(db: Database, graph: GraphCall = graphCall) {
       ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`);
     const message = rows[0];
     if (!message) return null;
+    if (!await attendanceDispatchAllowed(tx, message.batch_id, now)) {
+      await tx.query(`UPDATE notification_messages SET status='cancelled',error_code='ATTENDANCE_NO_LONGER_ELIGIBLE',
+        retryable=false,updated_at=clock_timestamp() WHERE id=$1`, [message.id]);
+      return null;
+    }
     const { rows: recipients } = await tx.query(`SELECT u.phone,u.status,c.consented,c.phone AS consent_phone,
       EXISTS(SELECT 1 FROM users actor JOIN roles r ON r.id=actor.role_id
         JOIN notification_batches b ON b.created_by=actor.id WHERE b.id=$2 AND actor.status='active'

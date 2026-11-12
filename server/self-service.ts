@@ -13,7 +13,9 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod";
 
 import { requireAuth, requirePermission } from "./auth";
-import { db } from "./db";
+import { db, pool } from "./db";
+import type { Database } from "./integrations/common";
+import { enqueueCommittedAttendance } from "./notifications/attendance";
 import { dailyBreakScope } from "./hr-single-break";
 import { requestInput, reviewInput } from "./self-service-inputs";
 import { monthlyAttendanceStatuses, riyadhCalendarDay } from "./self-attendance-history";
@@ -406,6 +408,11 @@ router.post("/attendance", handle(async (req, res) => {
       accuracy: String(input.accuracy),
     });
   });
+  if (input.action === "check_in" || input.action === "check_out") {
+    // Outside the attendance transaction; the periodic scanner recovers enqueue failures.
+    void enqueueCommittedAttendance(pool as unknown as Database, userId)
+      .catch(() => console.error("[attendance-notifications] Post-commit scheduling failed; periodic recovery remains available"));
+  }
   res.json({ success: true });
 }));
 

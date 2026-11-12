@@ -53,6 +53,7 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     `);
     await pool.query(readFileSync("migrations/0024_notifications_integrations.sql", "utf8"));
     await pool.query(readFileSync("migrations/0025_internal_notifications.sql", "utf8"));
+    await pool.query(readFileSync("migrations/0025_attendance_notifications.sql", "utf8"));
     graph = jest.fn<GraphCall>();
     const app = express();
     app.use("/api/notifications/webhook", express.raw({ type: "application/json" }), createWhatsAppWebhook(db));
@@ -328,6 +329,22 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     await dispatchOne(db, graph);
     expect((await pool.query("SELECT status FROM notification_messages")).rows[0].status).toBe("delivered");
     expect(graph).toHaveBeenCalledTimes(1);
+  });
+  it("drains ordinary WhatsApp messages before the attendance migration is applied", async () => {
+    await pool.query(`DROP TABLE notification_attendance_settings;
+      ALTER TABLE notification_batches DROP COLUMN attendance_context`);
+    try {
+      await ready();
+      expect((await request("/api/notifications/messages","POST",requestBody())).status).toBe(202);
+      graph.mockResolvedValueOnce({messages:[{id:"wamid.pre-attendance-schema"}]});
+      expect(await dispatchOne(db,graph)).toBe(true);
+      expect(graph).toHaveBeenCalledTimes(1);
+      expect((await pool.query("SELECT status,attempts FROM notification_messages")).rows[0])
+        .toMatchObject({status:"accepted",attempts:1});
+    } finally {
+      await pool.query(readFileSync("migrations/0025_attendance_notifications.sql","utf8"));
+    }
+    expect((await pool.query("SELECT enabled FROM notification_attendance_settings")).rows[0].enabled).toBe(false);
   });
   it("never returns webhook secrets and invalidates old-account templates", async () => {
     await ready();

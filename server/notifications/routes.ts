@@ -9,6 +9,7 @@ import { WHATSAPP_PERMISSIONS } from "../../shared/internal-notifications";
 import { createInternalNotificationsRouter } from "./internal";
 import { graphCall, providerError, type GraphCall } from "./provider";
 import { enqueueMessages, messageProjection, previewMessage, readSettings, requireConfigured, saveTemplate, sendInput, settingsView, syncTemplates } from "./service";
+import { readAttendanceSettings, saveAttendanceSettings } from "./attendance";
 
 const page = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -36,6 +37,10 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
       approved_templates: templates.rows[0].count, channels: { whatsapp: settings.enabled, sms: false, internal: true } });
   }));
   router.get("/settings", endpoint(async (_req, res) => res.json(settingsView(await readSettings(db)))));
+  router.get("/attendance", endpoint(async (_req, res) => res.json(await readAttendanceSettings(db))));
+  router.put("/attendance", manage, endpoint(async (req, res) => {
+    res.json(await saveAttendanceSettings(db, req.user!.id, req.body));
+  }));
   router.put("/settings", manage, endpoint(async (req, res) => {
     const input = z.object({
       waba_id: z.string().regex(/^\d{0,40}$/), phone_number_id: z.string().regex(/^\d{0,40}$/),
