@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { readFileSync } from "node:fs";
+import { performance } from "node:perf_hooks";
 import { Pool } from "pg";
 import express from "express";
 import { createNotificationsRouter } from "../server/notifications/routes";
@@ -10,6 +11,7 @@ import { attendanceBatchId, attendanceDispatchAllowed, attendanceEligible, colle
   saveAttendanceSettings, shiftBounds, type AttendanceCandidate } from "../server/notifications/attendance";
 import type { Database } from "../server/integrations/common";
 import { readAttendanceReadiness } from "../server/notifications/attendance-readiness";
+import { serialReadiness } from "./fixtures/attendance-readiness-serial";
 jest.mock("../server/db", () => ({ pool: {} }));
 jest.mock("../server/auth", () => ({
   requireAnyPermission: (...grants: string[]) => (req: any, res: any, next: any) =>
@@ -342,5 +344,102 @@ describe("attendance notification clock and keys", () => {
     expect((await readAttendanceReadiness(db,"2026-11-12",1,2,"",now)).rows).toEqual([]);
     await pool.query("DELETE FROM notification_attendance_settings");
     expect((await fetch(`${origin}/notifications/attendance/readiness`)).status).toBe(503);
+  });
+  it("keeps page reads constant and fast with 5,000 synthetic employees and 20,000 sessions",async () => {
+    // All setup writes are confined to the disposable test schema. No new indexes.
+    await pool.query(`INSERT INTO users
+      SELECT n,'synthetic-'||n,'Synthetic '||n,'موظف تجريبي '||n,'0551234567','active',2
+      FROM generate_series(100,5099) n;
+      INSERT INTO notification_consents(user_id,consented,phone)
+      SELECT id,true,'966551234567' FROM users WHERE id>=100;
+      INSERT INTO shift_definitions VALUES('day','07:00','15:00',true);
+      INSERT INTO user_shift_assignments
+      SELECT n*2+s,n,CASE WHEN s=0 THEN 'night' ELSE 'day' END,'2026-11-01',NULL
+      FROM generate_series(100,5099) n CROSS JOIN generate_series(0,1) s;
+      INSERT INTO attendance_sessions(user_id,shift_assignment_id,shift_date,shift_start_at,shift_end_at,check_in_at,check_out_at)
+      SELECT a.user_id,a.id,'2026-11-12',b.start_at,b.start_at+interval '8 hours',
+        b.start_at-interval '10 minutes',CASE WHEN n=0 THEN NULL ELSE b.start_at+interval '8 hours' END
+      FROM user_shift_assignments a CROSS JOIN generate_series(0,1) n
+      CROSS JOIN LATERAL (SELECT '2026-11-12'::date + CASE WHEN a.shift_id='night'
+        THEN '19:00'::time ELSE '07:00'::time END - n*interval '1 hour') t(local_start)
+      CROSS JOIN LATERAL (SELECT t.local_start AT TIME ZONE 'Asia/Riyadh' AS start_at) b
+      WHERE a.user_id>=100;
+      INSERT INTO administrative_requests(user_id,type,status,leave_start_date,leave_end_date)
+      SELECT id,'leave',CASE WHEN id%3=0 THEN 'approved' ELSE 'pending' END,'2026-11-12','2026-11-12'
+      FROM users WHERE id>=100 AND id%5=0;
+      INSERT INTO notification_batches(id,fingerprint,created_by)
+      SELECT md5('unrelated-'||n)::uuid,'synthetic',1 FROM generate_series(1,30000) n;
+      INSERT INTO notification_messages(batch_id,user_id,recipient_name,phone,template_name,language,parameters,body,category,status)
+      SELECT id,100,'Synthetic','966551234567','attendance','ar','[]','fixture','attendance','read'
+      FROM notification_batches;
+      ANALYZE;`);
+    const selectOnly = {query:jest.fn(async (sql: string,args?: any[]) => {
+      expect(sql.trim()).toMatch(/^SELECT\b/);
+      expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE|MERGE|CALL|FOR\s+SHARE)\b/i);
+      return pool.query(sql,args);
+    })};
+    const at = new Date("2026-11-12T23:45:30Z");
+    const network = jest.spyOn(globalThis,"fetch").mockRejectedValue(new Error("Readiness must never contact a provider"));
+    try {
+      for (const limit of [1,10,25]) {
+        selectOnly.query.mockClear();
+        const started = performance.now();
+        const result = await readAttendanceReadiness(selectOnly,"2026-11-12",limit,2450,"synthetic",at);
+        const elapsed = performance.now()-started;
+        expect(result.total).toBe(5000);
+        expect(result.rows).toHaveLength(limit*12);
+        expect(new Set(result.rows.map(r=>r.user_id)).size).toBe(limit);
+        expect(selectOnly.query).toHaveBeenCalledTimes(10);
+        expect(elapsed).toBeLessThan(1500);
+        // Compare every row, reason order, event timestamp and message status to
+        // the former serial assembly, not just counts or selected fields.
+        const serial = await serialReadiness(selectOnly,"2026-11-12",limit,2450,"synthetic",at);
+        expect(result).toEqual(serial);
+        console.info(`Synthetic readiness: employees=${limit}, rows=${result.rows.length}, reads=10, elapsed_ms=${Math.round(elapsed)}`);
+      }
+      expect(network).not.toHaveBeenCalled();
+      expect(previewGraph).not.toHaveBeenCalled();
+      expect((await pool.query("SELECT count(*)::int AS n FROM notification_messages")).rows[0].n).toBe(30000);
+      expect((await pool.query("SELECT count(*)::int AS n FROM notification_batches")).rows[0].n).toBe(30000);
+      expect((await pool.query("SELECT count(*)::int AS n FROM integration_audit")).rows[0].n).toBe(0);
+    } finally { network.mockRestore(); }
+  });
+  it("preserves saved occurrences, latest message status, empty pages and assignment boundary semantics",async () => {
+    await session("2026-11-13T00:00Z");
+    await pool.query(`INSERT INTO attendance_sessions(user_id,shift_assignment_id,shift_date,shift_start_at,shift_end_at,check_in_at)
+      VALUES(2,1,'2026-11-12','2026-11-12T15:00Z','2026-11-12T23:00Z','2026-11-12T14:50Z');
+      UPDATE shift_definitions SET start_time='20:00',end_time='04:00';
+      INSERT INTO attendance_sessions(user_id,shift_assignment_id,shift_date,shift_start_at,shift_end_at,check_in_at)
+      VALUES(2,1,'2026-11-11','2026-11-12T17:00Z','2026-11-13T01:00Z','2026-11-12T16:50Z');`);
+    const checkin = {...candidate,kind:"check_in" as const,event_at:"2026-11-12T15:50:00Z"};
+    await pool.query("INSERT INTO notification_batches(id,fingerprint,created_by) VALUES($1,'fixture',1)",[attendanceBatchId(checkin)]);
+    // Different recipients in one batch are legal; the old lookup selects the
+    // latest message by batch, not by recipient or delivery precedence.
+    await pool.query(`INSERT INTO notification_messages(batch_id,user_id,recipient_name,phone,template_name,language,parameters,body,category,status)
+      VALUES($1,2,'Worker','966551234567','attendance','ar','[]','fixture','attendance','delivered'),
+        ($1,1,'Admin','966551234567','attendance','ar','[]','fixture','attendance','failed')`,[attendanceBatchId(checkin)]);
+    const at = new Date("2026-11-12T23:45:30Z");
+    const compare = async (search = "worker",offset = 0) => {
+      const result = await readAttendanceReadiness(db,"2026-11-12",25,offset,search,at);
+      expect(result).toEqual(await serialReadiness(db,"2026-11-12",25,offset,search,at));
+      return result;
+    };
+    const result = await compare();
+    expect(result.rows).toHaveLength(6);
+    expect(result.rows.filter(r=>r.kind==="check_in").map(r=>r.message_status)).toEqual([null,"failed"]);
+    expect(result.rows.find(r=>r.kind==="start")?.reasons).toContain("already_checked_in");
+    expect((await compare("missing")).rows).toEqual([]);
+    expect((await compare("worker",10)).rows).toEqual([]);
+    await compare(""); // includes the administrator with no assigned shift
+    for (const sql of [
+      "UPDATE user_shift_assignments SET assigned_at='2026-11-12T17:00Z'",
+      "UPDATE user_shift_assignments SET assigned_at='2026-11-01',unassigned_at='2026-11-12T17:00Z'",
+      "UPDATE user_shift_assignments SET unassigned_at='2026-11-12T23:45:30Z'",
+      "UPDATE users SET status='inactive' WHERE id=2",
+      "UPDATE notification_attendance_settings SET enabled=false,confirmations=false,reminders=false",
+    ]) {
+      await pool.query(sql);
+      await compare();
+    }
   });
 });

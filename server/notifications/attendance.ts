@@ -71,26 +71,45 @@ export async function attendanceEligible(db: Queryable, c: AttendanceCandidate, 
 }
 /** Shared by scheduling, dispatch and the read-only readiness report. */
 export async function attendanceEligibilityReasons(db: Queryable, c: AttendanceCandidate, settings: any, now: Date, dispatch = false): Promise<AttendanceReason[]> {
+  const assignments = await readAttendanceEligibilityAssignments(db,[c],now);
+  const { rows: sessions } = await db.query(`SELECT check_in_at,check_out_at FROM attendance_sessions
+    WHERE user_id=$1 AND shift_assignment_id=$2 AND shift_start_at=$3`, [c.user_id,c.assignment_id,c.start_at]);
+  return evaluateAttendanceEligibility(c,settings,now,assignments.get(0),sessions[0],dispatch);
+}
+type EligibilityAssignment = { start_time: string; end_time: string; on_leave: boolean };
+type EligibilitySession = { check_in_at: string | Date | null; check_out_at: string | Date | null };
+
+/** One read for all occurrences; keep the SQL eligibility gates shared with dispatch. */
+export async function readAttendanceEligibilityAssignments(db: Queryable, candidates: AttendanceCandidate[], now: Date) {
+  const result = new Map<number, EligibilityAssignment>();
+  if (!candidates.length) return result;
+  const { rows } = await db.query(`SELECT c.ordinal,a.id,d.start_time,d.end_time,
+    EXISTS(SELECT 1 FROM administrative_requests l WHERE l.user_id=a.user_id AND l.type='leave'
+      AND l.status='approved' AND l.leave_start_date <= c.shift_date::date AND l.leave_end_date >= c.shift_date::date) AS on_leave
+    FROM jsonb_to_recordset($1::jsonb) AS c(ordinal int,assignment_id int,user_id int,start_at timestamptz,shift_date text)
+    JOIN user_shift_assignments a ON a.id=c.assignment_id AND a.user_id=c.user_id
+    JOIN shift_definitions d ON d.id=a.shift_id JOIN users u ON u.id=a.user_id
+    WHERE u.status='active' AND d.is_active
+      AND a.assigned_at <= c.start_at AND (a.unassigned_at IS NULL OR a.unassigned_at > GREATEST(c.start_at,$2::timestamptz))`,
+  [JSON.stringify(candidates.map((c,ordinal) => ({ordinal,assignment_id:c.assignment_id,user_id:c.user_id,start_at:c.start_at,shift_date:c.shift_date}))),now.toISOString()]);
+  for (const row of rows) result.set(row.ordinal,row);
+  return result;
+}
+
+/** Pure rules: callers may preload facts, but must not implement a second eligibility policy. */
+export function evaluateAttendanceEligibility(
+  c: AttendanceCandidate, settings: any, now: Date,
+  assignment: EligibilityAssignment | undefined, session: EligibilitySession | undefined, dispatch = false,
+): AttendanceReason[] {
   const reasons: AttendanceReason[] = [];
   if (!settings.enabled) reasons.push("automation_disabled");
   if (!(["start","end"].includes(c.kind) ? settings.reminders : settings.confirmations)) reasons.push("kind_disabled");
-  const { rows } = await db.query(`SELECT a.id,d.start_time,d.end_time,
-    EXISTS(SELECT 1 FROM administrative_requests l WHERE l.user_id=a.user_id AND l.type='leave'
-      AND l.status='approved' AND l.leave_start_date <= $5::date AND l.leave_end_date >= $5::date) AS on_leave
-    FROM user_shift_assignments a
-    JOIN shift_definitions d ON d.id=a.shift_id JOIN users u ON u.id=a.user_id
-    WHERE a.id=$1 AND a.user_id=$2 AND u.status='active' AND d.is_active
-      AND a.assigned_at <= $3::timestamptz AND (a.unassigned_at IS NULL OR a.unassigned_at > GREATEST($3::timestamptz,$4::timestamptz))`,
-  [c.assignment_id,c.user_id,c.start_at,now.toISOString(),c.shift_date]);
-  if (!rows.length) reasons.push("assignment_ineligible");
-  if (rows[0]?.on_leave) reasons.push("approved_leave");
-  if (rows.length && ["start","end"].includes(c.kind)) {
-    const current = shiftBounds(c.shift_date,rows[0].start_time,rows[0].end_time);
+  if (!assignment) reasons.push("assignment_ineligible");
+  if (assignment?.on_leave) reasons.push("approved_leave");
+  if (assignment && ["start","end"].includes(c.kind)) {
+    const current = shiftBounds(c.shift_date,assignment.start_time,assignment.end_time);
     if (current.start_at !== c.start_at || current.end_at !== c.end_at) reasons.push("assignment_ineligible");
   }
-  const { rows: sessions } = await db.query(`SELECT check_in_at,check_out_at FROM attendance_sessions
-    WHERE user_id=$1 AND shift_assignment_id=$2 AND shift_start_at=$3`, [c.user_id,c.assignment_id,c.start_at]);
-  const session = sessions[0];
   if (c.kind === "start" || c.kind === "end") {
     if (c.kind === "start" && session) reasons.push("already_checked_in");
     if (c.kind === "end" && (!session || session.check_out_at)) reasons.push("no_open_session");
