@@ -120,3 +120,4 @@
 - [Factory report branding](report-branding-policy.md) — every future report design in this project must include the factory logo and factory name.
 - [Workflow analytics privacy](workflow-analytics-privacy.md) — approved aggregate-only tracking; no identities, business content or raw errors; distinguish unconfirmed saves and print handoffs.
 - [Notification center scope](notification-center-scope.md) — WhatsApp first; both API-key directions; schedules and live test sending require separate approval.
+- [Late browser replies](browser-late-response-verification.md) — wait for browser completion and rendering before asserting stale replies were ignored.
