@@ -9,6 +9,7 @@ import { attendanceBatchId, attendanceDispatchAllowed, attendanceEligible, colle
   enqueueAttendanceCandidate, readAttendanceSettings, reminderDue, runAttendanceNotifications,
   saveAttendanceSettings, shiftBounds, type AttendanceCandidate } from "../server/notifications/attendance";
 import type { Database } from "../server/integrations/common";
+import { readAttendanceReadiness } from "../server/notifications/attendance-readiness";
 jest.mock("../server/db", () => ({ pool: {} }));
 jest.mock("../server/auth", () => ({
   requireAnyPermission: (...grants: string[]) => (req: any, res: any, next: any) =>
@@ -38,6 +39,7 @@ describe("attendance notification clock and keys", () => {
   });
 });
 (socket ? describe : describe.skip)("attendance automation on isolated PostgreSQL", () => {
+  const previewGraph = jest.fn<GraphCall>();
   let pool: Pool, db: Database, server: ReturnType<ReturnType<typeof express>["listen"]>, origin: string;
   const schema = `attendance_notification_test_${process.pid}`;
   beforeAll(async () => {
@@ -56,13 +58,14 @@ describe("attendance notification clock and keys", () => {
     const app = express();
     app.use(express.json());
     app.use((req: any,_res,next) => {req.user={id:1,permissions:JSON.parse(String(req.headers["x-permissions"] || '["admin"]'))};next();});
-    app.use("/notifications",createNotificationsRouter(db));
+    app.use("/notifications",createNotificationsRouter(db,previewGraph));
     app.use((e: any,_req: any,res: any,_next: any) => res.status(e.status || (e.name === "ZodError" ? 400 : 500)).json({message:e.message}));
     server=app.listen(0);
     await new Promise<void>(resolve => server.once("listening",resolve));
     origin=`http://127.0.0.1:${(server.address() as {port:number}).port}`;
   });
   beforeEach(async () => {
+    previewGraph.mockClear();
     await pool.query(`TRUNCATE notification_messages,notification_batches,notification_templates,notification_consents,
       integration_audit,users,roles,shift_definitions,user_shift_assignments,administrative_requests,attendance_sessions RESTART IDENTITY CASCADE;
       INSERT INTO roles VALUES(1,'["admin"]'),(2,'[]');
@@ -246,5 +249,98 @@ describe("attendance notification clock and keys", () => {
     expect(update.status).toBe(403);
     const invalid=await fetch(`${origin}/notifications/attendance`,{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({...config,start_minutes:0})});
     expect(invalid.status).toBe(400);
+  });
+  const readiness = (at = now, day = "2026-11-12") => readAttendanceReadiness(db,day,25,0,"worker",at);
+  it("previews eligible reminders without creating batches, messages, audit entries or provider calls",async () => {
+    const selectOnly = {query:async (sql: string,args?: any[]) => {
+      expect(sql.trim()).toMatch(/^SELECT\b/);
+      expect(sql).not.toMatch(/FOR (UPDATE|SHARE)/);
+      return db.query(sql,args);
+    }};
+    const result = await readAttendanceReadiness(selectOnly,"2026-11-12",25,0,"worker",now);
+    expect(result.total).toBe(1);
+    expect(result.rows).toHaveLength(4);
+    expect(result.rows.find(r=>r.kind==="start")).toMatchObject({reasons:[],message_status:null});
+    expect(result.rows.find(r=>r.kind==="check_in")?.reasons).toContain("event_missing");
+    for (const table of ["notification_batches","notification_messages","integration_audit"])
+      expect((await pool.query(`SELECT * FROM ${table}`)).rows).toHaveLength(0);
+    expect(JSON.stringify(result)).not.toMatch(/0551234567|966551234567|fixture|consent_phone/);
+  });
+  it.each([
+    ["UPDATE notification_consents SET consented=false","consent_missing"],
+    ["UPDATE users SET phone='0557654321' WHERE id=2","phone_changed"],
+    ["UPDATE users SET phone='bad' WHERE id=2","phone_invalid"],
+    ["UPDATE users SET status='inactive' WHERE id=2","assignment_ineligible"],
+    ["UPDATE shift_definitions SET is_active=false","assignment_ineligible"],
+    ["UPDATE user_shift_assignments SET assigned_at='2026-11-12T17:00Z'","assignment_ineligible"],
+    ["UPDATE user_shift_assignments SET unassigned_at='2026-11-12T10:00Z'","assignment_ineligible"],
+    ["UPDATE notification_templates SET status='PAUSED'","template_not_ready"],
+    ["UPDATE notification_templates SET parameter_count=2","template_not_ready"],
+    ["UPDATE notification_templates SET supported=false","template_not_ready"],
+    ["UPDATE notification_templates SET category='MARKETING'","template_not_ready"],
+    ["UPDATE roles SET permissions='[]' WHERE id=1","issuer_not_authorized"],
+    ["UPDATE notification_settings SET enabled=false","channel_not_ready"],
+    ["UPDATE notification_attendance_settings SET enabled=false","automation_disabled"],
+    ["UPDATE notification_attendance_settings SET reminders=false","kind_disabled"],
+    ["INSERT INTO administrative_requests(user_id,type,status,leave_start_date,leave_end_date) VALUES(2,'leave','approved','2026-11-12','2026-11-12')","approved_leave"],
+  ])("explains exclusions before a batch exists: %s",async (sql,reason) => {
+    await pool.query(sql);
+    expect((await readiness()).rows.find(r=>r.kind==="start")?.reasons).toContain(reason);
+    expect(await enqueueAttendanceCandidate(db,candidate,now)).toBe(false);
+  });
+  it("distinguishes future, expired and preactivation reminders and existing message states",async () => {
+    expect((await readiness(new Date("2026-11-12T15:29:59Z"))).rows.find(r=>r.kind==="start")?.reasons).toContain("reminder_not_due");
+    expect((await readiness(new Date("2026-11-12T15:32:00Z"))).rows.find(r=>r.kind==="start")?.reasons).toContain("reminder_expired");
+    await enqueueAttendanceCandidate(db,candidate,now);
+    const row = (await readiness(new Date("2026-11-12T15:32:00Z"))).rows.find(r=>r.kind==="start");
+    expect(row).toMatchObject({message_status:"queued",reasons:["reminder_expired"]});
+    await pool.query("UPDATE notification_attendance_settings SET activated_at='2026-11-12T15:31Z'");
+    expect((await readiness()).rows.find(r=>r.kind==="start")?.reasons).toContain("before_activation");
+  });
+  it("explains overnight open sessions, missing checkouts and expired confirmations",async () => {
+    await session();
+    const endRows = (await readiness(new Date("2026-11-12T23:45:30Z"))).rows;
+    expect(endRows.find(r=>r.kind==="end")).toMatchObject({reasons:[],shift_date:"2026-11-12",event_at:bounds.end_at});
+    expect(endRows.find(r=>r.kind==="start")?.reasons).toContain("already_checked_in");
+    expect(endRows.find(r=>r.kind==="check_out")?.reasons).toContain("event_missing");
+    expect((await readiness(new Date("2026-11-13T15:50Z"))).rows.find(r=>r.kind==="check_in")?.reasons).toContain("event_expired");
+  });
+  it("evaluates confirmations against saved session bounds after shift times change",async () => {
+    await session();
+    await pool.query("UPDATE shift_definitions SET start_time='20:00',end_time='04:00'");
+    const row = (await readiness(new Date("2026-11-12T15:51Z"))).rows.find(r=>r.kind==="check_in");
+    expect(row).toMatchObject({event_at:"2026-11-12T15:50:00.000Z",reasons:[]});
+  });
+  it("does not infer approved leave from pending or undated requests and includes employees without assignments",async () => {
+    await pool.query(`INSERT INTO administrative_requests(user_id,type,status,leave_start_date,leave_end_date)
+      VALUES(2,'leave','approved',NULL,NULL),(2,'leave','pending','2026-11-12','2026-11-12')`);
+    expect((await readiness()).rows.find(r=>r.kind==="start")?.reasons).toEqual([]);
+    await pool.query("DELETE FROM user_shift_assignments");
+    expect((await readiness()).rows).toHaveLength(4);
+    expect((await readiness()).rows.every(r=>r.reasons.includes("assignment_ineligible"))).toBe(true);
+  });
+  it.each(["view_notifications","manage_alerts","manage_attendance","manage_hr",""])("denies readiness for non-WhatsApp grants: %s",async grant => {
+    const response = await fetch(`${origin}/notifications/attendance/readiness?date=2026-11-12`,
+      {headers:{"x-permissions":JSON.stringify(grant ? [grant] : [])}});
+    expect(response.status).toBe(403);
+  });
+  it.each(["view_alerts","manage_whatsapp","send_notifications","admin"])("permits WhatsApp readers without changing settings: %s",async grant => {
+    const read = await fetch(`${origin}/notifications/attendance/readiness?date=2026-11-12&search=worker`,
+      {headers:{"x-permissions":JSON.stringify([grant])}});
+    expect(read.status).toBe(200);
+    expect(read.headers.get("cache-control")).toBe("no-store");
+    expect((await read.json()).rows).toHaveLength(4);
+    expect(previewGraph).not.toHaveBeenCalled();
+    expect((await pool.query("SELECT * FROM notification_batches")).rows).toHaveLength(0);
+  });
+  it("validates calendar dates and bounds, paginates employees and fails explicitly before migration",async () => {
+    for (const query of ["date=2026-02-30","date=2026-13-01","limit=26","offset=-1"]) {
+      expect((await fetch(`${origin}/notifications/attendance/readiness?${query}`)).status).toBe(400);
+    }
+    expect((await readAttendanceReadiness(db,"2026-11-12",1,0,"",now)).rows.every(r=>r.user_id===1)).toBe(true);
+    expect((await readAttendanceReadiness(db,"2026-11-12",1,1,"",now)).rows.every(r=>r.user_id===2)).toBe(true);
+    expect((await readAttendanceReadiness(db,"2026-11-12",1,2,"",now)).rows).toEqual([]);
+    await pool.query("DELETE FROM notification_attendance_settings");
+    expect((await fetch(`${origin}/notifications/attendance/readiness`)).status).toBe(503);
   });
 });

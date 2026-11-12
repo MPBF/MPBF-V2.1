@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { ATTENDANCE_KINDS, type AttendanceNotificationKind } from "../../shared/attendance-notifications";
+import { ATTENDANCE_KINDS, type AttendanceNotificationKind, type AttendanceReason } from "../../shared/attendance-notifications";
 import { audit, httpError, transaction, type Database, type Queryable } from "../integrations/common";
 import { normalizeWhatsAppPhone } from "../integrations/security";
 import { previewMessage, readSettings } from "./service";
@@ -67,34 +67,48 @@ export function reminderDue(c: AttendanceCandidate, settings: any, now: Date) {
 }
 export async function attendanceEligible(db: Queryable, c: AttendanceCandidate, settings: any, now: Date, dispatch = false) {
   if (!settings.enabled || !(["start","end"].includes(c.kind) ? settings.reminders : settings.confirmations)) return false;
-  const { rows } = await db.query(`SELECT a.id,d.start_time,d.end_time FROM user_shift_assignments a
+  return (await attendanceEligibilityReasons(db,c,settings,now,dispatch)).length === 0;
+}
+/** Shared by scheduling, dispatch and the read-only readiness report. */
+export async function attendanceEligibilityReasons(db: Queryable, c: AttendanceCandidate, settings: any, now: Date, dispatch = false): Promise<AttendanceReason[]> {
+  const reasons: AttendanceReason[] = [];
+  if (!settings.enabled) reasons.push("automation_disabled");
+  if (!(["start","end"].includes(c.kind) ? settings.reminders : settings.confirmations)) reasons.push("kind_disabled");
+  const { rows } = await db.query(`SELECT a.id,d.start_time,d.end_time,
+    EXISTS(SELECT 1 FROM administrative_requests l WHERE l.user_id=a.user_id AND l.type='leave'
+      AND l.status='approved' AND l.leave_start_date <= $5::date AND l.leave_end_date >= $5::date) AS on_leave
+    FROM user_shift_assignments a
     JOIN shift_definitions d ON d.id=a.shift_id JOIN users u ON u.id=a.user_id
     WHERE a.id=$1 AND a.user_id=$2 AND u.status='active' AND d.is_active
-      AND a.assigned_at <= $3::timestamptz AND (a.unassigned_at IS NULL OR a.unassigned_at > GREATEST($3::timestamptz,$4::timestamptz))
-      AND NOT EXISTS(SELECT 1 FROM administrative_requests l WHERE l.user_id=a.user_id AND l.type='leave'
-        AND l.status='approved' AND l.leave_start_date <= $5::date AND l.leave_end_date >= $5::date)`,
+      AND a.assigned_at <= $3::timestamptz AND (a.unassigned_at IS NULL OR a.unassigned_at > GREATEST($3::timestamptz,$4::timestamptz))`,
   [c.assignment_id,c.user_id,c.start_at,now.toISOString(),c.shift_date]);
-  if (!rows.length) return false;
-  if (["start","end"].includes(c.kind)) {
+  if (!rows.length) reasons.push("assignment_ineligible");
+  if (rows[0]?.on_leave) reasons.push("approved_leave");
+  if (rows.length && ["start","end"].includes(c.kind)) {
     const current = shiftBounds(c.shift_date,rows[0].start_time,rows[0].end_time);
-    if (current.start_at !== c.start_at || current.end_at !== c.end_at) return false;
+    if (current.start_at !== c.start_at || current.end_at !== c.end_at) reasons.push("assignment_ineligible");
   }
   const { rows: sessions } = await db.query(`SELECT check_in_at,check_out_at FROM attendance_sessions
     WHERE user_id=$1 AND shift_assignment_id=$2 AND shift_start_at=$3`, [c.user_id,c.assignment_id,c.start_at]);
   const session = sessions[0];
-  const reminderValid = () => {
-    if (!dispatch) return reminderDue(c,settings,now);
+  if (c.kind === "start" || c.kind === "end") {
+    if (c.kind === "start" && session) reasons.push("already_checked_in");
+    if (c.kind === "end" && (!session || session.check_out_at)) reasons.push("no_open_session");
     const target = new Date(c.kind === "start" ? c.start_at : c.end_at).getTime();
     const due = target - settings[`${c.kind}_minutes`] * 60000;
-    return due >= new Date(settings.activated_at).getTime() && now.getTime() >= due && now.getTime() < target;
-  };
-  if (c.kind === "start") return !session && reminderValid();
-  if (c.kind === "end") return !!session && !session.check_out_at && reminderValid();
-  const stamp = session?.[c.kind === "check_in" ? "check_in_at" : "check_out_at"];
-  return !!stamp && new Date(stamp).getTime() === new Date(c.event_at).getTime()
-    && new Date(c.event_at) >= new Date(settings.activated_at)
-    && new Date(c.event_at) <= now
-    && now.getTime() - new Date(c.event_at).getTime() < 86400000;
+    if (due < new Date(settings.activated_at).getTime()) reasons.push("before_activation");
+    if (now.getTime() < due) reasons.push("reminder_not_due");
+    else if (now.getTime() >= (dispatch ? target : Math.min(due + 120000,target))) reasons.push("reminder_expired");
+  } else {
+    const stamp = session?.[c.kind === "check_in" ? "check_in_at" : "check_out_at"];
+    if (!stamp || new Date(stamp).getTime() !== new Date(c.event_at).getTime()) reasons.push("event_missing");
+    else {
+      if (new Date(c.event_at) < new Date(settings.activated_at)) reasons.push("before_activation");
+      if (new Date(c.event_at) > now) reasons.push("event_future");
+      if (now.getTime() - new Date(c.event_at).getTime() >= 86400000) reasons.push("event_expired");
+    }
+  }
+  return reasons;
 }
 
 /** Read committed sessions, never the attendance transaction: failures cannot undo a punch. */

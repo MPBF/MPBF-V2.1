@@ -24,6 +24,10 @@
 .notify-panel-head { padding:15px 18px; border-bottom:1px solid var(--np-line); display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
 .notify-panel-head h3 { margin:0; font-size:15px; }
 .notify-panel-body { padding:18px; }
+.attendance-readiness-table { max-width:100%; overflow-x:auto; margin-block:16px; }
+.attendance-readiness-table table { width:100%; min-width:640px; border-collapse:collapse; text-align:start; }
+.attendance-readiness-table th,.attendance-readiness-table td { text-align:start; padding:12px; border-bottom:1px solid var(--np-line); vertical-align:top; overflow-wrap:anywhere; }
+.attendance-readiness-table ul { margin:0; padding-inline-start:18px; }
 .notify-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 14px; }
 .notify-grid .wide { grid-column:1/-1; }
 .notify-note { padding:12px 14px; border-inline-start:3px solid #789a88; background:#edf4ef; color:#4c6860; line-height:1.8; }
