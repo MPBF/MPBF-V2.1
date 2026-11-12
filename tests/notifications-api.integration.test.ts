@@ -1,0 +1,247 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { readFileSync } from "node:fs";
+import { createHmac, randomUUID } from "node:crypto";
+import express from "express";
+import { Pool } from "pg";
+import { createIntegrationRouter, createScopedApiRouter } from "../server/integrations/routes";
+import { createNotificationsRouter } from "../server/notifications/routes";
+import { createWhatsAppWebhook, dispatchOne } from "../server/notifications/delivery";
+import { encryptCredential, hashKey } from "../server/integrations/security";
+import { GraphError, type GraphCall } from "../server/notifications/provider";
+import type { Database } from "../server/integrations/common";
+
+jest.mock("../server/db", () => ({ pool: {} }));
+jest.mock("../server/auth", () => ({
+  requirePermission: (...grants: string[]) => (req: any, res: any, next: any) => {
+    if (!req.user) return res.status(401).json({});
+    return grants.some(p => req.user.permissions.includes(p)) ? next() : res.status(403).json({});
+  },
+  requireAnyPermission: (...grants: string[]) => (req: any, res: any, next: any) => {
+    if (!req.user) return res.status(401).json({});
+    return grants.some(p => req.user.permissions.includes(p) || (p !== "admin" && req.user.permissions.includes("*")))
+      ? next() : res.status(403).json({});
+  },
+}));
+const socket = process.env.NOTIFICATIONS_TEST_SOCKET;
+if (socket && !/^\/tmp\/notifications-test-[\w-]+$/.test(socket)) throw new Error("Disposable local PostgreSQL socket required");
+const fixtureSecret = "notifications-isolated-fixture-secret";
+const appSecret = "notifications-webhook-test-secret";
+const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids: [2],
+  parameters: ["Employee"], category: "administrative", confirmed: true });
+
+(socket ? describe : describe.skip)("notification and scoped API workflows on isolated PostgreSQL", () => {
+  let pool: Pool, db: Database, server: ReturnType<ReturnType<typeof express>["listen"]>, origin: string;
+  const schema = `notifications_test_${process.pid}`;
+  let graph: jest.Mock<GraphCall>;
+  const request = (path: string, method = "GET", body?: unknown, permissions: string[] = ["admin"], headers: Record<string, string> = {}) =>
+    fetch(`${origin}${path}`, { method, headers: { "Content-Type": "application/json",
+      ...(permissions.length ? { "x-test-permissions": JSON.stringify(permissions) } : {}), ...headers },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  beforeAll(async () => {
+    // The isolated Jest process never reads or replaces application credentials.
+    jest.replaceProperty(process, "env", { ...process.env, SESSION_SECRET: fixtureSecret });
+    pool = new Pool({ host: socket!, port: 5432, database: "postgres", user: "runner",
+      options: `-c search_path=${schema}`, max: 5 });
+    db = pool as unknown as Database;
+    await pool.query(`CREATE SCHEMA ${schema};
+      CREATE TABLE roles(id int PRIMARY KEY,permissions json);
+      CREATE TABLE sections(id varchar(20) PRIMARY KEY,name text,name_ar text);
+      CREATE TABLE users(id int PRIMARY KEY,username text,display_name text,display_name_ar text,phone text,
+        status text,role_id int REFERENCES roles,section_id varchar(20) REFERENCES sections);
+      CREATE TABLE orders(id int PRIMARY KEY,order_number text,status text,created_at timestamptz,delivery_date date);
+      CREATE TABLE production_orders(id int PRIMARY KEY,order_id int,production_order_number text,status text,quantity_kg numeric,final_quantity_kg numeric);
+    `);
+    await pool.query(readFileSync("migrations/0024_notifications_integrations.sql", "utf8"));
+    graph = jest.fn<GraphCall>();
+    const app = express();
+    app.use("/api/notifications/webhook", express.raw({ type: "application/json" }), createWhatsAppWebhook(db));
+    app.use(express.json());
+    app.use((req: any, _res, next) => {
+      if (req.headers["x-test-permissions"]) req.user = { id: 1, permissions: JSON.parse(req.headers["x-test-permissions"]) };
+      next();
+    });
+    app.use("/api/integrations", createIntegrationRouter(db));
+    app.use("/api/integration/v1", createScopedApiRouter(db));
+    app.use("/api/notifications", createNotificationsRouter(db, graph));
+    app.use((error: any, _req: any, res: any, _next: any) => {
+      res.status(error.name === "ZodError" ? 400 : error.status ?? 500).json({ message: error.message });
+    });
+    server = app.listen(0);
+    await new Promise<void>(resolve => server.once("listening", resolve));
+    origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  });
+  beforeEach(async () => {
+    graph.mockReset();
+    await pool.query(`TRUNCATE notification_messages,notification_batches,notification_consents,notification_templates,
+      notification_delivery_events,integration_audit,integration_external_connections,integration_api_keys,users,roles,sections RESTART IDENTITY CASCADE;
+      INSERT INTO roles VALUES(1,'["admin"]'),(2,'["view_user_dashboard"]');
+      INSERT INTO sections VALUES('S1','Factory','المصنع');
+      INSERT INTO users VALUES(1,'admin','Admin','المسؤول',NULL,'active',1,'S1'),
+        (2,'worker','Worker','الموظف','0551234567','active',2,'S1');
+      UPDATE notification_settings SET waba_id='123',phone_number_id='456',enabled=false,
+        app_secret_ciphertext=NULL,verify_token_ciphertext=NULL;
+      INSERT INTO notification_templates(meta_id,name,language,status,category,body,parameter_count,supported,components)
+        VALUES('meta1','attendance_update','ar','APPROVED','UTILITY','Hello {{1}}.',1,true,'[{"type":"BODY","text":"Hello {{1}}."}]');
+    `);
+  });
+  afterAll(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await pool.query(`DROP SCHEMA ${schema} CASCADE`);
+    await pool.end();
+    jest.restoreAllMocks();
+  });
+  async function ready() {
+    await pool.query(`UPDATE notification_settings SET enabled=true,app_secret_ciphertext=$1,verify_token_ciphertext=$2`,
+      [encryptCredential(appSecret, "whatsapp:app_secret", fixtureSecret), encryptCredential("test-verification-token-123", "whatsapp:verify_token", fixtureSecret)]);
+    await pool.query(`INSERT INTO notification_consents(user_id,consented,phone,consented_at,recorded_by)
+      VALUES(2,true,'966551234567',clock_timestamp(),1) ON CONFLICT(user_id) DO UPDATE SET consented=true`);
+  }
+  it.each([[], ["*"], ["manage_settings"], ["manage_roles"], ["manage_whatsapp"]].map(grants => ({ grants })))("restricts API key management to explicit admins: $grants", async ({ grants }) => {
+    expect((await request("/api/integrations/keys", "GET", undefined, grants)).status).toBe(grants.length ? 403 : 401);
+  });
+  it("mints once-only scoped keys, stores hashes, and revokes access immediately", async () => {
+    const response = await request("/api/integrations/keys", "POST", { name: "Personnel", scopes: ["users:read"], expires_at: new Date(Date.now() + 86400000).toISOString() });
+    expect(response.status).toBe(201);
+    const { token, key } = await response.json();
+    expect((await pool.query("SELECT key_hash FROM integration_api_keys WHERE id=$1", [key.id])).rows[0].key_hash).toBe(hashKey(token));
+    expect(JSON.stringify(await (await request("/api/integrations/keys")).json())).not.toContain(token);
+    const auth = { Authorization: `Bearer ${token}` };
+    const users = await request("/api/integration/v1/users", "GET", undefined, [], auth);
+    expect(users.status).toBe(200);
+    const payload = await users.json();
+    expect(payload.rows).toHaveLength(2);
+    expect(Object.keys(payload.rows[0])).toEqual(["id", "username", "display_name", "display_name_ar"]);
+    expect((await request("/api/integration/v1/orders", "GET", undefined, [], auth)).status).toBe(403);
+    expect((await request("/api/integration/v1/users")).status).toBe(401);
+    expect((await request(`/api/integrations/keys/${key.id}/revoke`, "POST", {})).status).toBe(200);
+    expect((await request("/api/integration/v1/users", "GET", undefined, [], auth)).status).toBe(401);
+  });
+  it("enforces API expiry, issuer authority, and database-backed rate limits", async () => {
+    const { token, key } = await (await request("/api/integrations/keys", "POST",
+      { name: "Read", scopes: ["users:read"], expires_at: new Date(Date.now() + 86400000).toISOString() })).json();
+    const auth = { Authorization: `Bearer ${token}` };
+    await pool.query("UPDATE integration_api_keys SET window_count=120 WHERE id=$1", [key.id]);
+    expect((await request("/api/integration/v1/users", "GET", undefined, [], auth)).status).toBe(429);
+    await pool.query("UPDATE integration_api_keys SET window_count=0,expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [key.id]);
+    expect((await request("/api/integration/v1/users", "GET", undefined, [], auth)).status).toBe(401);
+    await pool.query("UPDATE integration_api_keys SET expires_at=clock_timestamp()+interval '1 day'; UPDATE users SET status='inactive' WHERE id=1");
+    expect((await request("/api/integration/v1/users", "GET", undefined, [], auth)).status).toBe(401);
+  });
+  it("preserves encrypted external secrets on edits and never returns them", async () => {
+    const input = { name: "Future ERP", provider: "generic", base_url: "https://example.com", enabled: false, secret: "private-fixture-value" };
+    const response = await request("/api/integrations/connections", "POST", input);
+    expect(response.status).toBe(201);
+    const row = await response.json();
+    expect(row.has_secret).toBe(true);
+    expect(JSON.stringify(row)).not.toContain(input.secret);
+    const before = (await pool.query("SELECT secret_ciphertext FROM integration_external_connections WHERE id=$1", [row.id])).rows[0].secret_ciphertext;
+    expect(before).not.toContain(input.secret);
+    const { secret, ...edit } = input;
+    expect((await request(`/api/integrations/connections/${row.id}`, "PUT", { ...edit, name: "Renamed" })).status).toBe(200);
+    expect((await pool.query("SELECT secret_ciphertext FROM integration_external_connections WHERE id=$1", [row.id])).rows[0].secret_ciphertext).toBe(before);
+    expect((await request(`/api/integrations/connections/${row.id}`, "DELETE")).status).toBe(200);
+    expect(graph).not.toHaveBeenCalled();
+  });
+  it("defaults channels to disabled and requires consent tied to the current phone", async () => {
+    const overview = await (await request("/api/notifications/overview")).json();
+    expect(overview.channels).toEqual({ whatsapp: false, sms: false, internal: false });
+    const { request_id, confirmed, ...preview } = requestBody();
+    const result = await (await request("/api/notifications/messages/preview", "POST", preview)).json();
+    expect(result.recipients[0]).toMatchObject({ eligible: false, reason: "CONSENT_REQUIRED" });
+    expect((await request("/api/notifications/messages", "POST", requestBody())).status).toBe(409);
+    await ready();
+    await pool.query("UPDATE users SET phone='0551234568' WHERE id=2");
+    expect((await request("/api/notifications/messages", "POST", requestBody())).status).toBe(409);
+    expect(graph).not.toHaveBeenCalled();
+  });
+  it("queues a confirmed intent once even with concurrent duplicate requests", async () => {
+    await ready();
+    const input = requestBody();
+    const responses = await Promise.all([request("/api/notifications/messages", "POST", input), request("/api/notifications/messages", "POST", input)]);
+    expect(responses.map(r => r.status)).toEqual([202, 202]);
+    const results = await Promise.all(responses.map(r => r.json()));
+    expect(results.filter(r => r.duplicate)).toHaveLength(1);
+    expect((await pool.query("SELECT count(*)::int count FROM notification_messages")).rows[0].count).toBe(1);
+    expect((await request("/api/notifications/messages", "POST", { ...input, parameters: ["Changed"] })).status).toBe(409);
+    expect((await request("/api/notifications/messages", "POST", requestBody(), ["manage_alerts"])).status).toBe(403);
+  });
+  it("distinguishes acceptance from delivery and applies signed webhooks monotonically", async () => {
+    await ready();
+    await request("/api/notifications/messages", "POST", requestBody());
+    graph.mockResolvedValue({ messages: [{ id: "wamid.fixture" }] });
+    await dispatchOne(db, graph);
+    expect((await pool.query("SELECT status FROM notification_messages")).rows[0].status).toBe("accepted");
+    const webhook = async (status: string, signatureValid = true) => {
+      const body = { object: "whatsapp_business_account", entry: [{ id: "123", changes: [{
+        field: "messages", value: { metadata: { phone_number_id: "456" }, statuses: [{ id: "wamid.fixture", status, timestamp: "123" }] },
+      }] }] };
+      const signature = `sha256=${createHmac("sha256", signatureValid ? appSecret : "wrong").update(JSON.stringify(body)).digest("hex")}`;
+      return request("/api/notifications/webhook", "POST", body, [], { "x-hub-signature-256": signature });
+    };
+    expect((await webhook("delivered", false)).status).toBe(403);
+    expect((await webhook("read")).status).toBe(200);
+    await webhook("sent"); await webhook("failed"); await webhook("read");
+    expect((await pool.query("SELECT status FROM notification_messages")).rows[0].status).toBe("read");
+    expect(graph).toHaveBeenCalledTimes(1);
+  });
+  it("never retries unknown network outcomes, but allows explicit retry of rejected sends", async () => {
+    await ready();
+    await request("/api/notifications/messages", "POST", requestBody());
+    graph.mockRejectedValue(new GraphError("NETWORK_OUTCOME_UNKNOWN", false));
+    await dispatchOne(db, graph);
+    const row = (await pool.query("SELECT id,status FROM notification_messages")).rows[0];
+    expect(row.status).toBe("unknown");
+    expect((await request(`/api/notifications/messages/${row.id}/retry`, "POST", {})).status).toBe(409);
+    await dispatchOne(db, graph);
+    expect(graph).toHaveBeenCalledTimes(1);
+    await request("/api/notifications/messages", "POST", requestBody());
+    graph.mockRejectedValue(new GraphError("131026", true));
+    await dispatchOne(db, graph);
+    const failed = (await pool.query("SELECT id FROM notification_messages WHERE status='failed'")).rows[0];
+    expect((await request(`/api/notifications/messages/${failed.id}/retry`, "POST", {})).status).toBe(200);
+  });
+  it("rechecks consent at dispatch and supports cancellation without provider calls", async () => {
+    await ready();
+    await request("/api/notifications/messages", "POST", requestBody());
+    const row = (await pool.query("SELECT id FROM notification_messages")).rows[0];
+    expect((await request(`/api/notifications/messages/${row.id}/cancel`, "POST", {})).status).toBe(200);
+    await dispatchOne(db, graph);
+    expect(graph).not.toHaveBeenCalled();
+    await request("/api/notifications/messages", "POST", requestBody());
+    await request("/api/notifications/recipients/2/consent", "PATCH", { consented: false });
+    await dispatchOne(db, graph);
+    expect(graph).not.toHaveBeenCalled();
+    expect((await pool.query("SELECT status FROM notification_messages ORDER BY id DESC LIMIT 1")).rows[0].status).toBe("failed");
+  });
+  it("reconciles delivery events that commit after the provider acknowledgement race", async () => {
+    await ready();
+    await request("/api/notifications/messages", "POST", requestBody());
+    graph.mockResolvedValue({ messages: [{ id: "wamid.race" }] });
+    await dispatchOne(db, graph);
+    await pool.query(`INSERT INTO notification_delivery_events(event_key,provider_id,status)
+      VALUES('race-fixture','wamid.race','delivered')`);
+    await dispatchOne(db, graph);
+    expect((await pool.query("SELECT status FROM notification_messages")).rows[0].status).toBe("delivered");
+    expect(graph).toHaveBeenCalledTimes(1);
+  });
+  it("never returns webhook secrets and invalidates old-account templates", async () => {
+    await ready();
+    const publicSettings = await (await request("/api/notifications/settings")).json();
+    expect(publicSettings.has_app_secret).toBe(true);
+    expect(JSON.stringify(publicSettings)).not.toContain(appSecret);
+    expect((await request("/api/notifications/settings", "PUT", {
+      waba_id: "789", phone_number_id: "999", graph_version: "v23.0", enabled: false,
+    })).status).toBe(200);
+    expect((await pool.query("SELECT status FROM notification_templates")).rows[0].status).toBe("STALE");
+  });
+  it("synchronizes templates and submits drafts through only the configured Meta account", async () => {
+    graph.mockResolvedValueOnce({ data: [{ id: "new", name: "notice", language: "ar", status: "APPROVED", category: "UTILITY",
+      components: [{ type: "BODY", text: "Notice." }] }] });
+    expect((await request("/api/notifications/templates/sync", "POST", {})).status).toBe(200);
+    expect((await pool.query("SELECT status FROM notification_templates WHERE meta_id='meta1'")).rows[0].status).toBe("REMOVED");
+    graph.mockResolvedValueOnce({ id: "draft", status: "PENDING" });
+    expect((await request("/api/notifications/templates", "POST", { name: "new_notice", language: "ar", category: "UTILITY", body: "Hello {{1}}." })).status).toBe(201);
+    expect(graph.mock.calls[1][0]).toBe("/v23.0/123/message_templates");
+    expect((await request("/api/notifications/templates/sync", "POST", {}, ["view_notifications"])).status).toBe(403);
+  });
+});

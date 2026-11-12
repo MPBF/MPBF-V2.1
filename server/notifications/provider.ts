@@ -1,0 +1,43 @@
+import { httpError } from "../integrations/common";
+export type GraphCall = (path: string, options?: { method?: string; body?: unknown }) => Promise<any>;
+export class GraphError extends Error {
+  constructor(public code: string, public definitive: boolean) { super("WhatsApp provider request failed"); }
+}
+export const graphCall: GraphCall = async (path, options = {}) => {
+  const { ReplitConnectors } = await import("@replit/connectors-sdk");
+  let response: Response;
+  try {
+    response = await new ReplitConnectors().proxy("whatsapp-business", path, {
+      method: options.method ?? "GET", signal: AbortSignal.timeout(20000),
+      ...(options.body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(options.body) } : {}),
+    });
+  } catch { throw new GraphError("NETWORK_OUTCOME_UNKNOWN", false); }
+  let data: any;
+  try { data = await response.json(); }
+  catch { throw new GraphError("PROVIDER_RESPONSE_UNKNOWN", false); }
+  if (!response.ok || data.error) {
+    // Definitive rejection by Meta can be retried explicitly. Proxy/server
+    // errors do not prove that Meta failed to accept a send.
+    throw new GraphError(String(data?.error?.code ?? `HTTP_${response.status}`).slice(0, 80),
+      response.status >= 400 && response.status < 500 && !!data?.error?.code);
+  }
+  return data;
+};
+export function providerError(error: unknown) {
+  return httpError(502, "تعذر الاتصال بواتساب. تحقق من الاتصال والصلاحيات ومعرفات الحساب.",
+    "WhatsApp request failed. Check the connection, permissions and account IDs.");
+}
+export function describeTemplate(template: any) {
+  const components = Array.isArray(template.components) ? template.components : [];
+  const body = String(components.find((c: any) => c.type === "BODY")?.text ?? "");
+  const numeric = [...body.matchAll(/\{\{(\d+)\}\}/g)].map(m => Number(m[1]));
+  const unique = [...new Set(numeric)].sort((a, b) => a - b);
+  const unsupported = !body || components.some((c: any) => !["BODY", "FOOTER", "HEADER"].includes(c.type)
+    || (c.type === "HEADER" && (c.format !== "TEXT" || /\{\{/.test(c.text ?? ""))))
+    || unique.some((v, i) => v !== i + 1) || /\{\{[^\d}]/.test(body)
+    || unique.length > 20 || template.parameter_format === "NAMED";
+  return {
+    body, parameter_count: unique.length, supported: !unsupported,
+    unsupported_reason: unsupported ? "Only static text headers/footers and sequential numeric body parameters are supported." : null,
+  };
+}

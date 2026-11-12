@@ -1,0 +1,61 @@
+import { pgTable, serial, integer, varchar, text, boolean, timestamp, jsonb, uuid, index, unique } from "drizzle-orm/pg-core";
+import { users } from "./schema";
+const at = (name: string) => timestamp(name, { withTimezone: true }).defaultNow().notNull();
+export const integration_api_keys = pgTable("integration_api_keys", {
+  id: serial("id").primaryKey(), name: varchar("name", { length: 100 }).notNull(),
+  prefix: varchar("prefix", { length: 20 }).notNull(), key_hash: varchar("key_hash", { length: 64 }).notNull().unique(),
+  scopes: text("scopes").array().notNull(), created_by: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  expires_at: timestamp("expires_at", { withTimezone: true }).notNull(), revoked_at: timestamp("revoked_at", { withTimezone: true }),
+  last_used_at: timestamp("last_used_at", { withTimezone: true }), window_started_at: at("window_started_at"),
+  window_count: integer("window_count").default(0).notNull(), created_at: at("created_at"),
+});
+export const integration_external_connections = pgTable("integration_external_connections", {
+  id: uuid("id").primaryKey(), name: varchar("name", { length: 100 }).notNull(), provider: varchar("provider", { length: 30 }).notNull(),
+  base_url: text("base_url"), enabled: boolean("enabled").default(false).notNull(), secret_ciphertext: text("secret_ciphertext"),
+  created_by: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  created_at: at("created_at"), updated_at: at("updated_at"),
+});
+export const integration_audit = pgTable("integration_audit", {
+  id: serial("id").primaryKey(), actor_id: integer("actor_id").references(() => users.id, { onDelete: "set null" }),
+  action: varchar("action", { length: 80 }).notNull(), resource: varchar("resource", { length: 150 }).notNull(), created_at: at("created_at"),
+});
+export const notification_settings = pgTable("notification_settings", {
+  id: integer("id").primaryKey(), waba_id: varchar("waba_id", { length: 40 }).default("").notNull(),
+  phone_number_id: varchar("phone_number_id", { length: 40 }).default("").notNull(),
+  graph_version: varchar("graph_version", { length: 12 }).default("v23.0").notNull(),
+  enabled: boolean("enabled").default(false).notNull(), app_secret_ciphertext: text("app_secret_ciphertext"),
+  verify_token_ciphertext: text("verify_token_ciphertext"), updated_at: at("updated_at"),
+});
+export const notification_templates = pgTable("notification_templates", {
+  id: serial("id").primaryKey(), meta_id: varchar("meta_id", { length: 80 }).notNull().unique(),
+  name: varchar("name", { length: 512 }).notNull(), language: varchar("language", { length: 20 }).notNull(),
+  status: varchar("status", { length: 40 }).notNull(), category: varchar("category", { length: 40 }).notNull(),
+  body: text("body").notNull(), parameter_count: integer("parameter_count").default(0).notNull(),
+  supported: boolean("supported").notNull(), unsupported_reason: text("unsupported_reason"),
+  components: jsonb("components").notNull(), synced_at: at("synced_at"),
+}, t => [unique().on(t.name, t.language)]);
+export const notification_consents = pgTable("notification_consents", {
+  user_id: integer("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  consented: boolean("consented").default(false).notNull(), phone: varchar("phone", { length: 30 }),
+  consented_at: timestamp("consented_at", { withTimezone: true }),
+  recorded_by: integer("recorded_by").references(() => users.id, { onDelete: "set null" }), updated_at: at("updated_at"),
+});
+export const notification_batches = pgTable("notification_batches", {
+  id: uuid("id").primaryKey(), fingerprint: varchar("fingerprint", { length: 64 }).notNull(),
+  created_by: integer("created_by").references(() => users.id, { onDelete: "set null" }), created_at: at("created_at"),
+});
+export const notification_messages = pgTable("notification_messages", {
+  id: serial("id").primaryKey(), batch_id: uuid("batch_id").notNull().references(() => notification_batches.id),
+  user_id: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+  recipient_name: varchar("recipient_name", { length: 300 }).notNull(), phone: varchar("phone", { length: 30 }).notNull(),
+  template_name: varchar("template_name", { length: 512 }).notNull(), language: varchar("language", { length: 20 }).notNull(),
+  parameters: jsonb("parameters").notNull(), body: text("body").notNull(), category: varchar("category", { length: 30 }).notNull(),
+  status: varchar("status", { length: 20 }).default("queued").notNull(), provider_id: varchar("provider_id", { length: 300 }).unique(),
+  error_code: varchar("error_code", { length: 80 }), retryable: boolean("retryable").default(false).notNull(),
+  attempts: integer("attempts").default(0).notNull(), attempt_started_at: timestamp("attempt_started_at", { withTimezone: true }),
+  created_at: at("created_at"), updated_at: at("updated_at"),
+}, t => [unique().on(t.batch_id, t.user_id), index("notification_messages_status_id").on(t.status, t.id)]);
+export const notification_delivery_events = pgTable("notification_delivery_events", {
+  event_key: varchar("event_key", { length: 64 }).primaryKey(), provider_id: varchar("provider_id", { length: 300 }).notNull(),
+  status: varchar("status", { length: 20 }).notNull(), error_code: varchar("error_code", { length: 80 }), created_at: at("created_at"),
+}, t => [index("notification_delivery_provider").on(t.provider_id)]);

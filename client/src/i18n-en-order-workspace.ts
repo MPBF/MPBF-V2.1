@@ -1,4 +1,7 @@
 const orderWorkspaceEnglish: Record<string, string> = {
+  "مركز الإشعارات": "Notifications center",
+  "مفاتيح الربط API": "API integration keys",
+  "إرسال إشعارات الموظفين": "Send employee notifications",
   "تأكيد حذف الطلب نهائيًا؟ سيتم حذف أوامر الإنتاج والرولات وسجلات الإنتاج وبنود الاستلام والتسليم وحركات وأرصدة المخزون وروابط استهلاك الخلطات التابعة له. ستبقى الخلطات وصرف خاماتها وبنود الطلبات الأخرى في السندات المشتركة. لا يمكن التراجع عن هذا الحذف.": "Permanently delete this order? Its production orders, rolls, production records, receipt and delivery items, stock movements, inventory balances and mix consumption links will be deleted. Mixes, their raw-material issues and other orders' items in shared vouchers will remain. This deletion cannot be undone.",
   "الكل": "All",
   "جديد": "New",
