@@ -1,3 +1,11 @@
+.internal-fields { border: 0; padding: 0; min-width: 0; }
+.internal-fields fieldset { margin: 16px 0; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.internal-inbox { display: grid; gap: 12px; }
+.internal-notice { padding: 16px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; overflow-wrap: anywhere; }
+.internal-notice.is-unread { border-inline-start: 4px solid var(--accent, #2563eb); }
+.internal-notice h4 { margin: 0; overflow-wrap: anywhere; }
+.internal-notice time { display: block; font-size: 12px; margin-block: 12px; }
+.internal-composer { margin-top: 24px; }
 .notify-page,.integrations-page { --np-ink:#203b39; --np-muted:#647b77; --np-line:#d5e2dc; --np-tint:#edf4ef; color:var(--np-ink); display:grid; gap:18px; }
 .notify-hero { position:relative; overflow:hidden; padding:24px 26px; background:#e8f1eb; border:1px solid #d4e2d8; display:flex; justify-content:space-between; align-items:center; gap:20px; }
 .notify-hero:after { content:""; position:absolute; inset-block:0; inset-inline-end:0; width:10px; background:#d18a52; }

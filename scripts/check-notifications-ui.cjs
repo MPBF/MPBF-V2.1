@@ -18,7 +18,13 @@ const WebSocket = require("ws");
   const logs = [{ id: 1, batch_id: "fixture", user_id: 2, recipient_name: "Fixture employee", phone: "966551234567",
     template_name: template.name, language: "ar", body: "Hello fixture.", category: "administrative", status: "unknown",
     error_code: "NETWORK_OUTCOME_UNKNOWN", retryable: false, attempts: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }];
-  let keys = [];
+  let keys = [], permissions = ["admin"], language = "ar";
+  const notices = [
+    { id: 101, user_id: 1, title: "Own notice one", body: "Private fixture body", deep_link: "/orders", created_at: new Date().toISOString(), read_at: null },
+    { id: 102, user_id: 1, title: "Own notice two", body: "Another private fixture", deep_link: "//evil.invalid", created_at: new Date().toISOString(), read_at: null },
+    { id: 103, user_id: 2, title: "Other user secret", body: "Never visible", deep_link: null, created_at: new Date().toISOString(), read_at: null },
+  ];
+  const internalSends = new Map();
   const json = (res, value, status = 200) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(value)); };
   const server = http.createServer(async (req, res) => {
     try {
@@ -27,9 +33,30 @@ const WebSocket = require("ws");
         calls.push(`${req.method} ${url.pathname}${url.search}`);
         let raw = ""; for await (const chunk of req) raw += chunk;
         const input = raw ? JSON.parse(raw) : {};
-        if (route === "/api/me") return json(res, { success: true, user: { id: 1, username: "fixture", display_name: "Fixture admin", display_name_ar: "مسؤول تجريبي", permissions: ["admin"], role_id: 10, role_name: "Administrator", must_change_password: false } });
+        if (route === "/api/me") return json(res, { success: true, user: { id: 1, username: "fixture", display_name: "Fixture admin", display_name_ar: "مسؤول تجريبي", preferred_language: language, permissions, role_id: 10, role_name: "Administrator", must_change_password: false } });
         if (route === "/api/public-branding") return json(res, {});
-        if (route === "/api/notifications/overview") return json(res, { counts: { unknown: 1 }, total: 1, opted_in_users: 1, approved_templates: 1, channels: { whatsapp: false, sms: false, internal: false } });
+        if (route === "/api/notifications/internal/unread-count") return json(res, { count: notices.filter(n => n.user_id === 1 && !n.read_at).length });
+        if (route === "/api/notifications/internal/read-all") {
+          notices.filter(n => n.user_id === 1 && n.id <= input.through_id && !n.read_at).forEach(n => n.read_at = new Date().toISOString());
+          return json(res, { success: true });
+        }
+        if (/^\/api\/notifications\/internal\/\d+\/read$/.test(route)) {
+          const item = notices.find(n => n.id === Number(route.split("/")[4]) && n.user_id === 1);
+          if (!item) return json(res, {}, 404);
+          item.read_at ||= new Date().toISOString(); return json(res, item);
+        }
+        if (route === "/api/notifications/internal/targets") return json(res, { rows: [{ id: 2, name: "Fixture employee", name_ar: "موظف تجريبي" }], total: 1, sections: [{ id: "S1", name: "Factory", name_ar: "المصنع" }] });
+        if (route === "/api/notifications/internal" && req.method === "POST") {
+          if (!permissions.includes("admin") && !permissions.includes("manage_alerts")) return json(res, {}, 403);
+          if (internalSends.has(input.request_id)) return json(res, internalSends.get(input.request_id));
+          const value = { delivered: 2, duplicate: false }; internalSends.set(input.request_id, value);
+          return json(res, value, 201);
+        }
+        if (route === "/api/notifications/internal") {
+          const rows = notices.filter(n => n.user_id === 1 && (url.searchParams.get("unread") !== "true" || !n.read_at));
+          return json(res, { rows, total: rows.length });
+        }
+        if (route === "/api/notifications/overview") return json(res, { counts: { unknown: 1 }, total: 1, opted_in_users: 1, approved_templates: 1, channels: { whatsapp: false, sms: false, internal: true } });
         if (route === "/api/notifications/settings") return json(res, settings);
         if (route === "/api/notifications/templates") return json(res, { rows: [template] });
         if (route === "/api/notifications/sections") return json(res, { rows: [{ id: "S1", name: "Factory", name_ar: "المصنع" }] });
@@ -96,7 +123,62 @@ const WebSocket = require("ws");
     const input = (selector, value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
     const open = async route => { await send("Page.navigate", { url: `${origin}${route}` }); };
     await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 850, deviceScaleFactor: 1, mobile: false });
-    await open("/notifications"); await wait("!!document.querySelector('.notify-page') && document.body.innerText.includes('موظف تجريبي')");
+    await open("/notifications"); await wait("!!document.querySelector('[data-notification-id=\"101\"]') && !!document.querySelector('.internal-composer') && document.body.innerText.includes('موظف تجريبي')");
+    assert.equal(await evaluate("document.body.innerText.includes('Other user secret')"), false);
+    await wait("!!document.querySelector('.sidebar a[href=\"/notifications\"] [role=\"status\"]')");
+    assert.equal(await evaluate("document.querySelector('.sidebar a[href=\"/notifications\"] [role=\"status\"]').getAttribute('aria-label')"), "2 تنبيه غير مقروء");
+    assert.equal(await evaluate("!!document.querySelector('[data-notification-id=\"102\"] a')"), false, "Unsafe links must never render");
+    await click('[data-notification-id="101"] button');
+    await wait("document.querySelector('[data-notification-id=\"101\"]')?.innerText.includes('مقروء') && !document.querySelector('[data-notification-id=\"101\"] button')");
+    await open("/notifications");
+    await wait("!!document.querySelector('[data-notification-id=\"101\"]') && !document.querySelector('[data-notification-id=\"101\"] button')");
+    await wait("document.querySelector('.sidebar a[href=\"/notifications\"] [role=\"status\"]')?.getAttribute('aria-label')==='1 تنبيه غير مقروء'");
+    await wait("!!document.querySelector('.internal-fields fieldset input[type=\"checkbox\"]') && document.body.innerText.includes('موظف تجريبي')");
+    await input("#internal-title", "Fixture targeted notice");
+    await evaluate("(()=>{const e=document.querySelector('#internal-body');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,'Fixture internal body');e.dispatchEvent(new Event('input',{bubbles:true}));})()");
+    await click('.internal-fields fieldset input[type="checkbox"]');
+    await evaluate("Array.from(document.querySelectorAll('.internal-composer label')).find(e=>e.innerText.includes('موظف تجريبي')).querySelector('input').click()");
+    await evaluate("Array.from(document.querySelectorAll('.internal-composer label')).find(e=>e.innerText.includes('أؤكد')).querySelector('input').click()");
+    await evaluate("document.querySelector('.internal-composer').requestSubmit()");
+    await wait("!!document.querySelector('.internal-composer .success')");
+    assert.equal(internalSends.size, 1, "Exactly one explicit internal send intent");
+    assert.deepEqual([...internalSends.values()][0], { delivered: 2, duplicate: false });
+    await evaluate("Array.from(document.querySelectorAll('#notify-panel-internal button')).find(b=>b.innerText.includes('قراءة الكل')).click()");
+    await wait("!document.querySelector('.sidebar a[href=\"/notifications\"] [role=\"status\"]')");
+    assert.equal(notices.find(n => n.user_id === 2).read_at, null, "Another inbox must stay unread");
+    notices.push({ id: 104, user_id: 1, title: "Mobile notice", body: "Mobile fixture", deep_link: "/orders", created_at: new Date().toISOString(), read_at: null });
+    await open("/notifications");
+    await wait("!!document.querySelector('[data-notification-id=\"104\"]')");
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await wait("!!document.querySelector('.mobile-navigation-more [role=\"status\"]')");
+    await click(".mobile-navigation-more");
+    await wait("!!document.querySelector('[data-mobile-nav-page=\"/notifications\"] [role=\"status\"]')");
+    await click('[data-mobile-nav-page="/notifications"]');
+    await wait("!document.querySelector('[data-testid=\"mobile-navigation-dialog\"]')");
+    assert.equal(await evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"), true, "Internal notifications mobile overflow");
+    await fs.mkdir("generated-artifacts", { recursive: true });
+    await fs.writeFile("generated-artifacts/internal-notifications-mobile.png", Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+    permissions = ["view_notifications"];
+    const callBoundary = calls.length;
+    await open("/notifications");
+    await wait("!!document.querySelector('[data-notification-id=\"104\"]') && !!document.querySelector('[data-mobile-nav-link=\"/notifications\"] [role=\"status\"]')");
+    assert.equal(await evaluate("!!document.querySelector('.internal-composer') || !!document.querySelector('#notify-tab-compose')"), false, "Reader cannot compose or view WhatsApp");
+    assert.equal(await evaluate("!!document.querySelector('[data-notification-id=\"104\"] a')"), false, "Reader cannot follow unauthorized order links");
+    assert.equal(calls.slice(callBoundary).some(c => /notifications\/(overview|settings|recipients|messages|templates)/.test(c)), false, "Personal reader must not fetch global external data");
+    language = "en";
+    await open("/notifications");
+    await wait("document.documentElement.lang==='en' && document.body.innerText.includes('My notifications')");
+    await wait("document.querySelector('[data-mobile-nav-link=\"/notifications\"]')?.getAttribute('aria-label')?.includes('1 unread notifications')");
+    assert.equal(await evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"), true, "English personal inbox mobile overflow");
+    language = "ar";
+    permissions = ["manage_alerts"];
+    await open("/notifications");
+    await wait("!!document.querySelector('.internal-composer') && document.body.innerText.includes('موظف تجريبي')");
+    assert.equal(await evaluate("!!document.querySelector('#notify-tab-compose')"), false, "Internal sender needs no WhatsApp access");
+    permissions = ["admin"];
+    await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 850, deviceScaleFactor: 1, mobile: false });
+    await open("/notifications"); await wait("!!document.querySelector('#notify-tab-compose')");
+    await click("#notify-tab-compose"); await wait("!!document.querySelector('#notify-template') && document.body.innerText.includes('موظف تجريبي')");
     assert.equal(await evaluate("document.body.innerText.includes('غير مفعّلة')"), true);
     await fs.mkdir("generated-artifacts", { recursive: true });
     await fs.writeFile("generated-artifacts/notifications-ui-desktop.png", Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
@@ -127,7 +209,7 @@ const WebSocket = require("ws");
     assert.ok(dismissed, "One-time key has explicit dismiss");
     await wait("!document.body.innerText.includes('mpbf_FIXTURE_ONLY_NOT_A_REAL_KEY')");
     assert.deepEqual(errors, [], "No runtime exceptions");
-    console.log("PASS fixture browser: WhatsApp disabled channels, status filtering, unknown-no-retry, mobile layouts, admin key creation, one-time key dismissal and no browser persistence. No real service called.");
+    console.log("PASS fixture browser: private inbox, read/reload persistence, safe links, targeted internal send, unread badges in mobile More and minimum-reader navigation, internal-only sender, WhatsApp status filtering, unknown-no-retry, mobile layouts, admin keys. No real service called.");
   } finally {
     if (ws) ws.terminate(); if (chrome) chrome.kill();
     await new Promise(resolve => server.close(resolve));

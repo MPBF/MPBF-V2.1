@@ -17,3 +17,13 @@ Excel، مع عنوان التقرير والشهر والفلاتر.
 
 **How to apply:** حافظ على هذا الاتجاه للكشف الشهري ما لم يطلب
 المستخدم تغييره؛ ليس هذا اعتمادًا لاتجاه كل أنواع التقارير الأخرى.
+
+In fixture-based export checks, a missing download can be the intended
+fail-closed result of missing factory identity, not an export-engine failure.
+
+**Why:** report fixtures can lag behind the approved branding requirement and
+mistakenly make valid production safeguards look broken.
+
+**How to apply:** supply synthetic factory names and a decodable synthetic logo;
+assert branding in the exported file. Do not bypass branding or extend download
+timeouts to conceal missing fixture assets.

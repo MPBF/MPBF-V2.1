@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# The entire test run uses a disposable local cluster, never application data.
+set -euo pipefail
+PG_BIN="$(dirname "$(command -v initdb)")"
+PG_TMP="$(mktemp -d /tmp/notifications-test-XXXXXX)"
+cleanup() {
+  "$PG_BIN/pg_ctl" -D "$PG_TMP/data" -m immediate -w stop >/dev/null 2>&1 || true
+  rm -rf "$PG_TMP"
+}
+trap cleanup EXIT
+"$PG_BIN/initdb" -D "$PG_TMP/data" -U runner -A trust --no-locale >"$PG_TMP/init.log"
+"$PG_BIN/pg_ctl" -D "$PG_TMP/data" -l "$PG_TMP/server.log" -o "-p 5432 -h '' -k $PG_TMP" -w start
+NOTIFICATIONS_TEST_SOCKET="$PG_TMP" npx jest --roots tests --runInBand --runTestsByPath tests/notifications-api.integration.test.ts

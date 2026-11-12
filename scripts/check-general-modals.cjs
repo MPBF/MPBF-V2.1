@@ -78,6 +78,7 @@ const WebSocket = require("ws");
         throw new Error(`Unexpected mutation: ${request.method} ${route}`);
       }
       if (route === "/me") data = { user: { id: 42, username: "modal-test", preferred_language: "ar", permissions } };
+      else if (route === "/notifications/internal/unread-count") data = { count: 0 };
       else if (route === "/public-branding") data = {};
       else if (route === "/customers") data = [];
       else if (Object.hasOwn(records, route.slice(1))) data = records[route.slice(1)];

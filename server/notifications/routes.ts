@@ -5,6 +5,8 @@ import { pool } from "../db";
 import { audit, endpoint, httpError, transaction, type Database } from "../integrations/common";
 import { encryptCredential, normalizeWhatsAppPhone } from "../integrations/security";
 import { MESSAGE_STATUSES } from "../../shared/notifications";
+import { WHATSAPP_PERMISSIONS } from "../../shared/internal-notifications";
+import { createInternalNotificationsRouter } from "./internal";
 import { graphCall, providerError, type GraphCall } from "./provider";
 import { enqueueMessages, messageProjection, previewMessage, readSettings, requireConfigured, saveTemplate, sendInput, settingsView, syncTemplates } from "./service";
 
@@ -18,7 +20,8 @@ const manage = requireAnyPermission("manage_whatsapp", "admin");
 const send = requireAnyPermission("send_notifications", "manage_whatsapp", "admin");
 export function createNotificationsRouter(db: Database = pool as unknown as Database, graph: GraphCall = graphCall) {
   const router = Router();
-  router.use(requireAnyPermission("view_notifications", "view_alerts", "manage_alerts", "manage_whatsapp", "send_notifications", "admin"));
+  router.use("/internal", createInternalNotificationsRouter(db));
+  router.use(requireAnyPermission(...WHATSAPP_PERMISSIONS));
   router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   router.get("/overview", endpoint(async (_req, res) => {
     const [messages, consents, templates, settings] = await Promise.all([
@@ -30,7 +33,7 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
     ]);
     res.json({ counts: Object.fromEntries(messages.rows.map(r => [r.status, r.count])),
       total: messages.rows.reduce((sum, r) => sum + r.count, 0), opted_in_users: consents.rows[0].count,
-      approved_templates: templates.rows[0].count, channels: { whatsapp: settings.enabled, sms: false, internal: false } });
+      approved_templates: templates.rows[0].count, channels: { whatsapp: settings.enabled, sms: false, internal: true } });
   }));
   router.get("/settings", endpoint(async (_req, res) => res.json(settingsView(await readSettings(db)))));
   router.put("/settings", manage, endpoint(async (req, res) => {

@@ -8,12 +8,16 @@ const os = require("node:os");
 const path = require("node:path");
 const WebSocket = require("ws");
 const { Workbook } = require("exceljs");
+const { PNG } = require("pngjs");
 const { collectInitialAssets, assertLoginAssets } = require("./lib/initial-load-budget.cjs");
 const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pagination.cjs");
 
 (async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "deferred-loading-"));
   const root = path.resolve("dist/public");
+  const fixtureLogo = new PNG({ width: 16, height: 16 });
+  fixtureLogo.data.fill(120);
+  const logoSrc = `data:image/png;base64,${PNG.sync.write(fixtureLogo).toString("base64")}`;
   const initialAssets = collectInitialAssets(root);
   const initialCss = (await Promise.all(initialAssets.filter(file => file.endsWith(".css"))
     .map(file => fs.readFile(path.join(root, file), "utf8")))).join("\n");
@@ -73,8 +77,9 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
           status = signedIn ? 200 : 401;
           data = signedIn ? { user: { ...employee, preferred_language: language, permissions,
             role_name: roleName, production_role_binding: productionBinding } } : { message: "Sign in required" };
-        } else if (url.pathname === "/api/public-branding") data = { companyNameAr: "مصنع تجريبي", companyNameEn: "Fixture Factory", defaultLanguage: language };
+        } else if (url.pathname === "/api/public-branding") data = { companyNameAr: "مصنع تجريبي", companyNameEn: "Fixture Factory", logoSrc, defaultLanguage: language };
         else if (url.pathname === "/api/dashboard") data = {};
+        else if (url.pathname === "/api/notifications/internal/unread-count") data = { count: 0 };
         else if (url.pathname === "/api/users") data = [employee];
         else if (url.pathname === "/api/company-profile") data = { name: "Fixture Factory", name_ar: "مصنع تجريبي", default_language: language, working_hours_per_day: 8 };
         else if (url.pathname === "/api/system-settings") data = [{ id: 1, setting_key: "factory_timezone", setting_value: "Asia/Riyadh" }];
@@ -245,7 +250,10 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
         if (file) return path.join(temp, file);
         await new Promise(resolve => setTimeout(resolve, 75));
       }
-      throw Error(`Missing ${extension} download`);
+      throw Error(`Missing ${extension} download\n${JSON.stringify({
+        errors, pageErrors: await evaluate("[...document.querySelectorAll('.error')].map(e=>e.textContent)"),
+        assets: assets.slice(-12), files: await fs.readdir(temp),
+      })}`);
     };
     for (const lang of ["ar", "en"]) {
       language = lang; signedIn = false;
@@ -270,7 +278,10 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
       const excel = await download(".xlsx");
       const workbook = new Workbook();
       await workbook.xlsx.readFile(excel);
-      const rows = workbook.worksheets[0].getSheetValues().slice(1).map(row => row.slice(1));
+      const sheet = workbook.worksheets[0];
+      const rows = [sheet.getRow(6).values.slice(1), sheet.getRow(7).values.slice(1)];
+      check(`${lang} Excel retains factory names and logo`, [sheet.getCell("B1").value, sheet.getCell("B2").value, sheet.getImages().length],
+        ["مصنع تجريبي", "Fixture Factory", 1]);
       check(`${lang} Excel has all seven columns`, rows[0].length, 7);
       check(`${lang} Excel names and attendance values`, rows[1], [
         "موظف تجريبي\nFixture Employee", "Fixture Section", lang === "ar" ? "8 س 00 د" : "8 h 00 min", 1, 2, 3, lang === "ar" ? "0 س 30 د" : "0 h 30 min",
@@ -286,9 +297,16 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
       check(`${lang} PDF uses landscape A4`, /841\.89 x 595\.28/.test(info));
       await fs.unlink(pdf);
       check(`${lang} PDF engines requested`, ["jspdf", "html2canvas"].every(name => assets.some(value => value.includes(name))));
-      // Replace only the browser popup during testing, not application code.
-      await evaluate(`window.printFixture=null;window.open=()=>{let html="";return{
-        document:{write:s=>html+=s,close:()=>window.printFixture=html},focus:()=>{},print:()=>window.fixturePrinted=true}}`);
+      // Observe the current iframe-based print handoff, not the retired popup.
+      // Override only native printing in this disposable fixture browser.
+      await evaluate(`window.printFixture=null;window.fixturePrinted=false;
+        window.printObserver=new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes){
+          if(node instanceof HTMLIFrameElement)node.addEventListener('load',()=>{
+            node.contentWindow.focus=()=>{};
+            node.contentWindow.print=()=>{window.printFixture=node.contentDocument.documentElement.outerHTML;
+              window.fixturePrinted=true;window.printObserver.disconnect();};
+          },{once:true});
+        }});window.printObserver.observe(document.body,{childList:true});`);
       await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===" + JSON.stringify(lang === "ar" ? "طباعة الكل" : "Print all") + ").click()");
       await wait("!!window.printFixture && !!window.fixturePrinted");
       check(`${lang} attendance print contains employee and direction`, await evaluate(`window.printFixture.includes("Fixture Employee") && window.printFixture.includes('dir="${lang === "ar" ? "rtl" : "ltr"}"')`));
