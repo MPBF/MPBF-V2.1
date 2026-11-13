@@ -6,6 +6,7 @@ import { normalizeWhatsAppPhone } from "../integrations/security";
 import { previewMessage, readSettings } from "./service";
 import { hasAppSecret } from "./app-secret";
 import { hasVerifyToken } from "./verify-token";
+import { attendanceOccurrenceKey, callAttendanceAuthority, type AttendanceAuthorityCall } from "./attendance-authority";
 
 export const attendanceSettingsInput = z.object({
   enabled: z.boolean(), confirmations: z.boolean(), reminders: z.boolean(),
@@ -162,7 +163,7 @@ export async function collectAttendanceCandidates(db: Queryable, settings: any, 
   }
   return result;
 }
-export async function enqueueAttendanceCandidate(db: Database, c: AttendanceCandidate, now: Date) {
+export async function enqueueAttendanceCandidate(db: Database, c: AttendanceCandidate, now: Date, authority: AttendanceAuthorityCall = callAttendanceAuthority) {
   return transaction(db, async tx => {
     const channel = await readSettings(tx, true);
     const settings = await readAttendanceSettings(tx, true);
@@ -186,8 +187,11 @@ export async function enqueueAttendanceCandidate(db: Database, c: AttendanceCand
     const input = {template_id:template.id,user_ids:[c.user_id],parameters,category:"attendance" as const};
     const preview = await previewMessage(tx,input,true);
     if (preview.recipients.some(r => !r.eligible)) return false;
+    const occurrence_key = attendanceOccurrenceKey(channel,phone,c);
+    if (!(await authority(tx,{action:"reserve",waba_id:channel.waba_id,phone_number_id:channel.phone_number_id,occurrence_key})).allowed)
+      return false;
     await tx.query(`INSERT INTO notification_batches(id,fingerprint,created_by,attendance_context) VALUES($1,$2,$3,$4::jsonb)`,
-      [id,createHash("sha256").update(JSON.stringify(input)).digest("hex"),settings.updated_by,JSON.stringify({...c,revision:settings.revision})]);
+      [id,createHash("sha256").update(JSON.stringify(input)).digest("hex"),settings.updated_by,JSON.stringify({...c,revision:settings.revision,occurrence_key})]);
     await tx.query(`INSERT INTO notification_messages(batch_id,user_id,recipient_name,phone,template_name,language,parameters,body,category)
       VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,'attendance')`,
     [id,c.user_id,name,phone,template.name,template.language,JSON.stringify(parameters),preview.body]);

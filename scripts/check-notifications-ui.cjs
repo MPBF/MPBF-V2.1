@@ -18,12 +18,14 @@ const WebSocket = require("ws");
     app_secret_source:"environment",verify_token_source:"environment",access_token_source:"environment",has_access_token:true };
   const archive = Array.from({length:27},(_,i)=>({
     id:String(i+1),direction:i%2?"outbound":"inbound",peer:"966500000001",contact_name:"Archive fixture",
-    message_type:i===0?"image":"text",body:i===0?"<img src=x onerror=alert(1)>":"Archive text "+i,
+    message_type:i<10?["image","audio","video","document"][i%4]:"text",body:i===0?"<img src=x onerror=alert(1)>":"Archive text "+i,
     content:i===0?{image:{id:"fixture-media",mime_type:"image/png"}}:{},
     status:i%2?"delivered":"received",error_code:null,provider_id:"wamid.fixture."+i,
     occurred_at:new Date().toISOString(),updated_at:new Date().toISOString(),
+    attachment:i<10?{state:["stored","primary","queued","downloading","uploading","failed","rejected","capacity_exceeded","uncertain","not_saved"][i],
+      ...(i===0?{bytes:32,mime:"image/png"}:{})}:undefined,
   }));
-  let syncCalls=0;
+  let syncCalls=0,attachmentCalls=0,attachmentFailure=true;
   let attendance = { enabled:false,confirmations:true,reminders:true,start_minutes:30,end_minutes:15,
     check_in_template:null,check_out_template:null,start_template:null,end_template:null };
   const logs = [{ id: 1, batch_id: "fixture", user_id: 2, recipient_name: "Fixture employee", phone: "966551234567",
@@ -86,6 +88,16 @@ const WebSocket = require("ws");
           sync:{mode:"mirror",configured:true,primary_url:"https://fixture.example",last_success_at:null,error_code:null},
         });
         if (route === "/api/notifications/whatsapp/sync") {syncCalls++;return json(res,{synchronized:true});}
+        if (route === "/api/notifications/whatsapp/media-policy") return json(res,{
+          schema_ready:true,enabled:false,primary:false,file_limit:26214400,total_limit:10737418240,allocated_bytes:0,retention:"permanent",
+        });
+        if (/^\/api\/notifications\/whatsapp\/history\/\d+\/attachment$/.test(route)) {
+          attachmentCalls++;
+          await new Promise(resolve=>setTimeout(resolve,300));
+          if (attachmentFailure) return json(res,{message:"المرفق غير محفوظ في المصدر الأساسي",message_en:"Attachment is not stored in the primary archive"},404);
+          res.writeHead(200,{"Content-Type":"image/png","Content-Disposition":"attachment; filename=fixture.png","Cache-Control":"no-store"});
+          return res.end(Buffer.from([137,80,78,71,13,10,26,10]));
+        }
         if (route === "/api/notifications/whatsapp/history") {
           const direction=url.searchParams.get("direction"),search=url.searchParams.get("search")||"";
           const filtered=archive.filter(m=>(!direction||direction==="all"||m.direction===direction)&&`${m.peer} ${m.body}`.includes(search));
@@ -147,7 +159,7 @@ const WebSocket = require("ws");
         if (await evaluate(expression)) return;
         await new Promise(resolve => setTimeout(resolve, 100));
       }
-      throw Error(`UI wait timed out: ${expression}`);
+      throw Error(`UI wait timed out: ${expression}; ${JSON.stringify(await evaluate("({focused:document.hasFocus(),active:document.activeElement?.outerHTML?.slice(0,240),attachment:document.querySelector('.notify-attachment')?.innerText})"))}`);
     };
     const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
     const input = (selector, value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
@@ -250,6 +262,38 @@ const WebSocket = require("ws");
     await click("#notify-tab-archive");
     await wait("document.querySelectorAll('.notify-archive-row').length===25");
     assert.equal(await evaluate("!!document.querySelector('.notify-archive-body img')"),false,"Message text cannot execute HTML");
+    await wait("document.querySelectorAll('.notify-attachment').length===10 && document.querySelectorAll('.notify-attachment button').length===2");
+    assert.equal(await evaluate("!!document.querySelector('.notify-attachment img,.notify-attachment audio,.notify-attachment video,.notify-attachment iframe')"),false,"Attachments must not load or execute automatically");
+    assert.equal(await evaluate("Array.from(document.querySelectorAll('.notify-attachment [role=status]')).every(e=>e.textContent.trim().length>0)"),true,"Every media state has a readable label");
+    assert.equal(await evaluate("document.body.innerText.includes('25 MiB') && document.body.innerText.includes('10 GiB')"),true,"Approved storage limits are visible");
+    await send("Page.bringToFront");
+    await evaluate("document.querySelector('.notify-attachment button').focus()");
+    assert.equal(await evaluate("document.activeElement===document.querySelector('.notify-attachment button')"),true,"Download control is focusable");
+    assert.equal(await evaluate("getComputedStyle(document.activeElement).outlineStyle!=='none'"),true,"Keyboard focus is visible");
+    await send("Input.dispatchKeyEvent",{type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13,nativeVirtualKeyCode:13,text:"\r",unmodifiedText:"\r"});
+    await send("Input.dispatchKeyEvent",{type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+    await wait("!!document.querySelector('.notify-attachment [role=alert]')");
+    assert.equal(attachmentCalls,1,"Keyboard download produces exactly one protected request");
+    assert.equal(await evaluate("document.querySelector('.notify-attachment [role=alert]').innerText.includes('غير محفوظ')"),true,"Unstored attachment failure is explicit");
+    attachmentFailure=false;
+    await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:path.join(temp,"downloads")},null);
+    await click(".notify-attachment button");
+    await wait("!document.querySelector('.notify-attachment button').disabled");
+    assert.equal(attachmentCalls,2,"Successful retry uses the same protected route");
+    for(const width of [390,768,1280]){
+      await send("Emulation.setDeviceMetricsOverride",{width,height:850,deviceScaleFactor:1,mobile:width===390});
+      await evaluate("document.querySelector('.notify-attachment').scrollIntoView({block:'center'})");
+      assert.equal(await evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"),true,`Attachment overflow at ${width}`);
+      assert.equal(await evaluate("document.querySelector('.notify-attachment button').getBoundingClientRect().height>=44"),true,"Download tap target is at least 44px");
+      await fs.writeFile(`generated-artifacts/whatsapp-attachments-${width}.png`,Buffer.from((await send("Page.captureScreenshot",{format:"png"})).data,"base64"));
+    }
+    language="en";await open("/notifications");await wait("!!document.querySelector('#notify-tab-archive')");
+    await click("#notify-tab-archive");
+    await wait("!!document.querySelector('.notify-attachment button') && document.querySelector('.notify-attachment').innerText.includes('permanently')");
+    assert.equal(await evaluate("document.body.innerText.includes('Permanent retention without automatic deletion')"),true,"English retention policy is shown");
+    assert.equal(await evaluate("Array.from(document.querySelectorAll('.notify-attachment [role=status]')).every(e=>!/[\\u0600-\\u06ff]/.test(e.innerText))"),true,"English attachment statuses have no Arabic fallback");
+    language="ar";await open("/notifications");await wait("!!document.querySelector('#notify-tab-archive')");
+    await click("#notify-tab-archive");await wait("document.querySelectorAll('.notify-archive-row').length===25");
     await evaluate("Array.from(document.querySelectorAll('#notify-panel-archive button')).find(b=>b.innerText.includes('مزامنة')).click()");
     await wait("document.body.innerText.includes('اكتملت المزامنة')");
     assert.equal(syncCalls,1,"Mirror can synchronize its archive without sending a message");
@@ -285,7 +329,7 @@ const WebSocket = require("ws");
     assert.ok(dismissed, "One-time key has explicit dismiss");
     await wait("!document.body.innerText.includes('mpbf_FIXTURE_ONLY_NOT_A_REAL_KEY')");
     assert.deepEqual(errors, [], "No runtime exceptions");
-    console.log("PASS fixture browser: WhatsApp inbound/outbound archive, pagination, safe content, mirror sync, secret-source fields and production webhook URL; attendance disabled preparation, timing save, template filtering, activation confirmation, labels, keyboard navigation and phone/tablet/desktop layouts; private inbox persistence, safe links, unread badges, minimum-reader navigation, WhatsApp queue logs and API-key flows. No real service called.");
+    console.log("PASS fixture browser: private WhatsApp attachment states, protected download success/failure, keyboard focus/activation, 44px tap targets, Arabic/English policy and statuses, phone/tablet/desktop layouts; inbound/outbound archive, pagination, safe content, mirror sync, secret-source fields and production webhook URL; attendance disabled preparation, timing save, template filtering, activation confirmation, labels, keyboard navigation and phone/tablet/desktop layouts; private inbox persistence, safe links, unread badges, minimum-reader navigation, WhatsApp queue logs and API-key flows. No real service called.");
   } finally {
     if (ws) ws.terminate(); if (chrome) chrome.kill();
     await new Promise(resolve => server.close(resolve));

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { httpError, transaction, type Database, type Queryable } from "../integrations/common";
 import { readSettings } from "./service";
 import { applyDeliveryEvent } from "./delivery-status";
+import { enqueueMedia, mediaSchemaReady, publicArchiveContent } from "./media";
 
 export const archivePacket = z.discriminatedUnion("kind", [
   z.object({
@@ -88,7 +89,7 @@ async function updateArchiveStatus(db: Queryable, phoneId: string, provider: str
   [phoneId, provider, status, status === "failed" ? error : null, previous[status]]);
 }
 
-async function applyPacket(db: Queryable, packet: ArchivePacket) {
+async function applyPacket(db: Queryable, packet: ArchivePacket, captureMedia: boolean) {
   if (packet.kind === "outbound") {
     const m = packet.message;
     const localKey = `local:${packet.source}:${m.id}`;
@@ -122,6 +123,8 @@ async function applyPacket(db: Queryable, packet: ArchivePacket) {
       phoneId: packet.phone_number_id, provider: id, direction: outbound ? "outbound" : "inbound",
       peer, name: safeText(contact?.profile?.name, 300) || null, type, body, content: m,
       status: outbound ? "sent" : "received", error: null, occurred: stamp, updated: stamp });
+    if (captureMedia) await enqueueMedia(db,{archive_key:`${outbound ? "out" : "in"}:${packet.phone_number_id}:${id}`,
+      phone_number_id:packet.phone_number_id,type,content:m,occurred_at:stamp});
   }
   for (const s of Array.isArray(value.statuses) ? value.statuses : []) {
     if (!s || typeof s.id !== "string" || s.id.length > 300 || !["sent","delivered","read","failed"].includes(s.status)) continue;
@@ -134,7 +137,7 @@ async function applyPacket(db: Queryable, packet: ArchivePacket) {
   }
 }
 
-export async function appendArchivePacket(db: Queryable, packet: ArchivePacket, origin: string) {
+export async function appendArchivePacket(db: Queryable, packet: ArchivePacket, origin: string, captureMedia = false) {
   const clean = archivePacket.parse(canonical(packet));
   if (JSON.stringify(clean).length > 256 * 1024)
     throw httpError(413,"حدث واتساب أكبر من الحد المسموح","WhatsApp event exceeds the allowed size");
@@ -144,7 +147,7 @@ export async function appendArchivePacket(db: Queryable, packet: ArchivePacket, 
   const inserted = await db.query(`INSERT INTO notification_whatsapp_events(event_key,origin,payload)
     VALUES($1,$2,$3::jsonb) ON CONFLICT(event_key) DO NOTHING RETURNING id`,
   [packetKey(clean), origin, JSON.stringify(clean)]);
-  if (inserted.rows.length) await applyPacket(db,clean);
+  if (inserted.rows.length) await applyPacket(db,clean,captureMedia);
 }
 
 export async function recordWebhook(db: Database, body: any) {
@@ -160,7 +163,7 @@ export async function recordWebhook(db: Database, body: any) {
           || String(change.value?.metadata?.phone_number_id) !== settings.phone_number_id) continue;
         const packet = archivePacket.parse({ kind: "webhook", waba_id: settings.waba_id,
           phone_number_id: settings.phone_number_id, field: change.field, value: change.value });
-        await appendArchivePacket(tx,packet,localArchiveOrigin(state.instance_id));
+        await appendArchivePacket(tx,packet,localArchiveOrigin(state.instance_id),true);
       }
     }
   });
@@ -197,5 +200,16 @@ export async function readArchive(db: Queryable, limit: number, offset: number, 
     error_code,provider_id,occurred_at,updated_at FROM notification_whatsapp_archive
     WHERE ${where} ORDER BY occurred_at DESC,id DESC LIMIT $4 OFFSET $5`, [...args,limit,offset])).rows;
   const total = (await db.query(`SELECT count(*)::int AS count FROM notification_whatsapp_archive WHERE ${where}`,args)).rows[0].count;
-  return { rows,total };
+  const mediaReady = await mediaSchemaReady(db);
+  const attachments = mediaReady && rows.length ? (await db.query(`SELECT a.id::text,m.state,m.byte_size,m.mime,m.error_code
+    FROM notification_whatsapp_archive a JOIN notification_whatsapp_media m ON m.archive_key=a.archive_key
+    WHERE a.id=ANY($1::bigint[])`,[rows.map(r=>r.id)])).rows : [];
+  const byId = new Map(attachments.map(r=>[r.id,r]));
+  return { rows:rows.map(row => {
+    const attachment = byId.get(row.id);
+    return {...row,content:publicArchiveContent(row.content),attachment: attachment && process.env.NODE_ENV === "production"
+      ? {state:attachment.state,bytes:attachment.byte_size,mime:attachment.mime,error_code:attachment.error_code}
+      : {state:process.env.NODE_ENV !== "production" && ["image","audio","video","document"].includes(row.message_type)
+        ? "primary" : "not_saved"}};
+  }),total };
 }

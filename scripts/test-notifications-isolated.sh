@@ -12,4 +12,6 @@ trap cleanup EXIT
 "$PG_BIN/pg_ctl" -D "$PG_TMP/data" -l "$PG_TMP/server.log" -o "-p 5432 -h '' -k $PG_TMP" -w start
 env -u META_ACCESS_TOKEN -u META_APP_SECRET -u META_VERIFY_TOKEN -u WHATSAPP_SYNC_SECRET \
   NOTIFICATIONS_TEST_SOCKET="$PG_TMP" npx jest --roots tests --runInBand --runTestsByPath \
-  tests/notifications-api.integration.test.ts tests/attendance-notifications.integration.test.ts tests/whatsapp-archive.integration.test.ts
+  tests/notifications-api.integration.test.ts tests/attendance-notifications.integration.test.ts tests/whatsapp-archive.integration.test.ts \
+  tests/attendance-authority.integration.test.ts \
+  tests/whatsapp-media.integration.test.ts tests/whatsapp-media-provider.test.ts

@@ -121,3 +121,4 @@
 - [Workflow analytics privacy](workflow-analytics-privacy.md) — approved aggregate-only tracking; no identities, business content or raw errors; distinguish unconfirmed saves and print handoffs.
 - [Notification center scope](notification-center-scope.md) — WhatsApp first; both API-key directions; schedules and live test sending require separate approval.
 - [Late browser replies](browser-late-response-verification.md) — wait for browser completion and rendering before asserting stale replies were ignored.
+- [WhatsApp media retention](whatsapp-media-retention.md) — permanent private retention, 25 MiB/file and 10 GiB total; primary-only capture and separately approved live activation.

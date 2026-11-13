@@ -94,3 +94,14 @@ with authenticated archive-only replication to development and durable cursors.
 Never turn replicated archive events into send requests. Do not promise
 permanent development uptime, recovery of unavailable historical conversations,
 or permanent media-file storage when only media metadata has been retained.
+
+The user chose production as the sole primary for automatic attendance sending,
+and explicitly chose to retain the same number with cross-environment protection
+rather than separate development and production numbers.
+
+**Why:** the user confirmed both choices while considering how to prevent duplicate
+attendance messages.
+
+**How to apply:** keep production as the default automatic sender and fail closed
+when cross-environment sending protection cannot be verified. This decision does
+not authorize enabling automation, sending real messages or changing production.

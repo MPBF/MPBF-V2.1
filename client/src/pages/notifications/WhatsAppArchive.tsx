@@ -5,6 +5,8 @@ import i18n from "../../i18n";
 import { api } from "../../lib/app-api";
 
 import type { WhatsAppArchiveMessage, WhatsAppRuntimeStatus } from "../../../../shared/whatsapp-archive";
+import type { WhatsAppMediaPolicy } from "../../../../shared/whatsapp-media";
+import ArchiveAttachment from "./ArchiveAttachment";
 
 const tx = (ar: string, en: string) => i18n.language === "en" ? en : ar;
 const formatDate = (value: string) => new Intl.DateTimeFormat(i18n.language === "en" ? "en-GB" : "ar-SA-u-nu-latn", {
@@ -26,6 +28,7 @@ export default function WhatsAppArchive({ manager }: { manager: boolean }) {
   const [offset, setOffset] = useState(0);
   const [result, setResult] = useState<PageResponse | null>(null);
   const [runtime, setRuntime] = useState<WhatsAppRuntimeStatus | null>(null);
+  const [policy, setPolicy] = useState<WhatsAppMediaPolicy | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState("");
@@ -47,8 +50,10 @@ export default function WhatsAppArchive({ manager }: { manager: boolean }) {
     Promise.allSettled([
       api(`/notifications/whatsapp/history?${query}`) as Promise<PageResponse>,
       api("/notifications/whatsapp/status") as Promise<WhatsAppRuntimeStatus>,
-    ]).then(([history, status]) => {
+      api("/notifications/whatsapp/media-policy") as Promise<WhatsAppMediaPolicy>,
+    ]).then(([history, status, media]) => {
       if (!active) return;
+      setPolicy(media.status === "fulfilled" ? media.value : null);
       if (history.status === "fulfilled") {
         setResult({ rows: Array.isArray(history.value.rows) ? history.value.rows : [], total: Number(history.value.total) || 0 });
       } else setError((history.reason as Error).message || tx("تعذر تحميل الأرشيف.", "Could not load the archive."));
@@ -122,7 +127,15 @@ export default function WhatsAppArchive({ manager }: { manager: boolean }) {
     </div>
     {syncMessage && <div className="notify-inline-success" role="status">{syncMessage}</div>}
     {syncError && <div className="notify-inline-error" role="alert"><AlertTriangle size={16} />{syncError}<button type="button" className="btn btn-muted" onClick={() => void sync()} disabled={!syncEnabled || syncing}>{tx("إعادة المحاولة", "Retry")}</button></div>}
-    <div className="notify-archive-caveat">{tx("المحفوظ: نص الرسالة وبيانات المرفق الوصفية فقط، وليس ملفات الوسائط نفسها. لا تُعرض روابط الصور أو الصوت كوسائط مضمّنة. إرسال رد حر يتطلب قالب Meta معتمداً خارج نافذة 24 ساعة.", "Stored: message text and attachment metadata only, not media files. Image or audio links are never embedded. Replies outside Meta's 24-hour customer-service window require an approved template.")}</div>
+    <div className="notify-archive-caveat">
+      <strong>{!policy ? tx("حالة تخزين المرفقات غير متاحة.","Attachment storage status is unavailable.")
+        : !policy.primary ? tx("تُنزل المرفقات من المصدر الأساسي دون نسخة تخزين ثانية في التطوير.","Attachments are retrieved from the primary archive without a second stored development copy.")
+        : !policy.schema_ready ? tx("تخزين المرفقات غير جاهز؛ يلزم تحديث قاعدة البيانات.","Attachment storage is not ready; a database update is required.")
+        : policy.enabled ? tx("الحفظ الخاص للمرفقات الجديدة مفعّل.","Private storage for new attachments is enabled.")
+        : tx("حفظ المرفقات الجديدة معطّل لحين الموافقة على التفعيل.","Saving new attachments is disabled pending activation approval.")}</strong>
+      <p>{tx("احتفاظ دائم دون حذف تلقائي. الحد: 25 MiB للملف و10 GiB إجمالًا. الملفات القديمة أو المرفوضة غير مضمونة الحفظ؛ راجع حالة كل مرفق. لا تُعرض روابط ميتا أو التخزين، ولا تُفتح الملفات داخل الصفحة.","Permanent retention without automatic deletion. Limits: 25 MiB per file and 10 GiB total. Historical or rejected files are not guaranteed to be stored; check each attachment's status. Meta and storage URLs are never displayed, and files are not opened inside the page.")}</p>
+      {policy?.primary && policy.schema_ready && <span>{tx("المساحة المستخدمة والمحجوزة","Used and reserved space")}: {(policy.allocated_bytes/(1024**3)).toFixed(2)} / 10 GiB</span>}
+    </div>
     {error && <div className="notify-inline-error" role="alert">{error}<button type="button" className="btn btn-muted" onClick={() => setReload((n) => n + 1)}>{tx("إعادة المحاولة", "Retry")}</button></div>}
     {loading ? <div className="notify-archive-skeleton" aria-label={tx("جارٍ تحميل الأرشيف", "Loading archive")}><span /><span /><span /></div>
       : !error && !rows.length ? <div className="notify-empty archive-empty"><strong>{tx("لا توجد رسائل مطابقة", "No matching messages")}</strong>{tx("ستظهر هنا الرسائل الواردة والصادرة بعد حفظها في الأرشيف.", "Inbound and outbound messages will appear here when archived.")}</div>
@@ -152,10 +165,11 @@ function ArchiveRow({ message }: { message: WhatsAppArchiveMessage }) {
       {message.provider_id && <span>{tx("معرّف المزود", "Provider ID")}: <code dir="ltr">{message.provider_id}</code></span>}
       {message.error_code && <span className="archive-error-code">{tx("رمز الخطأ", "Error code")}: <code dir="ltr">{message.error_code}</code></span>}
     </div>
+    <ArchiveAttachment message={message} />
     {Boolean(message.content && Object.keys(message.content).length) && <details className="notify-archive-details">
       <summary>{tx("تفاصيل المرفق والبيانات", "Attachment and message metadata")}</summary>
       <pre dir="auto">{metadata}</pre>
-      <small>{tx("بيانات نصية فقط؛ أي معرّف أو رابط لا يعني أن الملف محفوظ أو قابل للتنزيل.", "Text metadata only; an identifier or URL does not mean the file is stored or downloadable.")}</small>
+      <small>{tx("بيانات وصفية منقّحة؛ معرّف المرفق وحده لا يعني أن الملف محفوظ. راجع حالة المرفق أعلاه.", "Sanitized metadata; a media identifier alone does not mean the file is stored. Check the attachment status above.")}</small>
     </details>}
   </article>;
 }

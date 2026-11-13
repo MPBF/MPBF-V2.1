@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, jest } from "@jest/globals";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { Pool } from "pg";
@@ -57,6 +57,7 @@ describe("attendance notification clock and keys", () => {
         shift_start_at timestamptz,shift_end_at timestamptz,check_in_at timestamptz,check_out_at timestamptz);`);
     await pool.query(readFileSync("migrations/0024_notifications_integrations.sql","utf8"));
     await pool.query(readFileSync("migrations/0025_attendance_notifications.sql","utf8"));
+    await pool.query(readFileSync("migrations/0027_attendance_authority.sql","utf8"));
     const app = express();
     app.use(express.json());
     app.use((req: any,_res,next) => {req.user={id:1,permissions:JSON.parse(String(req.headers["x-permissions"] || '["admin"]'))};next();});
@@ -67,8 +68,9 @@ describe("attendance notification clock and keys", () => {
     origin=`http://127.0.0.1:${(server.address() as {port:number}).port}`;
   });
   beforeEach(async () => {
+    jest.replaceProperty(process,"env",{NODE_ENV:"production",SESSION_SECRET:"fixture-session-secret"});
     previewGraph.mockClear();
-    await pool.query(`TRUNCATE notification_messages,notification_batches,notification_templates,notification_consents,
+    await pool.query(`TRUNCATE notification_attendance_claims,notification_messages,notification_batches,notification_templates,notification_consents,
       integration_audit,users,roles,shift_definitions,user_shift_assignments,administrative_requests,attendance_sessions RESTART IDENTITY CASCADE;
       INSERT INTO roles VALUES(1,'["admin"]'),(2,'[]');
       INSERT INTO users VALUES(1,'admin','Admin','مسؤول',NULL,'active',1),(2,'worker','Worker','موظف','0551234567','active',2);
@@ -82,6 +84,7 @@ describe("attendance notification clock and keys", () => {
       UPDATE notification_attendance_settings SET enabled=true,confirmations=true,reminders=true,start_minutes=30,end_minutes=15,
         check_in_template=1,check_out_template=1,start_template=1,end_template=1,updated_by=1,activated_at='2026-11-11',revision=1;`);
   });
+  afterEach(() => { jest.restoreAllMocks(); });
   afterAll(async () => {
     await new Promise<void>(resolve => server.close(() => resolve()));
     await pool.query(`DROP SCHEMA ${schema} CASCADE`);
