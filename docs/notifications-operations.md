@@ -9,6 +9,15 @@ copied into a general-purpose connection definition.
 Supply the WABA ID and sending phone-number ID. These are Meta resource IDs,
 not the business's telephone number. Configure the app secret and an
 unpredictable webhook verification token using the password fields.
+Alternatively, configure `META_APP_SECRET` in Replit Secrets: when present it
+takes precedence over the saved app secret and is read only on the server.
+Its value is never copied to the settings table or returned to the browser.
+The API reports only its presence and source. Leave the app-secret form field
+blank in this mode; attempts to replace it through settings are rejected with
+instructions to update project secrets. Restart the app after a secret change,
+and ensure the appropriate production secret is configured before republishing.
+If the environment secret is absent, the legacy encrypted setting still works.
+The webhook verification token and Cloud API access token remain separate.
 Configure `/api/notifications/webhook` in Meta against the actual deployed
 origin and subscribe to the messages webhook field. Do not use a development
 origin for a permanent production webhook.

@@ -6,6 +6,7 @@ export type MessageStatus = typeof MESSAGE_STATUSES[number];
 export type NotificationSettings = {
   waba_id: string; phone_number_id: string; graph_version: string; enabled: boolean;
   has_app_secret: boolean; has_verify_token: boolean; webhook_path: string;
+  app_secret_source?: "environment" | "settings" | null;
 };
 export type WhatsAppTemplate = {
   id: number; meta_id: string; name: string; language: string; status: string; category: string;

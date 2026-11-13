@@ -6,6 +6,7 @@ import { decryptCredential, normalizeWhatsAppPhone, safeEqual } from "../integra
 import { graphCall, GraphError, type GraphCall } from "./provider";
 import { readSettings } from "./service";
 import { attendanceDispatchAllowed } from "./attendance";
+import { resolveAppSecret } from "./app-secret";
 
 export async function applyDeliveryEvent(db: Queryable, providerId: string, status: string, code: string | null) {
   const predecessor: Record<string, string[]> = {
@@ -36,9 +37,10 @@ export function createWhatsAppWebhook(db: Database) {
   }));
   router.post("/", endpoint(async (req, res) => {
     const s = await readSettings(db);
-    if (!Buffer.isBuffer(req.body) || !s.app_secret_ciphertext ||
+    const appSecret = resolveAppSecret(s);
+    if (!Buffer.isBuffer(req.body) || !appSecret ||
       !verifyWebhookSignature(req.body, String(req.headers["x-hub-signature-256"] ?? ""),
-        decryptCredential(s.app_secret_ciphertext, "whatsapp:app_secret")))
+        appSecret))
       throw httpError(403, "توقيع إشعار التسليم غير صالح", "Invalid delivery webhook signature");
     let body: any;
     try { body = JSON.parse(req.body.toString("utf8")); }

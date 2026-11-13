@@ -356,6 +356,28 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     })).status).toBe(200);
     expect((await pool.query("SELECT status FROM notification_templates")).rows[0].status).toBe("STALE");
   });
+  it("uses the project app secret without copying it to settings or changing it through the API", async () => {
+    await ready();
+    await pool.query("UPDATE notification_settings SET app_secret_ciphertext=NULL,enabled=false");
+    const projectSecret = "isolated-project-meta-secret-fixture";
+    const replaced = jest.replaceProperty(process, "env", {
+      SESSION_SECRET: fixtureSecret, META_APP_SECRET: projectSecret,
+    });
+    try {
+      const before = await (await request("/api/notifications/settings")).json();
+      expect(before).toMatchObject({ enabled: false, has_app_secret: true, app_secret_source: "environment" });
+      const input = { waba_id: "123", phone_number_id: "456", graph_version: "v23.0", enabled: true };
+      expect((await request("/api/notifications/settings", "PUT", input)).status).toBe(200);
+      expect((await pool.query("SELECT app_secret_ciphertext FROM notification_settings")).rows[0].app_secret_ciphertext).toBeNull();
+      expect((await request("/api/notifications/settings", "PUT", { ...input, app_secret: "unused-manual-secret-fixture" })).status).toBe(409);
+      const response = await request("/api/notifications/settings");
+      expect(JSON.stringify(await response.json())).not.toContain(projectSecret);
+      expect((await request("/api/notifications/messages", "POST", requestBody())).status).toBe(202);
+      expect(graph).not.toHaveBeenCalled();
+    } finally {
+      replaced.restore();
+    }
+  });
   it("synchronizes templates and submits drafts through only the configured Meta account", async () => {
     graph.mockResolvedValueOnce({ data: [{ id: "new", name: "notice", language: "ar", status: "APPROVED", category: "UTILITY",
       components: [{ type: "BODY", text: "Notice." }] }] });

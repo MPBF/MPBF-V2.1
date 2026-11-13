@@ -3,6 +3,7 @@ import { z } from "zod";
 import { audit, httpError, transaction, type Database, type Queryable } from "../integrations/common";
 import { normalizeWhatsAppPhone } from "../integrations/security";
 import { describeTemplate, type GraphCall } from "./provider";
+import { environmentAppSecret, hasAppSecret } from "./app-secret";
 
 export const sendInput = z.object({
   template_id: z.number().int().positive(), user_ids: z.array(z.number().int().positive()).min(1).max(50)
@@ -20,7 +21,8 @@ export async function readSettings(db: Queryable, lock = false) {
 export function settingsView(s: any) {
   return {
     waba_id: s.waba_id, phone_number_id: s.phone_number_id, graph_version: s.graph_version, enabled: s.enabled,
-    has_app_secret: !!s.app_secret_ciphertext, has_verify_token: !!s.verify_token_ciphertext,
+    has_app_secret: hasAppSecret(s), has_verify_token: !!s.verify_token_ciphertext,
+    app_secret_source: environmentAppSecret() ? "environment" : s.app_secret_ciphertext ? "settings" : null,
     webhook_path: "/api/notifications/webhook",
   };
 }
@@ -92,7 +94,7 @@ export async function enqueueMessages(db: Database, actorId: number, requestId: 
       return { batch_id: requestId, queued: 0, duplicate: true };
     }
     const s = await readSettings(tx, true); requireConfigured(s);
-    if (!s.enabled || !s.app_secret_ciphertext || !s.verify_token_ciphertext)
+    if (!s.enabled || !hasAppSecret(s) || !s.verify_token_ciphertext)
       throw httpError(409, "الإرسال غير مفعّل أو لم تكتمل إعدادات إشعارات التسليم", "Sending is disabled or webhook credentials are incomplete");
     const preview = await previewMessage(tx, input, true);
     if (preview.recipients.some(r => !r.eligible))
