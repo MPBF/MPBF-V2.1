@@ -14,6 +14,8 @@ const minimum = {
   "@azure/msal-node": { 7: "7.1.0" },
   nodemailer: { 10: "10.1.4" },
   "fast-uri": { 3: "3.1.9" },
+  "fast-xml-parser": { 5: "5.12.0" },
+  "@hono/node-server": { 2: "2.1.6" },
 };
 
 test("every resolved instance of the affected packages meets a patched minimum", () => {

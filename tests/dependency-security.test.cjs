@@ -10,6 +10,8 @@ const test = require("node:test");
 // Exact affected releases from the dependency findings. Check resolved versions,
 // not dependency ranges in a parent's metadata, which overrides may supersede.
 const affected = {
+  "fast-xml-parser": ["5.7.1"],
+  "@hono/node-server": ["2.1.5"],
   "sprintf-js": ["1.0.3", "1.1.3"],
   axios: ["1.18.1", "1.19.0"],
   xlsx: ["0.20.3"],
