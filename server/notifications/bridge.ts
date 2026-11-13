@@ -7,6 +7,9 @@ import { readSettings } from "./service";
 import type { WhatsAppRuntimeStatus } from "../../shared/whatsapp-archive";
 import { bridgeSecret, primaryUrl } from "./bridge-config";
 import { applyAttendanceAuthority, attendanceAuthorityInput } from "./attendance-authority";
+import { readStoredMedia, sendMedia, startWhatsAppMediaWorker, type PrivateMediaStore } from "./media";
+import { WHATSAPP_MEDIA_FILE_LIMIT, WHATSAPP_MEDIA_TYPES } from "../../shared/whatsapp-media";
+import { allowedMediaMime } from "./media-provider";
 
 const cursor = z.string().regex(/^\d{1,18}$/);
 const envelope = z.object({
@@ -54,7 +57,7 @@ async function importEnvelopes(db: Database, entries: Envelope[]) {
 
 // The bridge cannot send, change recipients/settings or execute arbitrary SQL.
 // Attendance claims are a separate, fixed-purpose capability, not archive events.
-export function createWhatsAppBridge(db: Database) {
+export function createWhatsAppBridge(db: Database, store?: PrivateMediaStore) {
   const router = Router();
   router.use((req,res,next) => {
     try {
@@ -88,6 +91,14 @@ export function createWhatsAppBridge(db: Database) {
       WHERE id>$1::bigint ORDER BY id LIMIT 10`,[after])).rows;
     res.json({ events: rows, cursor: rows.at(-1)?.id ?? after });
   }));
+  // Dedicated, authenticated server-to-server reads only. Browser requests must
+  // pass the ordinary WhatsApp permission middleware on the mirror first.
+  router.get("/media",endpoint(async (req,res) => {
+    if (process.env.NODE_ENV !== "production")
+      throw httpError(409,"المرفقات متاحة من المصدر الأساسي فقط","Attachments are available only from the primary environment");
+    const key = z.string().min(1).max(500).parse(req.query.key);
+    sendMedia(res,await readStoredMedia(db,key,store));
+  }));
   router.post("/events",endpoint(async (req,res) => {
     await requireArchiveSchema(db);
     const input = z.object({ events: z.array(envelope).max(10) }).strict().parse(req.body);
@@ -95,6 +106,38 @@ export function createWhatsAppBridge(db: Database) {
     res.json({ received:true });
   }));
   return router;
+}
+
+export async function readPrimaryMedia(key: string, fetcher: typeof fetch = fetch) {
+  const url = primaryUrl(), secret = bridgeSecret();
+  if (!url || !secret) throw httpError(503,"مزامنة المصدر الأساسي غير مهيأة","Primary archive synchronization is not configured");
+  try {
+    const response = await fetcher(`${url}/api/notifications/bridge/media?key=${encodeURIComponent(key)}`,{
+      redirect:"error",signal:AbortSignal.timeout(70000),headers:{Authorization:`Bearer ${secret}`},
+    });
+    if (response.status === 404) throw httpError(404,"المرفق غير محفوظ في المصدر الأساسي","Attachment is not stored in the primary archive");
+    if (!response.ok || !response.body) throw new Error("UPSTREAM_UNAVAILABLE");
+    const mime = (response.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
+    if (!WHATSAPP_MEDIA_TYPES.some(t=>allowedMediaMime(t,mime))) {
+      await response.body.cancel(); throw new Error("INVALID_MEDIA_TYPE");
+    }
+    const reader = response.body.getReader(), chunks: Uint8Array[] = [];
+    let size=0;
+    try {
+      while (true) {
+        const {done,value} = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > WHATSAPP_MEDIA_FILE_LIMIT) throw new Error("MEDIA_TOO_LARGE");
+        chunks.push(value);
+      }
+    } finally { await reader.cancel().catch(()=>{}); reader.releaseLock(); }
+    if (!size) throw new Error("EMPTY_MEDIA");
+    return {bytes:Buffer.concat(chunks),mime};
+  } catch (error) {
+    if ((error as any)?.status === 404) throw error;
+    throw httpError(502,"تعذر تحميل المرفق من المصدر الأساسي","Could not retrieve the attachment from the primary archive");
+  }
 }
 
 export async function synchronizeWhatsAppArchive(db: Database, fetcher: typeof fetch = fetch) {
@@ -144,6 +187,7 @@ export async function synchronizeWhatsAppArchive(db: Database, fetcher: typeof f
 }
 
 export function startWhatsAppArchiveWorker(db: Database) {
+  const stopMedia = startWhatsAppMediaWorker(db);
   let running = false, warned = false;
   const tick = () => {
     if (running) return;
@@ -156,5 +200,5 @@ export function startWhatsAppArchiveWorker(db: Database) {
   };
   const timer = setInterval(tick,15000);
   timer.unref();
-  return () => clearInterval(timer);
+  return () => {clearInterval(timer);stopMedia();};
 }

@@ -130,6 +130,10 @@
 .notify-archive-details summary{cursor:pointer;color:#47685d;font-size:12px;font-weight:700;min-height:32px;display:flex;align-items:center}
 .notify-archive-details pre{max-height:260px;overflow:auto;margin:7px 0;padding:10px;background:#edf3ed;color:#334b43;white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.6 "IBM Plex Mono",monospace}
 .notify-archive-details small{display:block;color:var(--np-muted);line-height:1.5}
+.notify-attachment{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:12px;font-size:12px;overflow-wrap:anywhere}
+.notify-attachment .btn{min-height:44px;white-space:normal}
+.notify-attachment .btn:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+.notify-attachment .notify-inline-error{flex-basis:100%}
 .archive-empty{padding-block:40px}
 .notify-archive-skeleton{display:grid;gap:7px;padding:14px 16px}
 .notify-archive-skeleton span{height:112px}

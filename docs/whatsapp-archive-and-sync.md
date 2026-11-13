@@ -23,8 +23,10 @@ process. Runtime initialization of the single archive-state row is data only.
 
 Incoming messages are retained with text and original message metadata, including
 media IDs, captions, MIME types, interactive choices and unknown message types.
-Media **binary files are not downloaded or permanently archived**. The interface
-states this explicitly; a media ID alone does not guarantee future retrieval.
+By default, media **binary files are not downloaded**. The separately approved
+private attachment implementation and disabled-by-default activation checklist
+are documented in `docs/whatsapp-media-storage.md`. Only confirmed stored files
+are labeled permanent; a media ID alone does not guarantee future retrieval.
 There is no historical Cloud API chat-history backfill. Messages sent outside
 this application are visible only if Meta supplies a matching supported echo
 event (for example `smb_message_echoes` on eligible accounts).

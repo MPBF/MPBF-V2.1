@@ -9,6 +9,7 @@ try {
     "migrations/0025_internal_notifications.sql",
     "migrations/0026_whatsapp_archive.sql",
     "migrations/0027_attendance_authority.sql",
+    "migrations/0027_whatsapp_media.sql",
   ]) {
     await pool.query(readFileSync(path,"utf8"));
   }

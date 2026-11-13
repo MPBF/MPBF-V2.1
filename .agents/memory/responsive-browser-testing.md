@@ -150,6 +150,14 @@ Keep physical rotation dimensions consistent with the chosen phone, and test
 breakpoint-crossing focus separately rather than treating it as ordinary
 low-height keyboard coverage.
 
+For native Enter activation through Chromium's protocol, distinguish a key
+notification from the character/default action; use the complete Enter payload,
+including carriage-return text, with the intended page focused.
+
+**Why:** a focused native button received protocol key events without activating
+until the character payload was supplied. That was a harness issue, not a broken
+React click handler or a reason to replace keyboard testing with DOM clicks.
+
 Distinguish native browser confirmations from application dialogs in isolated
 headless tests. Never replace `window.confirm` just to exercise nested dialogs.
 

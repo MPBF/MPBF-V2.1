@@ -14,7 +14,8 @@ import { environmentVerifyToken, hasVerifyToken } from "./verify-token";
 import { readAttendanceSettings, saveAttendanceSettings } from "./attendance";
 import { readAttendanceReadiness } from "./attendance-readiness";
 import { readArchive, archiveOutbound } from "./archive";
-import { requireArchiveSchema, synchronizeWhatsAppArchive, whatsappRuntimeStatus } from "./bridge";
+import { readPrimaryMedia, requireArchiveSchema, synchronizeWhatsAppArchive, whatsappRuntimeStatus } from "./bridge";
+import { mediaPolicy, readStoredMedia, sendMedia, type PrivateMediaStore } from "./media";
 
 const page = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -24,7 +25,8 @@ const page = z.object({
 const numericId = z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const manage = requireAnyPermission("manage_whatsapp", "admin");
 const send = requireAnyPermission("send_notifications", "manage_whatsapp", "admin");
-export function createNotificationsRouter(db: Database = pool as unknown as Database, graph: GraphCall = graphCall) {
+export function createNotificationsRouter(db: Database = pool as unknown as Database, graph: GraphCall = graphCall,
+  mediaStore?: PrivateMediaStore) {
   const router = Router();
   router.use("/internal", createInternalNotificationsRouter(db));
   router.use(requireAnyPermission(...WHATSAPP_PERMISSIONS));
@@ -43,6 +45,18 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
   }));
   router.get("/settings", endpoint(async (_req, res) => res.json(settingsView(await readSettings(db)))));
   router.get("/whatsapp/status", endpoint(async (_req,res) => res.json(await whatsappRuntimeStatus(db))));
+  router.get("/whatsapp/media-policy",endpoint(async (_req,res) => res.json(await mediaPolicy(db))));
+  router.get("/whatsapp/history/:id/attachment",endpoint(async (req,res) => {
+    await requireArchiveSchema(db);
+    const id = z.string().regex(/^[1-9]\d{0,17}$/).parse(req.params.id);
+    const settings = await readSettings(db);
+    const row = (await db.query(`SELECT archive_key FROM notification_whatsapp_archive
+      WHERE id=$1 AND superseded_by IS NULL AND phone_number_id=$2`,[id,settings.phone_number_id])).rows[0];
+    if (!row) throw httpError(404,"المرفق غير موجود","Attachment not found");
+    sendMedia(res,process.env.NODE_ENV === "production"
+      ? await readStoredMedia(db,row.archive_key,mediaStore)
+      : await readPrimaryMedia(row.archive_key));
+  }));
   router.get("/whatsapp/history", endpoint(async (req,res) => {
     await requireArchiveSchema(db);
     const {limit,offset,search} = page.parse(req.query);
