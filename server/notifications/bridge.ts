@@ -5,6 +5,8 @@ import { safeEqual } from "../integrations/security";
 import { appendArchivePacket, archiveOutbound, archivePacket, packetKey, localArchiveOrigin, readArchiveState } from "./archive";
 import { readSettings } from "./service";
 import type { WhatsAppRuntimeStatus } from "../../shared/whatsapp-archive";
+import { bridgeSecret, primaryUrl } from "./bridge-config";
+import { applyAttendanceAuthority, attendanceAuthorityInput } from "./attendance-authority";
 
 const cursor = z.string().regex(/^\d{1,18}$/);
 const envelope = z.object({
@@ -12,27 +14,6 @@ const envelope = z.object({
   origin: z.string().uuid(), payload: archivePacket,
 }).strict();
 type Envelope = z.infer<typeof envelope>;
-
-function bridgeSecret() {
-  const key = process.env.WHATSAPP_SYNC_SECRET;
-  if (!key) return null;
-  if (key.length < 32 || key.length > 500)
-    throw httpError(503, "تحقق من WHATSAPP_SYNC_SECRET (32 حرفًا على الأقل)", "Check WHATSAPP_SYNC_SECRET (at least 32 characters)");
-  return key;
-}
-function primaryUrl() {
-  const raw = process.env.WHATSAPP_PRIMARY_URL;
-  if (!raw) return null;
-  let url: URL;
-  try { url = new URL(raw); } catch {
-    throw httpError(503, "تحقق من WHATSAPP_PRIMARY_URL", "Check WHATSAPP_PRIMARY_URL");
-  }
-  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash
-    || url.pathname !== "/" || url.port || url.hostname === "localhost" || /^[\d.[\]:]+$/.test(url.hostname)
-    || /\.(local|internal|localhost)$/.test(url.hostname))
-    throw httpError(503, "استخدم نطاق الإنتاج HTTPS فقط في WHATSAPP_PRIMARY_URL", "Use only the HTTPS production origin in WHATSAPP_PRIMARY_URL");
-  return url.origin;
-}
 
 export async function archiveSchemaReady(db: Database) {
   const { rows } = await db.query(`SELECT to_regclass('notification_whatsapp_archive') IS NOT NULL
@@ -71,8 +52,8 @@ async function importEnvelopes(db: Database, entries: Envelope[]) {
   });
 }
 
-// This endpoint has no sending, recipient management, settings or arbitrary SQL
-// capabilities. A dedicated secret authorizes archival replication only.
+// The bridge cannot send, change recipients/settings or execute arbitrary SQL.
+// Attendance claims are a separate, fixed-purpose capability, not archive events.
 export function createWhatsAppBridge(db: Database) {
   const router = Router();
   router.use((req,res,next) => {
@@ -86,6 +67,20 @@ export function createWhatsAppBridge(db: Database) {
       next();
     } catch (error) { next(error); }
   });
+  router.post("/attendance/claim",endpoint(async (req,res) => {
+    // A mirror (including one with a cloned production DB) is never authority.
+    if (process.env.NODE_ENV !== "production")
+      throw httpError(409,"حماية الإرسال تُدار من الإنتاج فقط","Sending protection is managed in production only");
+    const input = attendanceAuthorityInput.parse(req.body);
+    const result = await transaction(db,async tx => {
+      const settings = await readSettings(tx,true);
+      if (input.waba_id !== settings.waba_id || input.phone_number_id !== settings.phone_number_id)
+        throw httpError(409,"حساب واتساب ورقم الهاتف مختلفان بين البيئتين","WhatsApp account and phone do not match across environments");
+      // Remote callers can claim ONLY as development, never impersonate production.
+      return applyAttendanceAuthority(tx,input,"development");
+    });
+    res.json(result);
+  }));
   router.get("/events",endpoint(async (req,res) => {
     await requireArchiveSchema(db);
     const after = cursor.parse(req.query.after ?? "0");

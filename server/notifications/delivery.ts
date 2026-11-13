@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { endpoint, httpError, transaction, type Database } from "../integrations/common";
 import { normalizeWhatsAppPhone, safeEqual } from "../integrations/security";
@@ -10,6 +11,8 @@ import { resolveVerifyToken } from "./verify-token";
 import { recordWebhook } from "./archive";
 import { verifyWebhookSignature } from "./signature";
 import { applyDeliveryEvent } from "./delivery-status";
+import { attendanceOccurrenceKey, attendanceAuthorityTransaction, callAttendanceAuthority,
+  type AttendanceAuthorityCall, type AttendanceAuthorityInput } from "./attendance-authority";
 export { verifyWebhookSignature } from "./signature";
 export { applyDeliveryEvent } from "./delivery-status";
 
@@ -42,7 +45,7 @@ export function createWhatsAppWebhook(db: Database) {
 }
 
 /** Durable claim; sending/unknown records are never automatically retried. */
-export async function dispatchOne(db: Database, graph: GraphCall = graphCall, now = new Date()) {
+export async function dispatchOne(db: Database, graph: GraphCall = graphCall, now = new Date(), authority: AttendanceAuthorityCall = callAttendanceAuthority) {
   // Reconcile the inbox as well as handling webhooks immediately: an early
   // webhook and the provider acknowledgement may commit in either order.
   await db.query(`WITH candidate AS (
@@ -66,8 +69,12 @@ export async function dispatchOne(db: Database, graph: GraphCall = graphCall, no
   const claimed = await transaction(db, async tx => {
     const s = await readSettings(tx, true);
     if (!s.enabled) return null;
-    const { rows } = await tx.query(`SELECT * FROM notification_messages WHERE status='queued'
-      ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`);
+    // Manual, explicitly confirmed work must not be starved by an unavailable
+    // automation authority. JSON access also works before attendance migration.
+    const { rows } = await tx.query(`SELECT m.* FROM notification_messages m
+      JOIN notification_batches b ON b.id=m.batch_id WHERE m.status='queued'
+      ORDER BY CASE WHEN to_jsonb(b)->>'attendance_context' IS NULL THEN 0 ELSE 1 END,m.id
+      LIMIT 1 FOR UPDATE OF m SKIP LOCKED`);
     const message = rows[0];
     if (!message) return null;
     if (!await attendanceDispatchAllowed(tx, message.batch_id, now)) {
@@ -87,12 +94,40 @@ export async function dispatchOne(db: Database, graph: GraphCall = graphCall, no
         retryable=false,updated_at=clock_timestamp() WHERE id=$1`, [message.id]);
       return null;
     }
+    const { rows: batches } = await tx.query(`SELECT to_jsonb(b)->'attendance_context' AS context
+      FROM notification_batches b WHERE id=$1`,[message.batch_id]);
+    const context = batches[0]?.context;
+    const attendanceClaim: AttendanceAuthorityInput | null = context ? {
+      action:"attempt",waba_id:s.waba_id,phone_number_id:s.phone_number_id,
+      occurrence_key:attendanceOccurrenceKey(s,message.phone,context),attempt_token:randomUUID(),
+    } : null;
     await tx.query(`UPDATE notification_messages SET status='sending',attempts=attempts+1,attempt_started_at=clock_timestamp(),
       updated_at=clock_timestamp(),retryable=false WHERE id=$1`, [message.id]);
-    return { message, settings: s };
+    return { message, settings: s, attendanceClaim };
   });
   if (!claimed) return false;
-  const { message, settings: s } = claimed;
+  const { message, settings: s, attendanceClaim } = claimed;
+  if (attendanceClaim) {
+    try {
+      // Legacy queued attendance also reserves before consuming. No Graph call
+      // is allowed without a committed one-use permit from production.
+      const reserved = await attendanceAuthorityTransaction(db,{...attendanceClaim,action:"reserve",attempt_token:undefined},authority);
+      const permit = reserved.allowed
+        ? await attendanceAuthorityTransaction(db,attendanceClaim,authority) : reserved;
+      if (!permit.allowed) {
+        await db.query(`UPDATE notification_messages SET status='cancelled',error_code=$2,retryable=false,
+          updated_at=clock_timestamp() WHERE id=$1 AND status='sending'`,
+        [message.id,`ATTENDANCE_${permit.reason}`]);
+        return false;
+      }
+    } catch (error) {
+      // A network failure may hide a committed permit. Requeueing is safe:
+      // the next attempt uses a NEW token and cannot consume that permit again.
+      await db.query(`UPDATE notification_messages SET status='queued',error_code='ATTENDANCE_AUTHORITY_UNAVAILABLE',
+        retryable=false,updated_at=clock_timestamp() WHERE id=$1 AND status='sending'`,[message.id]);
+      throw error;
+    }
+  }
   let providerId: string;
   try {
     const response = await graph(`/${s.graph_version}/${s.phone_number_id}/messages`, { method: "POST", body: {
@@ -106,9 +141,16 @@ export async function dispatchOne(db: Database, graph: GraphCall = graphCall, no
       throw new GraphError("PROVIDER_RESPONSE_UNKNOWN", false);
   } catch (error) {
     const definite = error instanceof GraphError && error.definitive;
+    let retryable = definite;
+    if (definite && attendanceClaim) {
+      // Release only a definite provider rejection, never timeouts/unknowns.
+      // If release fails, suppress retry rather than guess about shared state.
+      try { retryable = (await attendanceAuthorityTransaction(db,{...attendanceClaim,action:"reject"},authority)).allowed; }
+      catch { retryable = false; }
+    }
     await db.query(`UPDATE notification_messages SET status=$2,error_code=$3,retryable=$4,updated_at=clock_timestamp()
       WHERE id=$1 AND status='sending'`, [message.id, definite ? "failed" : "unknown",
-      error instanceof GraphError ? error.code : "PROVIDER_OUTCOME_UNKNOWN", definite]);
+      error instanceof GraphError ? error.code : "PROVIDER_OUTCOME_UNKNOWN", retryable]);
     return true;
   }
   // A database failure after Meta accepted must not cause another send.
