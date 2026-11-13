@@ -2,11 +2,12 @@ import { createHash, createHmac } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
 import { endpoint, httpError, transaction, type Database, type Queryable } from "../integrations/common";
-import { decryptCredential, normalizeWhatsAppPhone, safeEqual } from "../integrations/security";
+import { normalizeWhatsAppPhone, safeEqual } from "../integrations/security";
 import { graphCall, GraphError, type GraphCall } from "./provider";
 import { readSettings } from "./service";
 import { attendanceDispatchAllowed } from "./attendance";
 import { resolveAppSecret } from "./app-secret";
+import { resolveVerifyToken } from "./verify-token";
 
 export async function applyDeliveryEvent(db: Queryable, providerId: string, status: string, code: string | null) {
   const predecessor: Record<string, string[]> = {
@@ -28,9 +29,10 @@ export function createWhatsAppWebhook(db: Database) {
   const router = Router();
   router.get("/", endpoint(async (req, res) => {
     const s = await readSettings(db);
+    const configuredToken = resolveVerifyToken(s);
     const token = req.query["hub.verify_token"];
-    if (req.query["hub.mode"] !== "subscribe" || typeof token !== "string" || !s.verify_token_ciphertext
-      || !safeEqual(token, decryptCredential(s.verify_token_ciphertext, "whatsapp:verify_token")))
+    if (req.query["hub.mode"] !== "subscribe" || typeof token !== "string" || !configuredToken
+      || !safeEqual(token, configuredToken))
       throw httpError(403, "تعذر التحقق من الربط", "Webhook verification failed");
     const challenge = z.string().max(500).parse(req.query["hub.challenge"]);
     res.type("text/plain").send(challenge);

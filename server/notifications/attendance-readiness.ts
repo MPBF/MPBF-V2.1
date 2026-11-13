@@ -4,6 +4,7 @@ import { normalizeWhatsAppPhone } from "../integrations/security";
 import { attendanceBatchId, evaluateAttendanceEligibility, readAttendanceEligibilityAssignments, readAttendanceSettings, shiftBounds, type AttendanceCandidate } from "./attendance";
 import { readSettings } from "./service";
 import { hasAppSecret } from "./app-secret";
+import { hasVerifyToken } from "./verify-token";
 
 /** SELECTs only: no queue creation, provider access, audit writes or settings changes. */
 export async function readAttendanceReadiness(
@@ -12,7 +13,7 @@ export async function readAttendanceReadiness(
   const settings = await readAttendanceSettings(db);
   const channel = await readSettings(db);
   const globalReasons: AttendanceReason[] = [];
-  if (!channel.enabled || !channel.waba_id || !channel.phone_number_id || !hasAppSecret(channel) || !channel.verify_token_ciphertext)
+  if (!channel.enabled || !channel.waba_id || !channel.phone_number_id || !hasAppSecret(channel) || !hasVerifyToken(channel))
     globalReasons.push("channel_not_ready");
   const actors = await db.query(`SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id
     WHERE u.id=$1 AND u.status='active' AND r.permissions::jsonb ?| ARRAY['admin','manage_whatsapp']`, [settings.updated_by]);

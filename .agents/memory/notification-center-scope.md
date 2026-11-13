@@ -62,3 +62,12 @@ the server, without revealing it or activating sending.
 silently replace that value through the ordinary settings form or duplicate
 it into stored settings. Cloud API access tokens and webhook verification
 tokens are separate credentials, not substitutes for the app secret.
+
+The user also chose project Secrets for the webhook verification token.
+
+**Why:** the user requested a system secret and supplied `META_VERIFY_TOKEN`
+through the secure form.
+
+**How to apply:** the configured environment token overrides the encrypted
+legacy setting without copying it to the database. Never reveal it in the UI,
+logs, or chat; the same token must be entered in Meta's webhook configuration.

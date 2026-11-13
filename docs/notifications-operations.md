@@ -18,6 +18,13 @@ instructions to update project secrets. Restart the app after a secret change,
 and ensure the appropriate production secret is configured before republishing.
 If the environment secret is absent, the legacy encrypted setting still works.
 The webhook verification token and Cloud API access token remain separate.
+For a project-managed verification token, set `META_VERIFY_TOKEN` in Replit
+Secrets (16–500 characters). It overrides the encrypted saved token without
+copying its value to the database. Leave the verification-token form field
+blank; the API rejects manual replacements while this secret is configured.
+Use exactly the same value in Meta's Verify Token field. The API exposes only
+`has_verify_token` and `verify_token_source`, never the token. Restart after
+changing it and configure the production secret before republishing.
 Configure `/api/notifications/webhook` in Meta against the actual deployed
 origin and subscribe to the messages webhook field. Do not use a development
 origin for a permanent production webhook.
