@@ -27,8 +27,56 @@ message per 6.5-second tick; this intentionally favors operational safety over
 bulk throughput.
 
 Consent is tied to the normalized current telephone number; changing a user's
-phone requires fresh consent. Attendance/account classifications organize
-messages only; no attendance automation or password delivery is active.
+phone requires fresh consent. Password delivery is not active.
+
+## Attendance confirmations and shift reminders
+
+The Attendance messages tab prepares automation, **disabled by default**.
+The owner approved confirmations after check-in/checkout commits, reminders
+30 minutes before start and 15 minutes before end, and explicitly chose to
+leave sending off. No real test recipient has been approved.
+
+Choose approved supported UTILITY templates with exactly three positional
+parameters: employee name, Riyadh shift-start date (`YYYY-MM-DD`), and time
+(`HH:mm`). Confirmation time is the actual attendance timestamp; reminder
+time is the scheduled boundary. Overnight checkout retains the shift start
+date. Templates are selected independently for all four message kinds.
+
+Both WhatsApp sending and attendance automation must be enabled explicitly.
+Activation requires management authority, valid templates, configured webhook
+credentials, and a UI acknowledgement of actual messages and possible fees.
+Each save invalidates previously queued automation and establishes a new
+activation time; historical punches and preactivation reminder times are not
+backfilled. Changing configuration never duplicates an already queued shift
+occurrence, even if its earlier message was cancelled.
+
+Self-service punches request enqueueing immediately after commit. A 30-second
+recovery scanner also reads committed sessions; a notification failure never
+rolls back attendance. Batches use deterministic employee/assignment/shift/kind
+keys and serialize against settings changes. Delivery still uses the shared
+6.5-second queue, so provider submission is not instantaneous.
+
+Only active assigned employees with phone-bound recorded consent are eligible.
+Dated approved leave is excluded; undated legacy leave is not guessed.
+Start reminders require no attendance session; end reminders require an open
+session. New reminder batches are collected within two minutes of their due
+time, never caught up later. Once queued they can dispatch until the shift
+boundary; expired reminders are cancelled rather than sent late. Eligibility,
+template approval, issuing manager authority and current settings are rechecked
+before dispatch. Unknown outcomes are never retried automatically.
+
+The scanner runs only while the application process is running. It is not an
+external always-on scheduler. Before later activation, review hosting uptime
+and queue capacity for the employee count; no deployment settings were changed.
+
+Apply `migrations/0025_attendance_notifications.sql` after the base notification
+migration through the approved schema process. Development-only runner:
+`npx tsx scripts/apply-attendance-notifications-migration.ts`. No production
+schema changes or real WhatsApp sends are part of this preparation.
+
+Run `bash scripts/test-attendance-notifications-isolated.sh` for disposable
+database regressions. Its focused transpilation tests runtime behavior;
+`npm run check` separately checks application types.
 
 ## API keys and outgoing connection definitions
 

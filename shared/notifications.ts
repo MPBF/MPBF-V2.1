@@ -29,7 +29,7 @@ export type NotificationMessage = {
 };
 export type NotificationOverview = {
   counts: Partial<Record<MessageStatus, number>>; total: number; opted_in_users: number;
-  approved_templates: number; channels: { whatsapp: boolean; sms: false; internal: false };
+  approved_templates: number; channels: { whatsapp: boolean; sms: false; internal: boolean };
 };
 export type ApiIntegrationKey = {
   id: number; name: string; prefix: string; scopes: IntegrationScope[];

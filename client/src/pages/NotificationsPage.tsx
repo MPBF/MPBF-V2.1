@@ -2,12 +2,16 @@ import { Activity, AlertTriangle, Check, CheckCircle2, ChevronLeft, ChevronRight
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type InputHTMLAttributes } from "react";
 
 import { MESSAGE_STATUSES, type NotificationMessage, type NotificationOverview, type NotificationRecipient, type NotificationSettings, type WhatsAppTemplate } from "../../../shared/notifications";
+import { WHATSAPP_PERMISSIONS } from "../../../shared/internal-notifications";
+import InternalNotifications from "./notifications/InternalNotifications";
 import i18n from "../i18n";
 import { api } from "../lib/app-api";
 
 import "./notifications.css";
+import AttendanceNotificationControls from "./AttendanceNotificationControls";
+import AttendanceReadiness from "./notifications/AttendanceReadiness";
 
-type Props = { user: { permissions?: string[] } };
+type Props = { user: { id?: number; permissions?: string[] } };
 type Section = { id: string; name: string; name_ar: string | null };
 type PreviewRecipient = { id: number; name: string; name_ar?: string | null; phone: string; eligible: boolean; reason: string | null };
 type MessagePreview = { body: string; recipients: PreviewRecipient[]; template_name: string; language: string };
@@ -25,9 +29,10 @@ const statusCopy = (status: string) => ({
 const statusClass = (status: string) => ["delivered", "read", "sent"].includes(status) ? "good" : status === "failed" ? "bad" : status === "unknown" ? "unknown" : "";
 
 export default function NotificationsPage({ user }: Props) {
+  const whatsapp = canDo(user, [...WHATSAPP_PERMISSIONS]);
   const manager = canDo(user, ["manage_whatsapp", "admin"]);
   const sender = canDo(user, ["send_notifications", "manage_whatsapp", "admin"]);
-  const [tab, setTab] = useState("compose");
+  const [tab, setTab] = useState("internal");
   const [overview, setOverview] = useState<NotificationOverview | null>(null);
   const [settings, setSettings] = useState<NotificationSettings | null>(null);
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
@@ -60,6 +65,7 @@ export default function NotificationsPage({ user }: Props) {
   const [templateBusy, setTemplateBusy] = useState(false);
 
   const loadOverview = useCallback(async () => {
+    if (!whatsapp || tab === "internal") return;
     setError("");
     const results = await Promise.allSettled([
       api("/notifications/overview"), api("/notifications/settings"),
@@ -72,7 +78,7 @@ export default function NotificationsPage({ user }: Props) {
     else setError((settingsResult.reason as Error).message || tx("تعذر تحميل الإعدادات", "Could not load settings"));
     if (templatesResult.status === "fulfilled") setTemplates((templatesResult.value.rows || []) as WhatsAppTemplate[]);
     else setError((templatesResult.reason as Error).message || tx("تعذر تحميل القوالب", "Could not load templates"));
-  }, []);
+  }, [whatsapp, tab]);
   useEffect(() => { void loadOverview(); }, [loadOverview, refresh]);
   useEffect(() => {
     if (!settings) return;
@@ -183,29 +189,34 @@ export default function NotificationsPage({ user }: Props) {
     catch (e) { setError((e as Error).message); }
   };
   const tabs = [
+    ["internal", tx("تنبيهاتي", "My notifications"), MessageSquareText],
+    ...(whatsapp ? [
     ["compose", tx("إرسال رسالة", "Compose"), Send],
     ["templates", tx("القوالب والموافقة", "Templates & consent"), MessageSquareText],
     ["logs", tx("سجل الإرسال", "Message log"), Activity],
+    ["attendance", tx("رسائل الحضور", "Attendance messages"), Clock3],
     ["settings", tx("اتصال واتساب", "WhatsApp connection"), Settings2],
+    ] as const : []),
   ] as const;
   const inputText = (id: string, label: string, value: string, onChange: (value: string) => void, props: InputHTMLAttributes<HTMLInputElement> = {}) => <div className="field"><label htmlFor={id}>{label}</label><input id={id} value={value} onChange={(e) => onChange(e.target.value)} {...props} /></div>;
 
   return <div className="notify-page">
-    <header className="notify-hero"><div><div className="eyebrow">{tx("التواصل التشغيلي · واتساب", "OPERATIONS MESSAGING · WHATSAPP")}</div><h2>{tx("مركز الإشعارات", "Notifications center")}</h2><p>{tx("إرسال رسائل الموظفين بالقوالب المعتمدة والموافقة المسجلة. قبول مزود الخدمة ليس إثباتاً على وصول الرسالة.", "Message employees with approved templates and recorded consent. Provider acceptance is not proof of delivery.")}</p></div><div className="notify-hero-mark" aria-hidden="true"><MessageSquareText size={30} /></div></header>
+    <header className="notify-hero"><div><div className="eyebrow">{tx("التنبيهات الداخلية والتواصل التشغيلي", "INTERNAL NOTIFICATIONS & OPERATIONS MESSAGING")}</div><h2>{tx("مركز الإشعارات", "Notifications center")}</h2><p>{tx("تنبيهاتك الخاصة وإدارة الإرسال حسب الصلاحيات. إرسال واتساب لا يثبت التسليم.", "Your private notifications and permission-controlled delivery. WhatsApp submission is not proof of delivery.")}</p></div><div className="notify-hero-mark" aria-hidden="true"><MessageSquareText size={30} /></div></header>
     {error && <div className="error" role="alert">{error}<button className="btn btn-plain" type="button" onClick={() => setRefresh((n) => n + 1)}>{tx("إعادة المحاولة", "Retry")}</button></div>}
     {saved && <div className="success" role="status"><Check size={16} />{saved}</div>}
-    {overview ? <section className="notify-summary" aria-label={tx("ملخص الإشعارات", "Notifications summary")}>
+    {tab !== "internal" && (overview ? <section className="notify-summary" aria-label={tx("ملخص الإشعارات", "Notifications summary")}>
       {[
         [tx("إجمالي الرسائل", "Messages total"), overview.total], [tx("الموافقة المسجلة", "Consented employees"), overview.opted_in_users],
         [tx("قوالب معتمدة", "Approved templates"), overview.approved_templates], [tx("في الانتظار", "Queued"), overview.counts.queued || 0],
         [tx("تم التسليم", "Delivered"), overview.counts.delivered || 0],
       ].map(([label, value]) => <div className="notify-metric" key={String(label)}><span>{label}</span><strong>{value}</strong></div>)}
-    </section> : <div className="notify-skeleton" aria-label={tx("جارٍ التحميل", "Loading")}><div className="skeleton" /><div className="skeleton" /></div>}
-    <div className="notify-note"><strong>{tx("النطاق الحالي", "Available now")}: </strong>{tx("واتساب فقط. الرسائل النصية والإشعارات الداخلية غير مفعّلة. لا توجد قواعد آلية للحضور أو الحسابات؛ كلمات المرور المحفوظة لا تُرسل.", "WhatsApp only. SMS and internal messaging are disabled. Attendance and account automation are not active; stored passwords are never sent.")}</div>
+    </section> : <div className="notify-skeleton" aria-label={tx("جارٍ التحميل", "Loading")}><div className="skeleton" /><div className="skeleton" /></div>)}
+    <div className="notify-note"><strong>{tx("النطاق الحالي", "Available now")}: </strong>{tx("التنبيهات الداخلية وواتساب حسب الصلاحيات. الرسائل النصية غير مفعّلة. رسائل الحضور لها إعدادات مستقلة وهي متوقفة افتراضيًا؛ كلمات المرور المحفوظة لا تُرسل.", "Internal notifications and WhatsApp according to permissions. SMS is disabled. Attendance messages have separate settings and are disabled by default; stored passwords are never sent.")}</div>
     <div className="notify-tabs" role="tablist" aria-label={tx("أقسام الإشعارات", "Notification sections")}>
       {tabs.map(([id, label, Icon]) => <button type="button" key={id} role="tab" id={`notify-tab-${id}`} aria-controls={`notify-panel-${id}`} aria-selected={tab === id} onClick={() => setTab(id)}><Icon size={16} />{label}</button>)}
     </div>
     <section className="notify-panel" id={`notify-panel-${tab}`} role="tabpanel" aria-labelledby={`notify-tab-${tab}`}>
+      {tab === "internal" && <InternalNotifications key={`${user.id}:${JSON.stringify(user.permissions)}`} user={user} />}
       {tab === "compose" && <><div className="notify-panel-head"><h3>{tx("رسالة بقالب معتمد", "Approved-template message")}</h3><span className="notify-tag"><ShieldCheck size={14} />{tx("لا توجد رسالة حرة", "No free-text sending")}</span></div><div className="notify-panel-body">
         {!sender && <div className="notify-note warning">{tx("لديك صلاحية العرض فقط. الإرسال متاح للمخوّلين.", "View only. Sending requires an authorized role.")}</div>}
         <div className="notify-grid">
@@ -248,6 +259,7 @@ export default function NotificationsPage({ user }: Props) {
         {messages.map((m) => <article className="notify-log-row" key={m.id}><div><strong>{m.recipient_name || "—"}</strong><small className="cell-sub">{m.phone || "—"} · {m.template_name}</small></div><span className={`notify-tag ${statusClass(m.status)}`}>{statusCopy(m.status)}</span><span><small>{tx("تحديث", "Updated")}: {fmt(m.updated_at)}</small><small className="cell-sub">{tx("المحاولات", "Attempts")}: {m.attempts} · {m.error_code || ""}</small></span><div className="notify-log-actions">{m.status === "failed" && m.retryable && <button className="btn btn-muted" onClick={() => void messageAction(m, "retry")}>{tx("إعادة المحاولة", "Retry")}</button>}{m.status === "queued" && <button className="btn btn-danger" onClick={() => void messageAction(m, "cancel")}>{tx("إلغاء", "Cancel")}</button>}</div></article>)}
         {!messages.length && <div className="notify-empty"><strong>{tx("لا توجد رسائل في السجل", "No messages in this log")}</strong>{tx("ستظهر الرسائل بعد إرسالها إلى قائمة الانتظار.", "Messages appear here once queued.")}</div>}
       </div><div className="notify-pagination"><button className="btn btn-muted" disabled={!messageOffset} onClick={() => setMessageOffset(Math.max(0, messageOffset - 25))}>{tx("السابق", "Previous")}</button><span>{messageTotal ? messageOffset + 1 : 0}–{Math.min(messageOffset + 25, messageTotal)} / {messageTotal}</span><button className="btn btn-muted" disabled={messageOffset + 25 >= messageTotal} onClick={() => setMessageOffset(messageOffset + 25)}>{tx("التالي", "Next")}</button></div></>}
+      {tab === "attendance" && <><AttendanceNotificationControls manager={manager} templates={templates} /><AttendanceReadiness statusCopy={statusCopy} /></>}
       {tab === "settings" && <><div className="notify-panel-head"><h3>{tx("تهيئة اتصال WhatsApp Business", "WhatsApp Business connection")}</h3><span className={`notify-tag ${settings?.enabled ? "good" : "bad"}`}>{settings?.enabled ? tx("الإرسال مفعّل", "Sending enabled") : tx("الإرسال متوقف", "Sending disabled")}</span></div><div className="notify-panel-body">
         {!manager && <div className="notify-note warning">{tx("إعدادات للعرض فقط. مفاتيح الاتصال الحساسة لا تُعرض بعد الحفظ.", "Read-only settings. Sensitive credentials are never shown after saving.")}</div>}
         <form className="notify-grid" onSubmit={saveSettings}>

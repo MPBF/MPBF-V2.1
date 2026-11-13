@@ -1,4 +1,7 @@
 /* Orders-only table treatment. Other EntityPage tables do not match these selectors. */
+.order-production-item strong { color:var(--teal-deep); direction:ltr; unicode-bidi:isolate; }
+.order-production-item span { overflow-wrap:anywhere; }
+.order-production-quantity { font-weight:700; color:var(--ink); }
 .table-wrap:has(.order-table) { background:var(--theme-order-table-table-wrap-has-order-table-surface); padding:0 12px 12px; }
 .order-table { border-collapse:separate; border-spacing:0 8px; min-width:760px; width:100%; table-layout:fixed; }
 .order-table th { background:transparent; padding:10px 13px 4px; color:var(--theme-order-table-order-table-th-text); text-align:center; }

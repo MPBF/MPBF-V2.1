@@ -1,3 +1,11 @@
+.internal-fields { border: 0; padding: 0; min-width: 0; }
+.internal-fields fieldset { margin: 16px 0; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.internal-inbox { display: grid; gap: 12px; }
+.internal-notice { padding: 16px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; overflow-wrap: anywhere; }
+.internal-notice.is-unread { border-inline-start: 4px solid var(--accent, #2563eb); }
+.internal-notice h4 { margin: 0; overflow-wrap: anywhere; }
+.internal-notice time { display: block; font-size: 12px; margin-block: 12px; }
+.internal-composer { margin-top: 24px; }
 .notify-page,.integrations-page { --np-ink:#203b39; --np-muted:#647b77; --np-line:#d5e2dc; --np-tint:#edf4ef; color:var(--np-ink); display:grid; gap:18px; }
 .notify-hero { position:relative; overflow:hidden; padding:24px 26px; background:#e8f1eb; border:1px solid #d4e2d8; display:flex; justify-content:space-between; align-items:center; gap:20px; }
 .notify-hero:after { content:""; position:absolute; inset-block:0; inset-inline-end:0; width:10px; background:#d18a52; }
@@ -16,6 +24,10 @@
 .notify-panel-head { padding:15px 18px; border-bottom:1px solid var(--np-line); display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
 .notify-panel-head h3 { margin:0; font-size:15px; }
 .notify-panel-body { padding:18px; }
+.attendance-readiness-table { max-width:100%; overflow-x:auto; margin-block:16px; }
+.attendance-readiness-table table { width:100%; min-width:640px; border-collapse:collapse; text-align:start; }
+.attendance-readiness-table th,.attendance-readiness-table td { text-align:start; padding:12px; border-bottom:1px solid var(--np-line); vertical-align:top; overflow-wrap:anywhere; }
+.attendance-readiness-table ul { margin:0; padding-inline-start:18px; }
 .notify-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 14px; }
 .notify-grid .wide { grid-column:1/-1; }
 .notify-note { padding:12px 14px; border-inline-start:3px solid #789a88; background:#edf4ef; color:#4c6860; line-height:1.8; }

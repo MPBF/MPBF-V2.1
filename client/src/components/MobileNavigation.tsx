@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
 import { ChevronDown, X, type LucideIcon } from "lucide-react";
 import { translate } from "../i18n";
+import { NotificationUnread, unreadLabel } from "./NotificationUnread";
 import "./MobileNavigation.css";
 
 export type MobileNavItem = readonly [href: string, label: string, Icon: LucideIcon, permissions: readonly string[]];
@@ -11,9 +12,10 @@ type Props = {
   location: string;
   isActive: (href: string, location: string) => boolean;
   authorizationKey: string;
+  unreadCount?: number;
 };
 
-export default function MobileNavigation({ visibleNav, location, isActive, authorizationKey }: Props) {
+export default function MobileNavigation({ visibleNav, location, isActive, authorizationKey, unreadCount = 0 }: Props) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -31,6 +33,8 @@ export default function MobileNavigation({ visibleNav, location, isActive, autho
       : firstQuickLinks
     : visibleNav;
   const activeIsHidden = compact && !quickLinks.some(([href]) => isActive(href, location));
+  const hiddenNotifications = visibleNav.some(([href]) => href === "/notifications") && !quickLinks.some(([href]) => href === "/notifications");
+  const navLabel = (label: string, href: string) => `${translate(label)}${href === "/notifications" && unreadCount ? `, ${unreadLabel(unreadCount)}` : ""}`;
 
   useEffect(() => {
     setOpen(false);
@@ -110,18 +114,20 @@ export default function MobileNavigation({ visibleNav, location, isActive, autho
       {quickLinks.map(([href, label, Icon]) => {
         const active = isActive(href, location);
         return <Link key={href} href={href} className={`mobile-navigation-link${active ? " is-active" : ""}`}
-          aria-label={translate(label)} aria-current={active ? "page" : undefined} data-mobile-nav-link={href}>
+          aria-label={navLabel(label, href)} aria-current={active ? "page" : undefined} data-mobile-nav-link={href}>
           <Icon aria-hidden="true" />
           <span>{translate(label)}</span>
+          {href === "/notifications" && <NotificationUnread count={unreadCount} />}
         </Link>;
       })}
       {compact && <button ref={moreRef} type="button"
         className={`mobile-navigation-link mobile-navigation-more${activeIsHidden ? " is-active" : ""}`}
-        aria-label={translate("المزيد")} aria-haspopup="dialog" aria-expanded={open}
+        aria-label={`${translate("المزيد")}${hiddenNotifications && unreadCount ? `, ${unreadLabel(unreadCount)}` : ""}`} aria-haspopup="dialog" aria-expanded={open}
         aria-current={activeIsHidden ? "page" : undefined}
         onClick={() => setOpen(true)}>
         <ChevronDown aria-hidden="true" />
         <span>{translate("المزيد")}</span>
+        {hiddenNotifications && <NotificationUnread count={unreadCount} />}
       </button>}
     </div>
     {open && <div className="mobile-navigation-backdrop" onMouseDown={(event) => {
@@ -138,10 +144,11 @@ export default function MobileNavigation({ visibleNav, location, isActive, autho
           {visibleNav.map(([href, label, Icon]) => {
             const active = isActive(href, location);
             return <Link key={href} href={href} className={`mobile-navigation-sheet-link${active ? " is-active" : ""}`}
-              aria-label={translate(label)} aria-current={active ? "page" : undefined}
+              aria-label={navLabel(label, href)} aria-current={active ? "page" : undefined}
               data-mobile-nav-page={href} onClick={() => setOpen(false)}>
               <Icon aria-hidden="true" />
               <span>{translate(label)}</span>
+              {href === "/notifications" && <NotificationUnread count={unreadCount} />}
               {active && <span className="mobile-navigation-current">{translate("الصفحة الحالية")}</span>}
             </Link>;
           })}

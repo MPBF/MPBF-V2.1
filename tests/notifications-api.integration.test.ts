@@ -52,12 +52,14 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
       CREATE TABLE production_orders(id int PRIMARY KEY,order_id int,production_order_number text,status text,quantity_kg numeric,final_quantity_kg numeric);
     `);
     await pool.query(readFileSync("migrations/0024_notifications_integrations.sql", "utf8"));
+    await pool.query(readFileSync("migrations/0025_internal_notifications.sql", "utf8"));
+    await pool.query(readFileSync("migrations/0025_attendance_notifications.sql", "utf8"));
     graph = jest.fn<GraphCall>();
     const app = express();
     app.use("/api/notifications/webhook", express.raw({ type: "application/json" }), createWhatsAppWebhook(db));
     app.use(express.json());
     app.use((req: any, _res, next) => {
-      if (req.headers["x-test-permissions"]) req.user = { id: 1, permissions: JSON.parse(req.headers["x-test-permissions"]) };
+      if (req.headers["x-test-permissions"]) req.user = { id: Number(req.headers["x-test-user"] || 1), permissions: JSON.parse(req.headers["x-test-permissions"]) };
       next();
     });
     app.use("/api/integrations", createIntegrationRouter(db));
@@ -72,7 +74,7 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
   });
   beforeEach(async () => {
     graph.mockReset();
-    await pool.query(`TRUNCATE notification_messages,notification_batches,notification_consents,notification_templates,
+    await pool.query(`TRUNCATE internal_notification_batches,notification_messages,notification_batches,notification_consents,notification_templates,
       notification_delivery_events,integration_audit,integration_external_connections,integration_api_keys,users,roles,sections RESTART IDENTITY CASCADE;
       INSERT INTO roles VALUES(1,'["admin"]'),(2,'["view_user_dashboard"]');
       INSERT INTO sections VALUES('S1','Factory','المصنع');
@@ -96,6 +98,110 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     await pool.query(`INSERT INTO notification_consents(user_id,consented,phone,consented_at,recorded_by)
       VALUES(2,true,'966551234567',clock_timestamp(),1) ON CONFLICT(user_id) DO UPDATE SET consented=true`);
   }
+  const internalInput = () => ({ request_id: randomUUID(), title: "Private notice", body: "Fixture internal notification",
+    user_ids: [2], section_ids: [], deep_link: "/orders", confirmed: true });
+  async function internalReady() {
+    await pool.query(`UPDATE roles SET permissions='["view_notifications"]' WHERE id=2;
+      INSERT INTO sections VALUES('S2','Other','آخر');
+      INSERT INTO users VALUES(3,'outsider','Outsider',NULL,NULL,'active',2,'S2'),
+        (4,'inactive','Inactive',NULL,NULL,'inactive',2,'S1');
+      INSERT INTO roles VALUES(3,'["view_user_dashboard"]');
+      INSERT INTO users VALUES(5,'no_access','No access',NULL,NULL,'active',3,'S1');`);
+  }
+  it("delivers once per eligible user across overlapping user/section targets and concurrent retries", async () => {
+    await internalReady();
+    const input = { ...internalInput(), section_ids: ["S1"] };
+    const responses = await Promise.all([
+      request("/api/notifications/internal", "POST", input, ["manage_alerts"]),
+      request("/api/notifications/internal", "POST", input, ["manage_alerts"]),
+    ]);
+    expect(responses.map(r => r.status).sort()).toEqual([200, 201]);
+    const rows = (await pool.query("SELECT user_id FROM internal_notifications ORDER BY user_id")).rows;
+    expect(rows).toEqual([{ user_id: 1 }, { user_id: 2 }]);
+    expect((await request("/api/notifications/internal", "POST", { ...input, body: "Changed" }, ["manage_alerts"])).status).toBe(409);
+    expect((await request("/api/notifications/internal", "POST", input, ["manage_alerts"], { "x-test-user": "2" })).status).toBe(409);
+  });
+  it("isolates inboxes and read state even from administrators and ignores user spoofing", async () => {
+    await internalReady();
+    await request("/api/notifications/internal", "POST", internalInput());
+    const path = "/api/notifications/internal";
+    expect((await (await request(`${path}?user_id=2`)).json()).rows).toEqual([]);
+    expect((await (await request(`${path}/unread-count`)).json()).count).toBe(0);
+    const headers = { "x-test-user": "2" }, permissions = ["view_notifications"];
+    const first = await request(path, "GET", undefined, permissions, headers);
+    expect(first.headers.get("cache-control")).toBe("no-store");
+    const { rows } = await first.json();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].deep_link).toBeNull(); // Recipient cannot read orders.
+    expect(rows[0].user_id).toBeUndefined();
+    expect((await request(`${path}/${rows[0].id}/read`, "POST", { user_id: 2 })).status).toBe(404);
+    expect((await request(`${path}/2147483647/read`, "POST", {}, permissions, headers)).status).toBe(404);
+    const read = await (await request(`${path}/${rows[0].id}/read`, "POST", {}, permissions, headers)).json();
+    expect(read.read_at).toBeTruthy();
+    expect((await (await request(`${path}/${rows[0].id}/read`, "POST", {}, permissions, headers)).json()).read_at).toBe(read.read_at);
+    // Fresh HTTP requests re-read database state, not in-memory/session state.
+    expect((await (await request(path, "GET", undefined, permissions, headers)).json()).rows[0].read_at).toBe(read.read_at);
+    expect((await (await request(`${path}/unread-count`, "GET", undefined, permissions, headers)).json()).count).toBe(0);
+    expect((await (await request(`${path}?unread=true`, "GET", undefined, permissions, headers)).json()).total).toBe(0);
+  });
+  it("limits read-all to the current owner and the displayed snapshot", async () => {
+    await internalReady();
+    await request("/api/notifications/internal", "POST", { ...internalInput(), user_ids: [2, 3] });
+    const through = (await pool.query("SELECT id FROM internal_notifications WHERE user_id=2")).rows[0].id;
+    await request("/api/notifications/internal", "POST", internalInput());
+    expect((await request("/api/notifications/internal/read-all", "POST", { through_id: through },
+      ["view_notifications"], { "x-test-user": "2" })).status).toBe(200);
+    const result = await pool.query("SELECT user_id,read_at IS NULL AS unread FROM internal_notifications ORDER BY id");
+    expect(result.rows).toEqual([{ user_id: 2, unread: false }, { user_id: 3, unread: true }, { user_id: 2, unread: true }]);
+  });
+  it.each([[], ["view_user_dashboard"], ["view_notifications"], ["view_alerts"], ["manage_whatsapp"]].map(permissions => ({ permissions })))(
+    "enforces least privilege for internal sending and recipient lookup: $permissions", async ({ permissions }) => {
+      expect((await request("/api/notifications/internal", "POST", internalInput(), permissions)).status).toBe(permissions.length ? 403 : 401);
+      expect((await request("/api/notifications/internal/targets", "GET", undefined, permissions)).status).toBe(permissions.length ? 403 : 401);
+    });
+  it.each(["manage_alerts", "send_notifications"])("allows minimum sender permission %s without requiring WhatsApp or HR access", async permission => {
+    await internalReady();
+    const result = await request("/api/notifications/internal/targets?section_id=S1", "GET", undefined, [permission]);
+    expect(result.status).toBe(200);
+    const data = await result.json();
+    expect(data.rows.map((r: any) => r.id)).toEqual([1, 2]);
+    expect(data.rows[0].phone).toBeUndefined();
+    expect((await request("/api/notifications/internal", "POST", internalInput(), [permission])).status).toBe(201);
+  });
+  it.each(["view_notifications", "manage_alerts"])("does not expose WhatsApp messages or phone numbers to personal/internal roles: %s", async permission => {
+    for (const endpoint of ["overview", "settings", "recipients", "sections", "messages", "templates"]) {
+      expect((await request(`/api/notifications/${endpoint}`, "GET", undefined, [permission])).status).toBe(403);
+    }
+    expect((await request("/api/notifications/internal", "GET", undefined, [permission])).status).toBe(200);
+  });
+  it("validates targets, confirmation, boundaries, unsafe links and paginated personal inboxes", async () => {
+    await internalReady();
+    for (const deep_link of ["https://example.com", "//example.com", "/orders?redirect=https://example.com", "/orders/1", "/%6frders", "javascript:alert(1)"]) {
+      expect((await request("/api/notifications/internal", "POST", { ...internalInput(), deep_link })).status).toBe(400);
+    }
+    for (const extra of [{ confirmed: false }, { title: " " }, { body: "x".repeat(4001) }, { user_ids: [], section_ids: [] }]) {
+      expect((await request("/api/notifications/internal", "POST", { ...internalInput(), ...extra })).status).toBe(400);
+    }
+    for (const user_ids of [[999], [4], [5], [2, 999]]) {
+      expect((await request("/api/notifications/internal", "POST", { ...internalInput(), user_ids })).status).toBe(409);
+    }
+    expect((await pool.query("SELECT count(*)::int AS count FROM internal_notifications")).rows[0].count).toBe(0);
+    await request("/api/notifications/internal", "POST", internalInput());
+    await request("/api/notifications/internal", "POST", { ...internalInput(), title: "Second" });
+    const list = await (await request("/api/notifications/internal?limit=1&offset=1", "GET", undefined, ["view_notifications", "view_orders"], { "x-test-user": "2" })).json();
+    expect(list.total).toBe(2); expect(list.rows).toHaveLength(1); expect(list.rows[0].title).toBe("Private notice");
+    expect(list.rows[0].deep_link).toBe("/orders");
+  });
+  it("preserves warehouse-only navigation policy instead of delivering unreachable alerts", async () => {
+    await internalReady();
+    await pool.query(`INSERT INTO roles VALUES(4,'["view_notifications","view_user_dashboard","view_finished_inventory"]');
+      INSERT INTO users VALUES(6,'keeper','Keeper',NULL,NULL,'active',4,'S1');`);
+    const targets = await (await request("/api/notifications/internal/targets")).json();
+    expect(targets.rows.map((r: any) => r.id)).not.toContain(6);
+    expect((await request("/api/notifications/internal", "POST", { ...internalInput(), user_ids: [6] })).status).toBe(409);
+    expect((await request("/api/notifications/internal", "POST", { ...internalInput(), user_ids: [], section_ids: ["S1"] })).status).toBe(201);
+    expect((await pool.query("SELECT id FROM internal_notifications WHERE user_id=6")).rows).toHaveLength(0);
+  });
   it.each([[], ["*"], ["manage_settings"], ["manage_roles"], ["manage_whatsapp"]].map(grants => ({ grants })))("restricts API key management to explicit admins: $grants", async ({ grants }) => {
     expect((await request("/api/integrations/keys", "GET", undefined, grants)).status).toBe(grants.length ? 403 : 401);
   });
@@ -142,9 +248,9 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     expect((await request(`/api/integrations/connections/${row.id}`, "DELETE")).status).toBe(200);
     expect(graph).not.toHaveBeenCalled();
   });
-  it("defaults channels to disabled and requires consent tied to the current phone", async () => {
+  it("keeps external channels disabled, enables internal notifications and requires consent tied to the current phone", async () => {
     const overview = await (await request("/api/notifications/overview")).json();
-    expect(overview.channels).toEqual({ whatsapp: false, sms: false, internal: false });
+    expect(overview.channels).toEqual({ whatsapp: false, sms: false, internal: true });
     const { request_id, confirmed, ...preview } = requestBody();
     const result = await (await request("/api/notifications/messages/preview", "POST", preview)).json();
     expect(result.recipients[0]).toMatchObject({ eligible: false, reason: "CONSENT_REQUIRED" });
@@ -223,6 +329,22 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     await dispatchOne(db, graph);
     expect((await pool.query("SELECT status FROM notification_messages")).rows[0].status).toBe("delivered");
     expect(graph).toHaveBeenCalledTimes(1);
+  });
+  it("drains ordinary WhatsApp messages before the attendance migration is applied", async () => {
+    await pool.query(`DROP TABLE notification_attendance_settings;
+      ALTER TABLE notification_batches DROP COLUMN attendance_context`);
+    try {
+      await ready();
+      expect((await request("/api/notifications/messages","POST",requestBody())).status).toBe(202);
+      graph.mockResolvedValueOnce({messages:[{id:"wamid.pre-attendance-schema"}]});
+      expect(await dispatchOne(db,graph)).toBe(true);
+      expect(graph).toHaveBeenCalledTimes(1);
+      expect((await pool.query("SELECT status,attempts FROM notification_messages")).rows[0])
+        .toMatchObject({status:"accepted",attempts:1});
+    } finally {
+      await pool.query(readFileSync("migrations/0025_attendance_notifications.sql","utf8"));
+    }
+    expect((await pool.query("SELECT enabled FROM notification_attendance_settings")).rows[0].enabled).toBe(false);
   });
   it("never returns webhook secrets and invalidates old-account templates", async () => {
     await ready();

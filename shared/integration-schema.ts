@@ -43,6 +43,7 @@ export const notification_consents = pgTable("notification_consents", {
 export const notification_batches = pgTable("notification_batches", {
   id: uuid("id").primaryKey(), fingerprint: varchar("fingerprint", { length: 64 }).notNull(),
   created_by: integer("created_by").references(() => users.id, { onDelete: "set null" }), created_at: at("created_at"),
+  attendance_context: jsonb("attendance_context"),
 });
 export const notification_messages = pgTable("notification_messages", {
   id: serial("id").primaryKey(), batch_id: uuid("batch_id").notNull().references(() => notification_batches.id),
@@ -59,3 +60,14 @@ export const notification_delivery_events = pgTable("notification_delivery_event
   event_key: varchar("event_key", { length: 64 }).primaryKey(), provider_id: varchar("provider_id", { length: 300 }).notNull(),
   status: varchar("status", { length: 20 }).notNull(), error_code: varchar("error_code", { length: 80 }), created_at: at("created_at"),
 }, t => [index("notification_delivery_provider").on(t.provider_id)]);
+export const notification_attendance_settings = pgTable("notification_attendance_settings", {
+  id: integer("id").primaryKey(), enabled: boolean("enabled").notNull().default(false),
+  confirmations: boolean("confirmations").notNull().default(true), reminders: boolean("reminders").notNull().default(true),
+  start_minutes: integer("start_minutes").notNull().default(30), end_minutes: integer("end_minutes").notNull().default(15),
+  check_in_template: integer("check_in_template").references(() => notification_templates.id),
+  check_out_template: integer("check_out_template").references(() => notification_templates.id),
+  start_template: integer("start_template").references(() => notification_templates.id),
+  end_template: integer("end_template").references(() => notification_templates.id),
+  updated_by: integer("updated_by").references(() => users.id, {onDelete:"set null"}),
+  activated_at: timestamp("activated_at",{withTimezone:true}), revision: integer("revision").notNull().default(1),
+});

@@ -2,6 +2,7 @@ import { lazy, useCallback, useEffect, useMemo, useRef, useState, type Component
 import { useTranslation } from "react-i18next";
 import { ArrowRight, Boxes, Copy, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound } from "lucide-react";
 import { NOTIFICATION_PERMISSIONS } from "../../shared/notifications";
+import { NotificationUnread, useNotificationUnread } from "./components/NotificationUnread";
 import { Link, Redirect, Route, Switch, useLocation, useRoute, useSearchParams } from "wouter";
 import { availableOrderTabs, selectedOrderTab, type OrderPageTab } from "./lib/order-tabs";
 import { productionPermissions } from "../../shared/production";
@@ -313,12 +314,13 @@ function Layout({ children, user, setUser, branding }: { children: ReactNode; us
   const [loc, setLoc] = useLocation();
   const visibleNav = nav.filter(([href, , , permissions]) => canOpenMainNavigation(user, href, permissions));
   const mobileAuthorizationKey = `${user.id}:${user.role_id ?? ""}:${JSON.stringify(user.role_preview ?? null)}:${JSON.stringify(user.permissions ?? [])}:${JSON.stringify(user.production_role_binding ?? null)}`;
+  const unreadCount = useNotificationUnread(mobileAuthorizationKey, visibleNav.some(([href]) => href === "/notifications"));
   const title = loc === "/" && !can(user, ["admin"]) ? "لوحة المستخدم" : nav.find(([href]) => mainNavActive(href, loc))?.[1] || "الإدارة التشغيلية";
   const logout = async () => { try { await api("/logout", { method: "POST" }); } finally { setUser(null); setLoc("/"); } };
   return <div className="shell">
     <aside className="sidebar">
       <BrandIdentity branding={branding} />
-      <nav className="nav">{visibleNav.map(([href, label, Icon]) => <Link key={href} href={href} className={mainNavActive(href, loc) ? "active" : ""}><Icon /><span>{translate(label)}</span></Link>)}</nav>
+      <nav className="nav">{visibleNav.map(([href, label, Icon]) => <Link key={href} href={href} className={mainNavActive(href, loc) ? "active" : ""}><Icon /><span>{translate(label)}</span>{href === "/notifications" && <NotificationUnread count={unreadCount} />}</Link>)}</nav>
       <div className="side-foot">
         {user.role_preview && <DeferredContent><RoleSwitcher user={roleSwitcherUser} placement="sidebar" /></DeferredContent>}
         {translate("نظام تشغيل المصنع")}<br /><span className="mono">MPBF / CORE 01</span>
@@ -335,7 +337,7 @@ function Layout({ children, user, setUser, branding }: { children: ReactNode; us
       </header>
       {user.role_preview && <DeferredContent><RoleSwitcher user={roleSwitcherUser} placement="mobile" /></DeferredContent>}
       <div className="content">{children}</div>
-      <DeferredContent><MobileNavigation visibleNav={visibleNav} location={loc} isActive={mainNavActive} authorizationKey={mobileAuthorizationKey} /></DeferredContent>
+      <DeferredContent><MobileNavigation visibleNav={visibleNav} location={loc} isActive={mainNavActive} authorizationKey={mobileAuthorizationKey} unreadCount={unreadCount} /></DeferredContent>
     </main>
   </div>;
 }
@@ -973,7 +975,7 @@ function App() {
     <Route path="/">{isAdmin ? <Dashboard user={auth.user} /> : <UserDashboard user={auth.user} />}</Route>
     <Route path="/my-dashboard"><UserDashboard user={auth.user} /></Route>
     <Route path="/hr"><HumanResources canReviewRequests={can(auth.user, ["admin"])} /></Route>
-    <Route path="/notifications">{can(auth.user, NOTIFICATION_PERMISSIONS) ? <NotificationsPage user={auth.user} /> : <div className="empty" role="alert"><strong>{translate("لا تملك صلاحية تنفيذ هذا الإجراء")}</strong><Link className="btn btn-muted" href="/">{translate("العودة للرئيسية")}</Link></div>}</Route>
+    <Route path="/notifications">{can(auth.user, NOTIFICATION_PERMISSIONS) ? <NotificationsPage key={`${auth.user.id}:${JSON.stringify(auth.user.permissions)}`} user={auth.user} /> : <div className="empty" role="alert"><strong>{translate("لا تملك صلاحية تنفيذ هذا الإجراء")}</strong><Link className="btn btn-muted" href="/">{translate("العودة للرئيسية")}</Link></div>}</Route>
     <Route path="/customers/:id"><CustomerDetail user={auth.user} /></Route>
     <Route path="/customers"><CustomersPage user={auth.user} /></Route>
     <Route path="/products"><Redirect to="/customers?tab=products" replace /></Route>

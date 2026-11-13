@@ -5,8 +5,12 @@ import { pool } from "../db";
 import { audit, endpoint, httpError, transaction, type Database } from "../integrations/common";
 import { encryptCredential, normalizeWhatsAppPhone } from "../integrations/security";
 import { MESSAGE_STATUSES } from "../../shared/notifications";
+import { WHATSAPP_PERMISSIONS } from "../../shared/internal-notifications";
+import { createInternalNotificationsRouter } from "./internal";
 import { graphCall, providerError, type GraphCall } from "./provider";
 import { enqueueMessages, messageProjection, previewMessage, readSettings, requireConfigured, saveTemplate, sendInput, settingsView, syncTemplates } from "./service";
+import { readAttendanceSettings, saveAttendanceSettings } from "./attendance";
+import { readAttendanceReadiness } from "./attendance-readiness";
 
 const page = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -18,7 +22,8 @@ const manage = requireAnyPermission("manage_whatsapp", "admin");
 const send = requireAnyPermission("send_notifications", "manage_whatsapp", "admin");
 export function createNotificationsRouter(db: Database = pool as unknown as Database, graph: GraphCall = graphCall) {
   const router = Router();
-  router.use(requireAnyPermission("view_notifications", "view_alerts", "manage_alerts", "manage_whatsapp", "send_notifications", "admin"));
+  router.use("/internal", createInternalNotificationsRouter(db));
+  router.use(requireAnyPermission(...WHATSAPP_PERMISSIONS));
   router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   router.get("/overview", endpoint(async (_req, res) => {
     const [messages, consents, templates, settings] = await Promise.all([
@@ -30,9 +35,20 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
     ]);
     res.json({ counts: Object.fromEntries(messages.rows.map(r => [r.status, r.count])),
       total: messages.rows.reduce((sum, r) => sum + r.count, 0), opted_in_users: consents.rows[0].count,
-      approved_templates: templates.rows[0].count, channels: { whatsapp: settings.enabled, sms: false, internal: false } });
+      approved_templates: templates.rows[0].count, channels: { whatsapp: settings.enabled, sms: false, internal: true } });
   }));
   router.get("/settings", endpoint(async (_req, res) => res.json(settingsView(await readSettings(db)))));
+  router.get("/attendance", endpoint(async (_req, res) => res.json(await readAttendanceSettings(db))));
+  router.get("/attendance/readiness", endpoint(async (req, res) => {
+    const { limit, offset, search } = page.extend({limit:z.coerce.number().int().min(1).max(25).default(25)}).parse(req.query);
+    const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value =>
+      Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value
+    ).parse(req.query.date ?? new Date(Date.now()+10800000).toISOString().slice(0,10));
+    res.json(await readAttendanceReadiness(db,date,limit,offset,search));
+  }));
+  router.put("/attendance", manage, endpoint(async (req, res) => {
+    res.json(await saveAttendanceSettings(db, req.user!.id, req.body));
+  }));
   router.put("/settings", manage, endpoint(async (req, res) => {
     const input = z.object({
       waba_id: z.string().regex(/^\d{0,40}$/), phone_number_id: z.string().regex(/^\d{0,40}$/),
