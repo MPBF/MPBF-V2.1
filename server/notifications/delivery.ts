@@ -1,30 +1,18 @@
-import { createHash, createHmac } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
-import { endpoint, httpError, transaction, type Database, type Queryable } from "../integrations/common";
+import { endpoint, httpError, transaction, type Database } from "../integrations/common";
 import { normalizeWhatsAppPhone, safeEqual } from "../integrations/security";
 import { graphCall, GraphError, type GraphCall } from "./provider";
 import { readSettings } from "./service";
 import { attendanceDispatchAllowed } from "./attendance";
 import { resolveAppSecret } from "./app-secret";
 import { resolveVerifyToken } from "./verify-token";
+import { recordWebhook } from "./archive";
+import { verifyWebhookSignature } from "./signature";
+import { applyDeliveryEvent } from "./delivery-status";
+export { verifyWebhookSignature } from "./signature";
+export { applyDeliveryEvent } from "./delivery-status";
 
-export async function applyDeliveryEvent(db: Queryable, providerId: string, status: string, code: string | null) {
-  const predecessor: Record<string, string[]> = {
-    sent: ["sending", "accepted", "unknown"],
-    delivered: ["sending", "accepted", "sent", "unknown", "failed"],
-    read: ["sending", "accepted", "sent", "delivered", "unknown", "failed"],
-    failed: ["sending", "accepted", "sent", "unknown"],
-  };
-  if (!predecessor[status]) return;
-  await db.query(`UPDATE notification_messages SET status=$2,error_code=$3,retryable=$4,updated_at=clock_timestamp()
-    WHERE provider_id=$1 AND status=ANY($5::text[])`, [providerId, status, status === "failed" ? code : null,
-    status === "failed", predecessor[status]]);
-}
-export function verifyWebhookSignature(body: Buffer, signature: string, secret: string) {
-  if (!/^sha256=[a-f0-9]{64}$/.test(signature)) return false;
-  return safeEqual(signature, `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`);
-}
 export function createWhatsAppWebhook(db: Database) {
   const router = Router();
   router.get("/", endpoint(async (req, res) => {
@@ -47,27 +35,7 @@ export function createWhatsAppWebhook(db: Database) {
     let body: any;
     try { body = JSON.parse(req.body.toString("utf8")); }
     catch { throw httpError(400, "بيانات إشعار غير صالحة", "Invalid webhook JSON"); }
-    if (body.object !== "whatsapp_business_account") return res.json({ received: true });
-    const events: { key: string; id: string; status: string; code: string | null }[] = [];
-    for (const entry of Array.isArray(body.entry) ? body.entry : []) {
-      if (String(entry.id) !== s.waba_id) continue;
-      for (const change of Array.isArray(entry.changes) ? entry.changes : []) {
-        if (change.field !== "messages" || String(change.value?.metadata?.phone_number_id) !== s.phone_number_id) continue;
-        for (const status of Array.isArray(change.value?.statuses) ? change.value.statuses : []) {
-          if (typeof status.id !== "string" || status.id.length > 300 || !["sent", "delivered", "read", "failed"].includes(status.status)) continue;
-          const key = createHash("sha256").update(JSON.stringify([status.id, status.status, status.timestamp])).digest("hex");
-          events.push({ key, id: status.id, status: status.status,
-            code: status.status === "failed" ? String(status.errors?.[0]?.code ?? "DELIVERY_FAILED").slice(0, 80) : null });
-        }
-      }
-    }
-    await transaction(db, async tx => {
-      for (const event of events) {
-        await tx.query(`INSERT INTO notification_delivery_events(event_key,provider_id,status,error_code)
-          VALUES($1,$2,$3,$4) ON CONFLICT(event_key) DO NOTHING`, [event.key, event.id, event.status, event.code]);
-        await applyDeliveryEvent(tx, event.id, event.status, event.code);
-      }
-    });
+    await recordWebhook(db, body);
     res.json({ received: true });
   }));
   return router;

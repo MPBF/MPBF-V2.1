@@ -54,6 +54,7 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     await pool.query(readFileSync("migrations/0024_notifications_integrations.sql", "utf8"));
     await pool.query(readFileSync("migrations/0025_internal_notifications.sql", "utf8"));
     await pool.query(readFileSync("migrations/0025_attendance_notifications.sql", "utf8"));
+    await pool.query(readFileSync("migrations/0026_whatsapp_archive.sql", "utf8"));
     graph = jest.fn<GraphCall>();
     const app = express();
     app.use("/api/notifications/webhook", express.raw({ type: "application/json" }), createWhatsAppWebhook(db));
@@ -75,7 +76,8 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
   beforeEach(async () => {
     graph.mockReset();
     await pool.query(`TRUNCATE internal_notification_batches,notification_messages,notification_batches,notification_consents,notification_templates,
-      notification_delivery_events,integration_audit,integration_external_connections,integration_api_keys,users,roles,sections RESTART IDENTITY CASCADE;
+      notification_delivery_events,notification_whatsapp_events,notification_whatsapp_archive,
+      notification_whatsapp_outbound_marks,integration_audit,integration_external_connections,integration_api_keys,users,roles,sections RESTART IDENTITY CASCADE;
       INSERT INTO roles VALUES(1,'["admin"]'),(2,'["view_user_dashboard"]');
       INSERT INTO sections VALUES('S1','Factory','المصنع');
       INSERT INTO users VALUES(1,'admin','Admin','المسؤول',NULL,'active',1,'S1'),

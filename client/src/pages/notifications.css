@@ -72,3 +72,82 @@
 @media(max-width:900px){.notify-summary{grid-template-columns:repeat(3,minmax(0,1fr))}.integration-endpoint{grid-template-columns:1fr 1fr}.integration-endpoint span{grid-column:1/-1}}
 @media(max-width:700px){.notify-hero{padding:18px 20px;align-items:flex-start}.notify-hero h2{font-size:23px}.notify-hero-mark{width:48px;height:48px}.notify-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.notify-metric{padding:11px}.notify-metric strong{font-size:22px}.notify-grid,.integration-form{grid-template-columns:1fr}.notify-grid .wide,.integration-form .wide{grid-column:auto}.notify-panel-body{padding:14px}.notify-log-row{grid-template-columns:1fr auto;gap:7px}.notify-log-row > :nth-child(2),.notify-log-row > :nth-child(3){font-size:12px}.notify-log-actions{grid-column:1/-1}.notify-toolbar{align-items:stretch}.notify-toolbar input,.notify-toolbar select{width:100%}.notify-toolbar .field{flex:1 1 100%}.integration-endpoint{grid-template-columns:1fr;gap:5px}.integration-endpoint span{grid-column:auto}.notify-tabs{margin-inline:-2px}}
 @media(prefers-reduced-motion:reduce){.notify-page *, .integrations-page *{scroll-behavior:auto}}
+.notify-runtime{margin:0 0 18px;padding:16px;border:1px solid var(--np-line);background:#f4f8f4;display:grid;gap:13px;min-width:0}
+.notify-runtime-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.notify-runtime-kicker{font-size:10px;letter-spacing:.12em;font-weight:800;color:#648076}
+.notify-runtime-head h4{margin:3px 0 0;font-size:15px;color:var(--np-ink)}
+.notify-runtime-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.notify-runtime-facts>div{min-width:0;padding:10px 12px;border-inline-start:2px solid #9ab6a6;background:var(--panel)}
+.notify-runtime-facts span,.notify-runtime-facts strong{display:block;overflow-wrap:anywhere}
+.notify-runtime-facts span{font-size:11px;color:var(--np-muted)}
+.notify-runtime-facts strong{margin-top:4px;font-size:13px;font-variant-numeric:tabular-nums}
+.notify-runtime-facts .is-ready{color:#2d6751}.notify-runtime-facts .is-warning{color:#8b4a3c}
+.notify-runtime-sync{display:flex;gap:10px;align-items:flex-start;padding:11px 12px;border:1px solid var(--np-line);background:#fff}
+.notify-runtime-sync.ready{color:#2d6751;border-color:#bed7c6;background:#eef6ef}
+.notify-runtime-sync.pending{color:#735438;border-color:#e7d3b7;background:#f8f2e8}
+.notify-runtime-sync>span,.notify-runtime-sync small{display:block}
+.notify-runtime-sync small{margin-top:3px;line-height:1.6;color:var(--np-muted)}
+.notify-runtime-error,.notify-inline-error,.notify-inline-success{padding:10px 12px;display:flex;align-items:center;gap:9px;flex-wrap:wrap;overflow-wrap:anywhere}
+.notify-runtime-error,.notify-inline-error{border:1px solid #e6c9bd;background:#f8ece8;color:#8b4a3c}
+.notify-inline-success{border:1px solid #bed7c6;background:#e7f3eb;color:#2d6751}
+.notify-webhook-address{display:grid;gap:6px;min-width:0}
+.notify-webhook-address>span,.notify-source-label{font-size:12px;font-weight:700;color:var(--np-muted)}
+.notify-webhook-address code{display:block;max-width:100%;padding:10px 12px;background:#203b39;color:#e8f1eb;direction:ltr;text-align:left;overflow-wrap:anywhere;font:12px/1.6 "IBM Plex Mono",monospace}
+.notify-webhook-address small{color:var(--np-muted);line-height:1.6}
+.notify-runtime-footnote{margin:0;font-size:12px;line-height:1.7;color:var(--np-muted)}
+.notify-runtime-skeleton{display:grid;gap:7px}
+.notify-runtime-skeleton span,.notify-archive-skeleton span{height:34px;background:linear-gradient(90deg,#e9f0e9 25%,#f4f7f2 45%,#e9f0e9 65%);animation:notify-shimmer 1.5s ease-in-out infinite}
+@keyframes notify-shimmer{50%{opacity:.55}}
+.notify-source{min-height:42px;padding:9px 11px;border:1px solid var(--np-line);background:#f4f8f4;color:var(--np-ink);font-weight:700}
+.notify-source small{display:block;margin-top:3px;color:var(--np-muted);font-size:11px;font-weight:400}
+.notify-archive{min-width:0}
+.archive-head{align-items:flex-start}
+.archive-head h3{margin:0;font-size:15px}
+.archive-head p{margin:5px 0 0;color:var(--np-muted);font-size:12px;line-height:1.6}
+.archive-controls{justify-content:flex-end;max-width:100%}
+.notify-archive-environment{display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:#f4f8f4;border-bottom:1px solid var(--np-line);font-size:12px;color:var(--np-muted)}
+.notify-archive-environment strong{color:var(--np-ink)}
+.notify-archive-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:11px 16px}
+.notify-archive-count{font-size:12px;color:var(--np-muted);font-variant-numeric:tabular-nums}
+.notify-sync-action{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.notify-sync-action small{color:#735438;max-width:390px;line-height:1.5}
+.notify-archive-caveat{margin:0 16px 12px;padding:10px 12px;border-inline-start:3px solid #c37f47;background:#f8f0e6;color:#735438;font-size:12px;line-height:1.7}
+.notify-archive-list{display:grid}
+.notify-archive-row{padding:15px 16px;border-top:1px solid #e4ece6;min-width:0}
+.notify-archive-row-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.notify-archive-row-head time{color:var(--np-muted);font-size:11px;font-variant-numeric:tabular-nums}
+.notify-direction{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid var(--np-line);font-size:11px;font-weight:800}
+.notify-direction.incoming{color:#315f70;background:#edf5f6;border-color:#c5dadd}
+.notify-direction.outgoing{color:#47685d;background:#edf4ef}
+.notify-archive-person{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:10px;min-width:0}
+.notify-archive-person strong{overflow-wrap:anywhere}
+.notify-archive-person span{color:var(--np-muted);direction:ltr;unicode-bidi:plaintext;font-size:12px}
+.notify-archive-body{margin:9px 0;padding:10px 12px;background:#f7faf7;border-inline-start:2px solid #b4c8bb;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
+.notify-archive-meta{display:flex;align-items:center;gap:7px 12px;flex-wrap:wrap;font-size:11px;color:var(--np-muted)}
+.notify-archive-meta code{direction:ltr;unicode-bidi:plaintext;overflow-wrap:anywhere}
+.notify-archive-meta .archive-error-code{color:#8b4a3c}
+.notify-archive-details{margin-top:10px;border-top:1px dashed var(--np-line);padding-top:9px}
+.notify-archive-details summary{cursor:pointer;color:#47685d;font-size:12px;font-weight:700;min-height:32px;display:flex;align-items:center}
+.notify-archive-details pre{max-height:260px;overflow:auto;margin:7px 0;padding:10px;background:#edf3ed;color:#334b43;white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.6 "IBM Plex Mono",monospace}
+.notify-archive-details small{display:block;color:var(--np-muted);line-height:1.5}
+.archive-empty{padding-block:40px}
+.notify-archive-skeleton{display:grid;gap:7px;padding:14px 16px}
+.notify-archive-skeleton span{height:112px}
+.sr-only{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
+.notify-page :is(button,input,select,textarea,summary):focus-visible{outline:3px solid #a15f32;outline-offset:2px}
+@media(max-width:700px){
+ .notify-runtime{padding:12px}
+ .notify-runtime-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .notify-runtime-head .btn{width:100%;justify-content:center}
+ .archive-head{align-items:stretch}
+ .archive-controls{width:100%}
+ .archive-controls input,.archive-controls select{width:100%;min-width:0}
+ .notify-archive-toolbar{align-items:stretch}
+ .notify-sync-action{align-items:flex-start}
+ .notify-sync-action .btn{flex:none}
+ .notify-archive-environment{align-items:flex-start;flex-direction:column;gap:4px}
+ .notify-archive-row{padding:13px}
+ .notify-archive-person{align-items:flex-start;flex-direction:column;gap:3px}
+ .notify-archive-meta{align-items:flex-start;flex-direction:column}
+}
+@media(prefers-reduced-motion:reduce){.notify-runtime-skeleton span,.notify-archive-skeleton span{animation:none}}

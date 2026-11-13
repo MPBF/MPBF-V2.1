@@ -40,6 +40,11 @@ export const graphCall: GraphCall = async (path, options = {}) => {
   return data;
 };
 export function providerError(error: unknown) {
+  if (error instanceof GraphError && error.code === "190")
+    return httpError(502, "رفضت ميتا رمز الوصول؛ حدّث META_ACCESS_TOKEN في Secrets ثم أعد تشغيل التطبيق",
+      "Meta rejected the access token; update META_ACCESS_TOKEN in Secrets and restart the app");
+  if (error instanceof GraphError && ["10","200"].includes(error.code))
+    return httpError(502, "رمز الوصول لا يملك صلاحيات حساب واتساب المطلوب", "The access token lacks permission to the requested WhatsApp account");
   return httpError(502, "تعذر الاتصال بواتساب. تحقق من الاتصال والصلاحيات ومعرفات الحساب.",
     "WhatsApp request failed. Check the connection, permissions and account IDs.");
 }

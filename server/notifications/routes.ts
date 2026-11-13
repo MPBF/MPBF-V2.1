@@ -13,6 +13,8 @@ import { environmentAppSecret, hasAppSecret } from "./app-secret";
 import { environmentVerifyToken, hasVerifyToken } from "./verify-token";
 import { readAttendanceSettings, saveAttendanceSettings } from "./attendance";
 import { readAttendanceReadiness } from "./attendance-readiness";
+import { readArchive, archiveOutbound } from "./archive";
+import { requireArchiveSchema, synchronizeWhatsAppArchive, whatsappRuntimeStatus } from "./bridge";
 
 const page = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -40,6 +42,19 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
       approved_templates: templates.rows[0].count, channels: { whatsapp: settings.enabled, sms: false, internal: true } });
   }));
   router.get("/settings", endpoint(async (_req, res) => res.json(settingsView(await readSettings(db)))));
+  router.get("/whatsapp/status", endpoint(async (_req,res) => res.json(await whatsappRuntimeStatus(db))));
+  router.get("/whatsapp/history", endpoint(async (req,res) => {
+    await requireArchiveSchema(db);
+    const {limit,offset,search} = page.parse(req.query);
+    const direction = z.enum(["all","inbound","outbound"]).parse(req.query.direction ?? "all");
+    await archiveOutbound(db);
+    res.json(await readArchive(db,limit,offset,search,direction));
+  }));
+  router.post("/whatsapp/sync",manage,endpoint(async (_req,res) => {
+    await requireArchiveSchema(db);
+    await archiveOutbound(db);
+    res.json(await synchronizeWhatsAppArchive(db));
+  }));
   router.get("/attendance", endpoint(async (_req, res) => res.json(await readAttendanceSettings(db))));
   router.get("/attendance/readiness", endpoint(async (req, res) => {
     const { limit, offset, search } = page.extend({limit:z.coerce.number().int().min(1).max(25).default(25)}).parse(req.query);
