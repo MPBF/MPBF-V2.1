@@ -10,6 +10,7 @@ import { createInternalNotificationsRouter } from "./internal";
 import { graphCall, providerError, type GraphCall } from "./provider";
 import { enqueueMessages, messageProjection, previewMessage, readSettings, requireConfigured, saveTemplate, sendInput, settingsView, syncTemplates } from "./service";
 import { environmentAppSecret, hasAppSecret } from "./app-secret";
+import { environmentVerifyToken, hasVerifyToken } from "./verify-token";
 import { readAttendanceSettings, saveAttendanceSettings } from "./attendance";
 import { readAttendanceReadiness } from "./attendance-readiness";
 
@@ -59,6 +60,9 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
     if (input.app_secret && environmentAppSecret())
       throw httpError(409, "سر التطبيق مُدار من META_APP_SECRET؛ عدّله من أسرار المشروع واترك هذا الحقل فارغًا",
         "The app secret is managed by META_APP_SECRET; update project secrets and leave this field blank");
+    if (input.verify_token && environmentVerifyToken())
+      throw httpError(409, "رمز التحقق مُدار من META_VERIFY_TOKEN؛ عدّله من أسرار المشروع واترك هذا الحقل فارغًا",
+        "The verify token is managed by META_VERIFY_TOKEN; update project secrets and leave this field blank");
     const result = await transaction(db, async tx => {
       const current = await readSettings(tx, true);
       if ((current.phone_number_id !== input.phone_number_id || current.waba_id !== input.waba_id)
@@ -66,7 +70,7 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
         throw httpError(409, "ألغِ الرسائل المعلقة وراجع الرسائل غير المؤكدة قبل تغيير حساب الإرسال", "Cancel queued messages and review uncertain sends before changing the sender account");
       const appSecret = input.app_secret ? encryptCredential(input.app_secret, "whatsapp:app_secret") : current.app_secret_ciphertext;
       const verifyToken = input.verify_token ? encryptCredential(input.verify_token, "whatsapp:verify_token") : current.verify_token_ciphertext;
-      if (input.enabled && (!input.waba_id || !input.phone_number_id || !hasAppSecret({ app_secret_ciphertext: appSecret }) || !verifyToken))
+      if (input.enabled && (!input.waba_id || !input.phone_number_id || !hasAppSecret({ app_secret_ciphertext: appSecret }) || !hasVerifyToken({ verify_token_ciphertext: verifyToken })))
         throw httpError(400, "أكمل معرفات الحساب وأسرار إشعارات التسليم قبل تفعيل الإرسال", "Configure the account IDs and webhook credentials before enabling sending");
       const { rows } = await tx.query(`UPDATE notification_settings SET waba_id=$1,phone_number_id=$2,graph_version=$3,
         enabled=$4,app_secret_ciphertext=$5,verify_token_ciphertext=$6,updated_at=clock_timestamp() WHERE id=1 RETURNING *`,

@@ -5,6 +5,7 @@ import { audit, httpError, transaction, type Database, type Queryable } from "..
 import { normalizeWhatsAppPhone } from "../integrations/security";
 import { previewMessage, readSettings } from "./service";
 import { hasAppSecret } from "./app-secret";
+import { hasVerifyToken } from "./verify-token";
 
 export const attendanceSettingsInput = z.object({
   enabled: z.boolean(), confirmations: z.boolean(), reminders: z.boolean(),
@@ -31,7 +32,7 @@ export async function saveAttendanceSettings(db: Database, actor: number, raw: u
       if (!rows[0] || rows[0].status !== "APPROVED" || !rows[0].supported || rows[0].category !== "UTILITY" || rows[0].parameter_count !== 3)
         throw httpError(400, "اختر لكل رسالة قالب خدمة معتمدًا بثلاثة متغيرات: الاسم، تاريخ الوردية، الوقت", "Select an approved utility template with three parameters: name, shift date, time");
     }
-    if (input.enabled && (!channel.enabled || !hasAppSecret(channel) || !channel.verify_token_ciphertext || !channel.waba_id || !channel.phone_number_id))
+    if (input.enabled && (!channel.enabled || !hasAppSecret(channel) || !hasVerifyToken(channel) || !channel.waba_id || !channel.phone_number_id))
       throw httpError(409, "أكمل تفعيل قناة واتساب أولًا", "Enable and configure WhatsApp first");
     if (input.enabled && !input.confirmations && !input.reminders)
       throw httpError(400, "اختر نوع رسالة واحدًا على الأقل", "Select at least one message type");
@@ -165,7 +166,7 @@ export async function enqueueAttendanceCandidate(db: Database, c: AttendanceCand
   return transaction(db, async tx => {
     const channel = await readSettings(tx, true);
     const settings = await readAttendanceSettings(tx, true);
-    if (!channel.enabled || !channel.waba_id || !channel.phone_number_id || !hasAppSecret(channel) || !channel.verify_token_ciphertext
+    if (!channel.enabled || !channel.waba_id || !channel.phone_number_id || !hasAppSecret(channel) || !hasVerifyToken(channel)
       || !await attendanceEligible(tx,c,settings,now)) return false;
     const id = attendanceBatchId(c);
     if ((await tx.query("SELECT id FROM notification_batches WHERE id=$1", [id])).rows.length) return false;
