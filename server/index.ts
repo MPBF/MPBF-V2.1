@@ -10,6 +10,7 @@ import api from "./routes";
 import { serveStatic, setupVite } from "./vite";
 import { createWhatsAppWebhook, startNotificationWorker } from "./notifications/delivery";
 import { startAttendanceNotificationWorker } from "./notifications/attendance";
+import { createWhatsAppBridge, startWhatsAppArchiveWorker } from "./notifications/bridge";
 import type { Database } from "./integrations/common";
 
 const app = express();
@@ -32,6 +33,7 @@ app.use("/api/customer-products", express.json({ limit: "16mb" }));
 app.use("/api/orders", express.json({ limit: "16mb" }));
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: false, limit: "10mb" }));
+app.use("/api/notifications/bridge",createWhatsAppBridge(pool as unknown as Database));
 
 const PgSession = connectPgSimple(session);
 const sessionStore = new PgSession({
@@ -98,8 +100,10 @@ async function start() {
   });
   const stopNotifications = startNotificationWorker(pool as unknown as Database);
   const stopAttendanceNotifications = startAttendanceNotificationWorker(pool as unknown as Database);
+  const stopWhatsAppArchive = startWhatsAppArchiveWorker(pool as unknown as Database);
   server.once("close", stopNotifications);
   server.once("close", stopAttendanceNotifications);
+  server.once("close", stopWhatsAppArchive);
 }
 
 void start().catch((error) => {

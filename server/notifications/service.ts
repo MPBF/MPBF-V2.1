@@ -25,6 +25,8 @@ export function settingsView(s: any) {
     has_app_secret: hasAppSecret(s), has_verify_token: hasVerifyToken(s),
     verify_token_source: environmentVerifyToken() ? "environment" : s.verify_token_ciphertext ? "settings" : null,
     app_secret_source: environmentAppSecret() ? "environment" : s.app_secret_ciphertext ? "settings" : null,
+    access_token_source: process.env.META_ACCESS_TOKEN ? "environment" : "connector",
+    has_access_token: !!process.env.META_ACCESS_TOKEN,
     webhook_path: "/api/notifications/webhook",
   };
 }

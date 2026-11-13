@@ -8,6 +8,8 @@ export type NotificationSettings = {
   has_app_secret: boolean; has_verify_token: boolean; webhook_path: string;
   app_secret_source?: "environment" | "settings" | null;
   verify_token_source?: "environment" | "settings" | null;
+  access_token_source?: "environment" | "connector";
+  has_access_token?: boolean;
 };
 export type WhatsAppTemplate = {
   id: number; meta_id: string; name: string; language: string; status: string; category: string;

@@ -76,6 +76,11 @@ If a credential still can't be decrypted (e.g. the previous secret was lost), co
 - **Multi-channel Notifications**: Integrates with Meta WhatsApp Business API, Taqnyat SMS, and Twilio WhatsApp for alerts and customer communication.
 
 ### Internal notification inbox
+WhatsApp archive and same-number development/production replication are documented
+in `docs/whatsapp-archive-and-sync.md`. Apply the reviewed additive notification
+installer in development only; never use startup DDL or broad schema pushes.
+Signed webhook reception is independent of the outbound enabled switch.
+
 - `/notifications` includes a private inbox independent of self-service employee messages. `view_notifications` grants personal inbox access, not global WhatsApp logs or recipient phone lists. Internal sending/target lookup requires `manage_alerts`, `send_notifications` or `admin`; WhatsApp access requires `view_alerts`, `manage_whatsapp`, `send_notifications` or `admin`.
 - Internal deliveries target active eligible users and/or sections, deduplicate overlapping recipients, and save one delivery per user. Read operations are always scoped to the authenticated recipient, including administrator requests. The existing warehouse-only two-page policy remains unchanged; those accounts are excluded from internal targeting.
 - Deep links are exact allowlisted module paths with recipient permission checks, never arbitrary URLs or record IDs. No schedules, SMS activation, permission grants or real test sends are authorized by this channel.

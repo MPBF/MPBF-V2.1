@@ -82,3 +82,15 @@ connector previously rejected its own token.
 connector only when it is absent, and never silently switch credentials after
 a provider rejection. Updating secrets does not authorize test sends or
 attendance activation.
+
+The user chose the same WhatsApp phone number in development and production
+and requested a retained inbound/outbound archive.
+
+**Why:** the user explicitly selected the same-number option and wants reception
+to continue when the development environment is not available.
+
+**How to apply:** use the stable production webhook as the primary receiver,
+with authenticated archive-only replication to development and durable cursors.
+Never turn replicated archive events into send requests. Do not promise
+permanent development uptime, recovery of unavailable historical conversations,
+or permanent media-file storage when only media metadata has been retained.

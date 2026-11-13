@@ -14,7 +14,16 @@ const WebSocket = require("ws");
   const template = { id: 1, meta_id: "fixture", name: "employee_notice", language: "ar", status: "APPROVED",
     category: "UTILITY", body: "Hello {{1}}.", parameter_count: 1, supported: true, unsupported_reason: null, synced_at: new Date().toISOString() };
   const settings = { waba_id: "123", phone_number_id: "456", graph_version: "v23.0", enabled: false,
-    has_app_secret: true, has_verify_token: true, webhook_path: "/api/notifications/webhook" };
+    has_app_secret: true, has_verify_token: true, webhook_path: "/api/notifications/webhook",
+    app_secret_source:"environment",verify_token_source:"environment",access_token_source:"environment",has_access_token:true };
+  const archive = Array.from({length:27},(_,i)=>({
+    id:String(i+1),direction:i%2?"outbound":"inbound",peer:"966500000001",contact_name:"Archive fixture",
+    message_type:i===0?"image":"text",body:i===0?"<img src=x onerror=alert(1)>":"Archive text "+i,
+    content:i===0?{image:{id:"fixture-media",mime_type:"image/png"}}:{},
+    status:i%2?"delivered":"received",error_code:null,provider_id:"wamid.fixture."+i,
+    occurred_at:new Date().toISOString(),updated_at:new Date().toISOString(),
+  }));
+  let syncCalls=0;
   let attendance = { enabled:false,confirmations:true,reminders:true,start_minutes:30,end_minutes:15,
     check_in_template:null,check_out_template:null,start_template:null,end_template:null };
   const logs = [{ id: 1, batch_id: "fixture", user_id: 2, recipient_name: "Fixture employee", phone: "966551234567",
@@ -69,6 +78,20 @@ const WebSocket = require("ws");
         if (route === "/api/notifications/sections") return json(res, { rows: [{ id: "S1", name: "Factory", name_ar: "المصنع" }] });
         if (route === "/api/notifications/recipients") return json(res, { rows: [{ id: 2, name: "Fixture employee", name_ar: "موظف تجريبي", username: "fixture", phone: "0551234567", consented: true, section_id: "S1" }], total: 1 });
         if (route === "/api/notifications/messages") return json(res, { rows: logs, total: 1 });
+        if (route === "/api/notifications/attendance/readiness") return json(res,{
+          rows:[],total:0,evaluated_at:new Date().toISOString(),date:url.searchParams.get("date"),
+        });
+        if (route === "/api/notifications/whatsapp/status") return json(res,{
+          environment:"development",schema_ready:true,last_webhook_at:new Date().toISOString(),
+          sync:{mode:"mirror",configured:true,primary_url:"https://fixture.example",last_success_at:null,error_code:null},
+        });
+        if (route === "/api/notifications/whatsapp/sync") {syncCalls++;return json(res,{synchronized:true});}
+        if (route === "/api/notifications/whatsapp/history") {
+          const direction=url.searchParams.get("direction"),search=url.searchParams.get("search")||"";
+          const filtered=archive.filter(m=>(!direction||direction==="all"||m.direction===direction)&&`${m.peer} ${m.body}`.includes(search));
+          const offset=Number(url.searchParams.get("offset")||0);
+          return json(res,{rows:filtered.slice(offset,offset+25),total:filtered.length});
+        }
         if (route === "/api/integrations/keys" && req.method === "POST") {
           const key = { id: 1, name: input.name, prefix: "mpbf_fixture", scopes: input.scopes,
             expires_at: input.expires_at, revoked_at: null, last_used_at: null, created_at: new Date().toISOString() };
@@ -224,6 +247,27 @@ const WebSocket = require("ws");
     await new Promise(resolve => setTimeout(resolve, 200));
     assert.equal(await evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"), true, "Notifications mobile overflow");
     await fs.writeFile("generated-artifacts/notifications-ui-mobile.png", Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+    await click("#notify-tab-archive");
+    await wait("document.querySelectorAll('.notify-archive-row').length===25");
+    assert.equal(await evaluate("!!document.querySelector('.notify-archive-body img')"),false,"Message text cannot execute HTML");
+    await evaluate("Array.from(document.querySelectorAll('#notify-panel-archive button')).find(b=>b.innerText.includes('مزامنة')).click()");
+    await wait("document.body.innerText.includes('اكتملت المزامنة')");
+    assert.equal(syncCalls,1,"Mirror can synchronize its archive without sending a message");
+    await evaluate("Array.from(document.querySelectorAll('#notify-panel-archive nav button')).find(b=>b.innerText.includes('التالي')).click()");
+    await wait("document.querySelectorAll('.notify-archive-row').length===2");
+    for (const width of [390,768,1280]) {
+      await send("Emulation.setDeviceMetricsOverride",{width,height:850,deviceScaleFactor:1,mobile:width===390});
+      await evaluate("document.querySelector('#notify-panel-archive').scrollIntoView({block:'start'})");
+      await new Promise(resolve=>setTimeout(resolve,120));
+      assert.equal(await evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"),true,`Archive overflow at ${width}`);
+      await fs.writeFile(`generated-artifacts/whatsapp-archive-${width}.png`,Buffer.from((await send("Page.captureScreenshot",{format:"png"})).data,"base64"));
+    }
+    await click("#notify-tab-settings");
+    await wait("document.body.innerText.includes('META_VERIFY_TOKEN')");
+    assert.equal(await evaluate("!!document.querySelector('#app-secret') || !!document.querySelector('#verify-token')"),false,"Project secret fields must not invite conflicting edits");
+    assert.equal(await evaluate("document.body.innerText.includes('https://fixture.example/api/notifications/webhook')"),true,"Full production webhook path shown");
+    assert.equal(await evaluate("document.body.innerText.includes('نسخة مرآة') || document.body.innerText.includes('تسحب')"),true,"Mirror role explained");
+    await fs.writeFile("generated-artifacts/whatsapp-settings.png",Buffer.from((await send("Page.captureScreenshot",{format:"png"})).data,"base64"));
     await open("/admin"); await wait("!!document.querySelector('#admin-tab-api-integrations')");
     await click("#admin-tab-api-integrations"); await wait("!!document.querySelector('.integrations-page')");
     assert.equal(await evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"), true, "Integrations mobile overflow");
@@ -241,7 +285,7 @@ const WebSocket = require("ws");
     assert.ok(dismissed, "One-time key has explicit dismiss");
     await wait("!document.body.innerText.includes('mpbf_FIXTURE_ONLY_NOT_A_REAL_KEY')");
     assert.deepEqual(errors, [], "No runtime exceptions");
-    console.log("PASS fixture browser: attendance disabled preparation, timing save, template filtering, activation confirmation, labels, keyboard navigation and phone/tablet/desktop layouts; private inbox, read/reload persistence, safe links, targeted internal send, unread badges and minimum-reader navigation; WhatsApp logs and API-key flows. No real service called.");
+    console.log("PASS fixture browser: WhatsApp inbound/outbound archive, pagination, safe content, mirror sync, secret-source fields and production webhook URL; attendance disabled preparation, timing save, template filtering, activation confirmation, labels, keyboard navigation and phone/tablet/desktop layouts; private inbox persistence, safe links, unread badges, minimum-reader navigation, WhatsApp queue logs and API-key flows. No real service called.");
   } finally {
     if (ws) ws.terminate(); if (chrome) chrome.kill();
     await new Promise(resolve => server.close(resolve));

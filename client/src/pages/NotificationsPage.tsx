@@ -1,15 +1,18 @@
-import { Activity, AlertTriangle, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock3, MessageSquareText, RefreshCw, Send, Settings2, ShieldCheck, Users } from "lucide-react";
+import { Activity, AlertTriangle, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock3, MessageSquareText, RefreshCw, Send, Settings2, ShieldCheck, Users, Archive } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type InputHTMLAttributes } from "react";
 
-import { MESSAGE_STATUSES, type NotificationMessage, type NotificationOverview, type NotificationRecipient, type NotificationSettings, type WhatsAppTemplate } from "../../../shared/notifications";
 import { WHATSAPP_PERMISSIONS } from "../../../shared/internal-notifications";
-import InternalNotifications from "./notifications/InternalNotifications";
+import { MESSAGE_STATUSES, type NotificationMessage, type NotificationOverview, type NotificationRecipient, type NotificationSettings, type WhatsAppTemplate } from "../../../shared/notifications";
 import i18n from "../i18n";
 import { api } from "../lib/app-api";
 
-import "./notifications.css";
 import AttendanceNotificationControls from "./AttendanceNotificationControls";
 import AttendanceReadiness from "./notifications/AttendanceReadiness";
+import InternalNotifications from "./notifications/InternalNotifications";
+import WhatsAppArchive from "./notifications/WhatsAppArchive";
+import WhatsAppRuntimePanel from "./notifications/WhatsAppRuntimePanel";
+
+import "./notifications.css";
 
 type Props = { user: { id?: number; permissions?: string[] } };
 type Section = { id: string; name: string; name_ar: string | null };
@@ -63,6 +66,8 @@ export default function NotificationsPage({ user }: Props) {
   const [messageTotal, setMessageTotal] = useState(0);
   const [templateForm, setTemplateForm] = useState({ name: "", language: "ar", category: "UTILITY", body: "" });
   const [templateBusy, setTemplateBusy] = useState(false);
+  const appSecretSource = settings?.app_secret_source ?? (settings?.has_app_secret ? "settings" : null);
+  const verifyTokenSource = settings?.verify_token_source ?? (settings?.has_verify_token ? "settings" : null);
 
   const loadOverview = useCallback(async () => {
     if (!whatsapp || tab === "internal") return;
@@ -144,18 +149,21 @@ export default function NotificationsPage({ user }: Props) {
   };
   const saveSettings = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true); setError(""); setSaved("");
+    const secretInvalid = (appSecretSource !== "environment" && settingsForm.app_secret.length > 0 && (settingsForm.app_secret.length < 16 || settingsForm.app_secret.length > 500))
+      || (verifyTokenSource !== "environment" && settingsForm.verify_token.length > 0 && (settingsForm.verify_token.length < 16 || settingsForm.verify_token.length > 500));
+    if (secretInvalid) { setBusy(false); setError(tx("يجب أن تكون القيم الجديدة للأسرار بين 16 و500 حرفاً.", "New credential values must be between 16 and 500 characters.")); return; }
     try {
       const body: Record<string, unknown> = { waba_id: settingsForm.waba_id, phone_number_id: settingsForm.phone_number_id, graph_version: settingsForm.graph_version, enabled: settingsForm.enabled };
-      if (settingsForm.app_secret) body.app_secret = settingsForm.app_secret;
-      if (settingsForm.verify_token) body.verify_token = settingsForm.verify_token;
+      if (appSecretSource !== "environment" && settingsForm.app_secret) body.app_secret = settingsForm.app_secret;
+      if (verifyTokenSource !== "environment" && settingsForm.verify_token) body.verify_token = settingsForm.verify_token;
       const result = await api("/notifications/settings", { method: "PUT", body: JSON.stringify(body) });
       setSettings(result); setSettingsForm((f) => ({ ...f, app_secret: "", verify_token: "" })); setSaved(tx("تم حفظ إعدادات واتساب.", "WhatsApp settings saved."));
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const testConnection = async () => {
     setBusy(true); setConnectionResult(""); setError("");
-    try { const result = await api("/notifications/connection/test", { method: "POST", body: "{}" }); setConnectionResult(`${result.phone?.display_phone_number || result.phone?.id} · ${result.phone?.verified_name || ""}`); }
-    catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { const result = await api("/notifications/connection/test", { method: "POST", body: "{}" }); setConnectionResult(`${tx("تم الاتصال", "Connected")} · ${result.phone?.display_phone_number || result.phone?.id} · ${result.phone?.verified_name || ""}`); }
+    catch (e) { const message = (e as Error).message; setError(/190/.test(message) ? `${message} ${tx("تحقق من صلاحية رمز الوصول ومراجعة Meta والتطبيق ورقم الهاتف في البيئة الحالية، ثم أعد اختبار الاتصال.", "Check the access token's validity, Meta app review, and phone-number assignment in this environment, then test again.")}` : message); } finally { setBusy(false); }
   };
   const syncTemplates = async () => {
     setBusy(true); setError("");
@@ -193,7 +201,8 @@ export default function NotificationsPage({ user }: Props) {
     ...(whatsapp ? [
     ["compose", tx("إرسال رسالة", "Compose"), Send],
     ["templates", tx("القوالب والموافقة", "Templates & consent"), MessageSquareText],
-    ["logs", tx("سجل الإرسال", "Message log"), Activity],
+     ["archive", tx("أرشيف واتساب", "WhatsApp archive"), Archive],
+     ["logs", tx("سجل قائمة الإرسال", "Sending queue log"), Activity],
     ["attendance", tx("رسائل الحضور", "Attendance messages"), Clock3],
     ["settings", tx("اتصال واتساب", "WhatsApp connection"), Settings2],
     ] as const : []),
@@ -255,6 +264,7 @@ export default function NotificationsPage({ user }: Props) {
           {!templates.length && <div className="notify-empty"><strong>{tx("لا توجد قوالب بعد", "No templates yet")}</strong>{tx("زامن القوالب المعتمدة من Meta. لا تُرسل أنواع القوالب غير المدعومة.", "Sync approved templates from Meta. Unsupported template types cannot be sent.")}</div>}</div>
         <div className="notify-panel" style={{ marginTop: 18 }}><div className="panel-head"><h3>{tx("موافقة الموظفين", "Employee consent")}</h3><span className="notify-tag"><Users size={14} />{tx("موافقة صريحة فقط", "Explicit opt-in only")}</span></div><div className="notify-log-list">{recipients.slice(0, 50).map((r) => <div className="notify-log-row" key={r.id}><strong>{i18n.language === "en" ? r.name : r.name_ar || r.name}</strong><span>{r.phone || "—"}</span><span className={`notify-tag ${r.consented ? "good" : "bad"}`}>{r.consented ? tx("موافقة مسجلة", "Consented") : tx("غير موافق", "Not consented")}</span>{manager && <button className="btn btn-muted" onClick={() => void toggleConsent(r)}>{r.consented ? tx("إزالة الموافقة", "Remove consent") : tx("تأكيد الموافقة", "Record consent")}</button>}</div>)}{!recipients.length && <div className="notify-empty">{tx("لا توجد نتائج.", "No results.")}</div>}</div></div>
       </div></>}
+      {tab === "archive" && <WhatsAppArchive manager={manager} />}
       {tab === "logs" && <><div className="notify-panel-head"><h3>{tx("حالة كل رسالة", "Per-message status")}</h3><div className="notify-toolbar"><select aria-label={tx("تصفية حسب الحالة", "Filter by status")} value={messageStatus} onChange={(e) => { setMessageStatus(e.target.value); setMessageOffset(0); }}><option value="">{tx("كل الحالات", "All statuses")}</option>{MESSAGE_STATUSES.map((status) => <option key={status} value={status}>{statusCopy(status)}</option>)}</select><input type="search" aria-label={tx("البحث في الرسائل", "Search messages")} placeholder={tx("بحث", "Search")} value={messageSearch} onChange={(e) => { setMessageSearch(e.target.value); setMessageOffset(0); }} /><button className="btn btn-muted" onClick={() => setRefresh((n) => n + 1)}><RefreshCw size={15} />{tx("تحديث", "Refresh")}</button></div></div><div className="notify-log-list">
         {messages.map((m) => <article className="notify-log-row" key={m.id}><div><strong>{m.recipient_name || "—"}</strong><small className="cell-sub">{m.phone || "—"} · {m.template_name}</small></div><span className={`notify-tag ${statusClass(m.status)}`}>{statusCopy(m.status)}</span><span><small>{tx("تحديث", "Updated")}: {fmt(m.updated_at)}</small><small className="cell-sub">{tx("المحاولات", "Attempts")}: {m.attempts} · {m.error_code || ""}</small></span><div className="notify-log-actions">{m.status === "failed" && m.retryable && <button className="btn btn-muted" onClick={() => void messageAction(m, "retry")}>{tx("إعادة المحاولة", "Retry")}</button>}{m.status === "queued" && <button className="btn btn-danger" onClick={() => void messageAction(m, "cancel")}>{tx("إلغاء", "Cancel")}</button>}</div></article>)}
         {!messages.length && <div className="notify-empty"><strong>{tx("لا توجد رسائل في السجل", "No messages in this log")}</strong>{tx("ستظهر الرسائل بعد إرسالها إلى قائمة الانتظار.", "Messages appear here once queued.")}</div>}
@@ -262,17 +272,22 @@ export default function NotificationsPage({ user }: Props) {
       {tab === "attendance" && <><AttendanceNotificationControls manager={manager} templates={templates} /><AttendanceReadiness statusCopy={statusCopy} /></>}
       {tab === "settings" && <><div className="notify-panel-head"><h3>{tx("تهيئة اتصال WhatsApp Business", "WhatsApp Business connection")}</h3><span className={`notify-tag ${settings?.enabled ? "good" : "bad"}`}>{settings?.enabled ? tx("الإرسال مفعّل", "Sending enabled") : tx("الإرسال متوقف", "Sending disabled")}</span></div><div className="notify-panel-body">
         {!manager && <div className="notify-note warning">{tx("إعدادات للعرض فقط. مفاتيح الاتصال الحساسة لا تُعرض بعد الحفظ.", "Read-only settings. Sensitive credentials are never shown after saving.")}</div>}
+         <WhatsAppRuntimePanel />
         <form className="notify-grid" onSubmit={saveSettings}>
           {inputText("waba-id", "WABA ID", settingsForm.waba_id, (v) => setSettingsForm({ ...settingsForm, waba_id: v }), { disabled: !manager || !settings, autoComplete: "off" })}
           {inputText("phone-number-id", tx("معرّف رقم الهاتف", "Phone number ID"), settingsForm.phone_number_id, (v) => setSettingsForm({ ...settingsForm, phone_number_id: v }), { disabled: !manager || !settings, autoComplete: "off" })}
           {inputText("graph-version", "Graph API version", settingsForm.graph_version, (v) => setSettingsForm({ ...settingsForm, graph_version: v }), { disabled: !manager || !settings, autoComplete: "off" })}
-          {inputText("app-secret", tx("سر التطبيق", "App secret"), settingsForm.app_secret, (v) => setSettingsForm({ ...settingsForm, app_secret: v }), { type: "password", disabled: !manager || !settings, autoComplete: "off" })}
-          {inputText("verify-token", tx("رمز التحقق", "Verify token"), settingsForm.verify_token, (v) => setSettingsForm({ ...settingsForm, verify_token: v }), { type: "password", disabled: !manager || !settings, autoComplete: "off" })}
+           {appSecretSource !== "environment" && <div className="field"><label htmlFor="app-secret">{tx("سر التطبيق", "App secret")}</label><input id="app-secret" type="password" value={settingsForm.app_secret} minLength={16} maxLength={500} autoComplete="new-password" disabled={!manager || !settings} onChange={(e) => setSettingsForm({ ...settingsForm, app_secret: e.target.value })} aria-describedby="app-secret-help" /><small id="app-secret-help" className="cell-sub">{appSecretSource === "settings" ? tx("قيمة محفوظة؛ لن تُعرض هنا. أدخل قيمة جديدة للاستبدال.", "A value is saved; it is never shown here. Enter a new value to replace it.") : tx("16 إلى 500 حرفاً؛ القيمة لا تظهر بعد الحفظ.", "16–500 characters; the value is never shown after saving.")} · {tx("المصدر", "Source")}: {appSecretSource === "settings" ? tx("إعدادات واتساب", "WhatsApp settings") : tx("غير مضبوط", "Not configured")}</small></div>}
+           {appSecretSource === "environment" && <div className="field"><span className="notify-source-label">{tx("سر التطبيق", "App secret")}</span><div className="notify-source"><code dir="ltr">META_APP_SECRET</code>{tx("من أسرار المشروع", "Provided by project Secrets")}<small>{tx("لن يتم طلبه أو حفظ قيمة بديلة من هذه الشاشة.", "This screen will not request or save an override.")}</small></div></div>}
+           {verifyTokenSource !== "environment" && <div className="field"><label htmlFor="verify-token">{tx("رمز التحقق", "Verify token")}</label><input id="verify-token" type="password" value={settingsForm.verify_token} minLength={16} maxLength={500} autoComplete="new-password" disabled={!manager || !settings} onChange={(e) => setSettingsForm({ ...settingsForm, verify_token: e.target.value })} aria-describedby="verify-token-help" /><small id="verify-token-help" className="cell-sub">{verifyTokenSource === "settings" ? tx("قيمة محفوظة؛ لن تُعرض هنا. أدخل قيمة جديدة للاستبدال.", "A value is saved; it is never shown here. Enter a new value to replace it.") : tx("16 إلى 500 حرفاً؛ القيمة لا تظهر بعد الحفظ.", "16–500 characters; the value is never shown after saving.")} · {tx("المصدر", "Source")}: {verifyTokenSource === "settings" ? tx("إعدادات واتساب", "WhatsApp settings") : tx("غير مضبوط", "Not configured")}</small></div>}
+           {verifyTokenSource === "environment" && <div className="field"><span className="notify-source-label">{tx("رمز التحقق", "Verify token")}</span><div className="notify-source"><code dir="ltr">META_VERIFY_TOKEN</code>{tx("من أسرار المشروع", "Provided by project Secrets")}<small>{tx("لن يتم طلبه أو حفظ قيمة بديلة من هذه الشاشة.", "This screen will not request or save an override.")}</small></div></div>}
+           <div className="field"><span className="notify-source-label">{tx("رمز الوصول", "Access token")}</span><div className="notify-source">{settings?.access_token_source === "environment" ? <><code dir="ltr">META_ACCESS_TOKEN</code>{tx("من أسرار المشروع", "Project Secrets")}</> : tx("موصل واتساب", "WhatsApp connector")}<small>{settings?.has_access_token ? tx("مهيأ؛ القيمة محمية ولا تُعرض.", "Configured; value is protected and never shown.") : tx("استخدم اختبار الاتصال للتحقق من موصل واتساب.", "Use the connection test to check the WhatsApp connector.")}</small></div></div>
           <div className="field wide"><label className="check-row"><input type="checkbox" checked={settingsForm.enabled} disabled={!manager || !settings} onChange={(e) => setSettingsForm({ ...settingsForm, enabled: e.target.checked })} />{tx("السماح بالإرسال الخارجي", "Allow external sending")}</label></div>
-          <div className="field wide"><label>{tx("مسار Webhook", "Webhook path")}</label><code className="notify-code">{settings?.webhook_path || "/api/notifications/webhook"}</code></div>
+           <div className="field wide"><label>{tx("مسار Webhook", "Webhook path")}</label><code className="notify-code">{settings?.webhook_path || "/api/notifications/webhook"}</code></div>
+           <div className="field wide"><div className="notify-note">{tx("استقبال Webhook منفصل عن خيار السماح بالإرسال. يتم حفظ بيانات الرسائل والنص وبيانات وصفية للمرفقات فقط؛ لا تُحفظ ملفات الصور أو الصوت أو الفيديو نفسها.", "Webhook receiving is independent from the external sending switch. Message records, text and attachment metadata are retained; media binaries such as images, audio and video are not.")}</div></div>
           {manager && <div className="wide notify-toolbar"><button className="btn btn-primary" disabled={busy || !settings}><Check size={16} />{tx("حفظ الإعدادات", "Save settings")}</button><button type="button" className="btn btn-muted" disabled={busy || !settings} onClick={() => void testConnection()}><CheckCircle2 size={16} />{tx("اختبار الاتصال", "Test connection")}</button>{connectionResult && <span className="notify-tag good">{connectionResult}</span>}</div>}
         </form>
-        <div className="notify-note" style={{ marginTop: 12 }}><Clock3 size={16} style={{ verticalAlign: "middle" }} /> {tx("يتطلب الإرسال موافقة موثقة وقالباً معتمداً وتأكيداً يدوياً. القبول من Meta لا يثبت التسليم.", "Sending requires recorded consent, an approved template, and manual confirmation. Meta acceptance does not establish delivery.")}</div>
+         <div className="notify-note" style={{ marginTop: 12 }}><Clock3 size={16} style={{ verticalAlign: "middle" }} /> {tx("يتطلب الإرسال موافقة موثقة وقالباً معتمداً وتأكيداً يدوياً. القبول من Meta لا يثبت التسليم. تغييرات الأسرار تتطلب إعادة تشغيل أو إعادة نشر الخدمة في البيئة الصحيحة.", "Sending requires recorded consent, an approved template, and manual confirmation. Meta acceptance does not establish delivery. Secret changes require restarting or republishing the service in the correct environment.")}</div>
       </div></>}
     </section>
   </div>;
