@@ -4,13 +4,29 @@ export class GraphError extends Error {
   constructor(public code: string, public definitive: boolean) { super("WhatsApp provider request failed"); }
 }
 export const graphCall: GraphCall = async (path, options = {}) => {
-  const { ReplitConnectors } = await import("@replit/connectors-sdk");
+  // Keep credentials confined to Meta, including when a future caller supplies
+  // a malformed path. Do not follow redirects with a project access token.
+  if (!/^\/v\d{2}\.0\//.test(path) || path.includes("\\"))
+    throw new GraphError("INVALID_PROVIDER_PATH", true);
+  const url = new URL(path, "https://graph.facebook.com");
+  if (url.origin !== "https://graph.facebook.com")
+    throw new GraphError("INVALID_PROVIDER_PATH", true);
+  const token = process.env.META_ACCESS_TOKEN;
   let response: Response;
   try {
-    response = await new ReplitConnectors().proxy("whatsapp-business", path, {
+    const init = {
       method: options.method ?? "GET", signal: AbortSignal.timeout(20000),
       ...(options.body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(options.body) } : {}),
-    });
+    };
+    if (token) {
+      response = await fetch(url, {
+        ...init, redirect: "error",
+        headers: { ...init.headers, Authorization: `Bearer ${token}` },
+      });
+    } else {
+      const { ReplitConnectors } = await import("@replit/connectors-sdk");
+      response = await new ReplitConnectors().proxy("whatsapp-business", path, init);
+    }
   } catch { throw new GraphError("NETWORK_OUTCOME_UNKNOWN", false); }
   let data: any;
   try { data = await response.json(); }

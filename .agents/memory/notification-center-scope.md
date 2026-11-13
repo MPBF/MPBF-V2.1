@@ -71,3 +71,14 @@ through the secure form.
 **How to apply:** the configured environment token overrides the encrypted
 legacy setting without copying it to the database. Never reveal it in the UI,
 logs, or chat; the same token must be entered in Meta's webhook configuration.
+
+The user requested using the updated project Secrets for WhatsApp credentials,
+including the Cloud API access token.
+
+**Why:** the project token passed read-only Meta checks while the separate
+connector previously rejected its own token.
+
+**How to apply:** prefer `META_ACCESS_TOKEN` when configured, retain the
+connector only when it is absent, and never silently switch credentials after
+a provider rejection. Updating secrets does not authorize test sends or
+attendance activation.
