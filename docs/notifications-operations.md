@@ -3,8 +3,12 @@
 ## WhatsApp setup
 
 Use the Notifications main page, then WhatsApp connection. Authorization comes
-from the configured WhatsApp Business connector, not from an access token
-copied into a general-purpose connection definition.
+from `META_ACCESS_TOKEN` in project Secrets when configured; otherwise it uses
+the configured WhatsApp Business connector. A rejected project token never
+silently falls back to another credential. The token stays server-side, is sent
+only to Meta as an Authorization header, and is not saved in settings.
+Do not copy it into a general-purpose connection definition. Restart the app
+after updating Secrets, and configure production Secrets before republishing.
 
 Supply the WABA ID and sending phone-number ID. These are Meta resource IDs,
 not the business's telephone number. Configure the app secret and an
