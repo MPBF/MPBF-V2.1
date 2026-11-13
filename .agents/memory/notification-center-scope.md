@@ -51,3 +51,14 @@ for administrative messaging; external messages can incur fees.
 **How to apply:** keep recorded consent and explicit send confirmation, and
 verify delivery through authenticated provider events. Do not use a generic
 connection definition as an unrestricted server-side proxy.
+
+The user chose to supply the Meta app secret through project Secrets rather
+than copy it into the notification settings form.
+
+**Why:** the user explicitly approved reading `META_APP_SECRET` directly on
+the server, without revealing it or activating sending.
+
+**How to apply:** keep project Secrets authoritative when configured; do not
+silently replace that value through the ordinary settings form or duplicate
+it into stored settings. Cloud API access tokens and webhook verification
+tokens are separate credentials, not substitutes for the app secret.
