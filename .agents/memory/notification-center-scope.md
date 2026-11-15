@@ -106,10 +106,16 @@ attendance messages.
 when cross-environment sending protection cannot be verified. This decision does
 not authorize enabling automation, sending real messages or changing production.
 
-For manual approved-template messages, the user chose dropdowns of automatic
-recipient fields instead of free-text variable values shared across recipients.
+For manual approved-template messages, assign variable meanings in Templates
+and retain the mapping per template/language. Compose selects values and record
+context, not variable meanings. Offer automatic recipient values alongside
+explicitly labeled typed manual overrides and customer/order/production choices.
 
-**Why:** the user explicitly selected “حقول تلقائية لكل مستلم”.
-**How to apply:** keep variable choices recipient-specific and show each
-recipient's resolved message before confirmation. Do not silently replace this
-with a common manually entered value or add stored passwords as a source.
+**Why:** after initially choosing automatic recipient fields, the user requested
+moving assignment to Templates and explicitly approved “اعتمد مع إدخال يدوي”.
+They requested shift, time/date/day, customer, order, production order, username,
+work hours and overtime among an extensible catalog.
+**How to apply:** preserve individual automatic recipient previews. Explain
+that manual values and selected records are shared by the selected recipients.
+Use owning-module permissions and the selected attendance accounting day;
+never expose passwords/secrets or invent missing confirmed work/overtime.

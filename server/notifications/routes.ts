@@ -16,6 +16,7 @@ import { readAttendanceReadiness } from "./attendance-readiness";
 import { readArchive, archiveOutbound } from "./archive";
 import { readPrimaryMedia, requireArchiveSchema, synchronizeWhatsAppArchive, whatsappRuntimeStatus } from "./bridge";
 import { mediaPolicy, readStoredMedia, sendMedia, type PrivateMediaStore } from "./media";
+import { saveVariableMapping, templateMappings, variableOptions } from "./template-variables";
 
 const page = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -121,8 +122,18 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
     } catch (error: any) { throw error.status ? error : providerError(error); }
   }));
   router.get("/templates", endpoint(async (_req, res) => {
-    res.json({ rows: (await db.query(`SELECT id,meta_id,name,language,status,category,body,parameter_count,supported,
-      unsupported_reason,synced_at FROM notification_templates ORDER BY name,language LIMIT 3000`)).rows });
+    const rows = (await db.query(`SELECT id,meta_id,name,language,status,category,body,parameter_count,supported,
+      unsupported_reason,synced_at FROM notification_templates ORDER BY name,language LIMIT 3000`)).rows;
+    res.json({ rows: await templateMappings(db, rows) });
+  }));
+  router.put("/templates/:id/variables", manage, endpoint(async (req, res) =>
+    res.json(await saveVariableMapping(db, req.user!.id, numericId.parse(req.params.id), req.body))));
+  router.get("/variables/options", send, endpoint(async (req, res) => {
+    const input = z.object({
+      kind: z.enum(["customer", "order", "production"]), search: z.string().trim().max(100).default(""),
+      language: z.enum(["ar", "en"]).default("ar"),
+    }).strict().parse(req.query);
+    res.json(await variableOptions(db, input.kind, input.search, input.language, req.user!.permissions || []));
   }));
   router.post("/templates/sync", manage, endpoint(async (req, res) => {
     let count: number;
@@ -183,11 +194,12 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
     });
     res.json({ success: true });
   }));
-  router.post("/messages/preview", send, endpoint(async (req, res) => res.json(await previewMessage(db, sendInput.parse(req.body)))));
+  router.post("/messages/preview", send, endpoint(async (req, res) => res.json(await previewMessage(db, sendInput.parse(req.body), false,
+    { id: req.user!.id, permissions: req.user!.permissions || [] }))));
   router.post("/messages", send, endpoint(async (req, res) => {
     const input = sendInput.extend({ request_id: z.string().uuid(), confirmed: z.literal(true) }).parse(req.body);
     const { request_id, confirmed, ...message } = input;
-    res.status(202).json(await enqueueMessages(db, req.user!.id, request_id, message));
+    res.status(202).json(await enqueueMessages(db, req.user!.id, request_id, message, req.user!.permissions || []));
   }));
   router.get("/messages", endpoint(async (req, res) => {
     const { limit, offset, search } = page.parse(req.query);

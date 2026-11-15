@@ -12,7 +12,8 @@ const WebSocket = require("ws");
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "notifications-ui-"));
   const root = path.resolve("dist/public"), pending = new Map(), errors = [], calls = [];
   const template = { id: 1, meta_id: "fixture", name: "employee_notice", language: "ar", status: "APPROVED",
-    category: "UTILITY", body: "Hello {{1}}.", parameter_count: 1, supported: true, unsupported_reason: null, synced_at: new Date().toISOString() };
+    category: "UTILITY", body: "Hello {{1}}.", parameter_count: 1, supported: true, unsupported_reason: null, synced_at: new Date().toISOString(),
+    template_signature: "a".repeat(64), variable_mapping: null };
   const settings = { waba_id: "123", phone_number_id: "456", graph_version: "v23.0", enabled: false,
     has_app_secret: true, has_verify_token: true, webhook_path: "/api/notifications/webhook",
     app_secret_source:"environment",verify_token_source:"environment",access_token_source:"environment",has_access_token:true };
@@ -30,7 +31,7 @@ const WebSocket = require("ws");
     { id: 2, name: "Fixture employee", name_ar: "موظف تجريبي", username: "fixture", phone: "0551234567", consented: true, section_id: "S1" },
     { id: 3, name: "Second employee", name_ar: "موظف آخر", username: "fixture2", phone: "0551234568", consented: true, section_id: "S1" },
   ];
-  const previewInputs = [], composeInputs = [];
+  const previewInputs = [], composeInputs = [], mappingInputs = [];
   let delayNextPreview = false, completedPreviews = 0, missingParameter = false, failNextSend = false;
   let attendance = { enabled:false,confirmations:true,reminders:true,start_minutes:30,end_minutes:15,
     check_in_template:null,check_out_template:null,start_template:null,end_template:null };
@@ -82,8 +83,26 @@ const WebSocket = require("ws");
           return json(res,attendance);
         }
         if (route === "/api/notifications/templates") return json(res, { rows: [template,
-          {...template,id:2,name:"attendance_three_parameters",body:"Hello {{1}} date {{2}} time {{3}}.",parameter_count:3},
-          {...template,id:3,name:"fixed_notice",body:"Fixed notice.",parameter_count:0}] });
+          {...template,id:2,name:"attendance_three_parameters",body:"Hello {{1}} date {{2}} time {{3}}.",parameter_count:3,variable_mapping:null},
+          {...template,id:3,name:"fixed_notice",body:"Fixed notice.",parameter_count:0,variable_mapping:null}] });
+        if (route === "/api/notifications/templates/1/variables" && req.method === "PUT") {
+          if (!permissions.includes("admin") && !permissions.includes("manage_whatsapp")) return json(res, {}, 403);
+          assert.equal(input.template_signature,template.template_signature);
+          assert.equal(input.expected_revision,template.variable_mapping?.revision ?? null);
+          assert.equal(input.sources.length,1);
+          mappingInputs.push(input);
+          template.variable_mapping={sources:input.sources,revision:require("node:crypto").randomUUID(),
+            template_signature:template.template_signature,valid:true};
+          return json(res,template);
+        }
+        if (route === "/api/notifications/variables/options") {
+          const kind=url.searchParams.get("kind");
+          const allowed=permissions.includes("admin") || (kind==="production"
+            ? permissions.some(p=>["view_production","manage_production"].includes(p))
+            : permissions.some(p=>["view_orders","manage_orders","manage_customers"].includes(p)));
+          if(!allowed) return json(res,{},403);
+          return json(res,{rows:[{id:"7",label:kind==="order"?"O-7":"Fixture record"}]});
+        }
         if (route === "/api/notifications/sections") return json(res, { rows: [{ id: "S1", name: "Factory", name_ar: "المصنع" }] });
         if (route === "/api/notifications/recipients") return json(res, { rows: composeRecipients, total: composeRecipients.length });
         if (route === "/api/notifications/messages/preview") {
@@ -92,8 +111,9 @@ const WebSocket = require("ws");
           const sourceMissing = missingParameter;
           const recipients = input.user_ids.map(id => {
             const user = composeRecipients.find(r => r.id === id);
-            const values = { recipient_name: user.name_ar, username: user.username, phone: "966" + user.phone.slice(1) };
-            const parameters = input.parameters.map(p => values[p.source]);
+            const values = { recipient_name: language==="en"?user.name:user.name_ar, username: user.username, phone: "966" + user.phone.slice(1),
+              shift_name:"ليلية",work_hours:"8:00",overtime_hours:"1:00",date:"2026-01-01" };
+            const parameters = input.variable_values.map((v,i)=>v.mode==="manual"?v.value:v.mode==="record"?"O-7":values[template.variable_mapping.sources[i]]);
             const body = (input.template_id === 3 ? "Fixed notice." : template.body)
               .replace(/\{\{(\d+)\}\}/g, (_, n) => parameters[Number(n) - 1]);
             return { ...user, body, parameters, eligible: !(sourceMissing && id === 3),
@@ -101,7 +121,8 @@ const WebSocket = require("ws");
           });
           if (slow) await new Promise(resolve => setTimeout(resolve, 650));
           completedPreviews++;
-          return json(res, { template_name: template.name, language: "ar", body: recipients[0]?.body, recipients });
+          return json(res, { template_name: template.name, language: "ar", body: recipients[0]?.body, recipients,
+            preview_token:"fixture-preview-token" });
         }
         if (route === "/api/notifications/messages" && req.method === "POST") {
           composeInputs.push(input);
@@ -256,42 +277,64 @@ const WebSocket = require("ws");
     const previewButton = "Array.from(document.querySelectorAll('#notify-panel-compose button')).find(b=>b.innerText.includes('معاينة الأهلية'))";
     const sendButton = "document.querySelector('#notify-panel-compose .notify-panel .notify-toolbar button.btn-primary')";
     await select("#notify-template", "1");
-    await wait("!!document.querySelector('select#notify-param-0')");
-    assert.equal(await evaluate("!!document.querySelector('input#notify-param-0')"),false,"No free-text variable field");
-    assert.deepEqual(await evaluate("Array.from(document.querySelector('#notify-param-0').options).map(o=>o.value)"),
-      ["","recipient_name","username","phone"],"Dropdown exposes only approved sources");
+    await wait("!!document.querySelector('.notify-mapping-prompt')");
+    assert.equal(await evaluate("document.querySelectorAll('select[id^=notify-param-]').length"),0,"Compose does not assign sources");
+    assert.equal(await evaluate(`${previewButton}.disabled`),true,"Missing saved mapping blocks preview");
+    await click("#notify-tab-templates");
+    await wait("!!document.querySelector('#variable-map-1-0')");
+    const catalog=await evaluate("Array.from(document.querySelector('#variable-map-1-0').options).map(o=>o.value)");
+    for(const key of ["shift_name","date","time","day","customer_name","order_number","production_order_number","username","work_hours","overtime_hours","custom_text"])
+      assert.ok(catalog.includes(key),`Catalog includes ${key}`);
+    assert.equal(catalog.includes("password"),false,"Passwords are not variable sources");
+    const saveMapping=async source=>{
+      await select("#variable-map-1-0",source);
+      await evaluate("document.querySelector('.notify-variable-editor .btn-primary').click()");
+      await wait(`document.querySelector('#variable-map-1-0').value===${JSON.stringify(source)} && document.querySelector('.notify-variable-editor').innerText.includes('ربط المتغيرات محفوظ') && !document.querySelector('.notify-variable-editor .btn-primary').disabled`);
+    };
+    await saveMapping("recipient_name");
+    assert.equal(mappingInputs.length,1,"Mapping saved separately from sending");
+    for(const width of [390,768,1280]){
+      await send("Emulation.setDeviceMetricsOverride",{width,height:850,deviceScaleFactor:1,mobile:width===390});
+      await evaluate("document.querySelector('#variable-map-1-0').scrollIntoView({block:'center'})");
+      assert.equal(await evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"),true,`Template mapping overflow at ${width}`);
+      assert.equal(await evaluate("!!document.querySelector('#variable-map-1-0').labels.length"),true);
+    }
+    await click("#notify-tab-compose");
+    await wait("!!document.querySelector('.notify-variable-slot')");
     await evaluate("document.querySelectorAll('#notify-panel-compose .notify-recipient input[type=checkbox]').forEach(e=>e.click())");
-    assert.equal(await evaluate(`${previewButton}.disabled`),true,"Missing source blocks preview");
-    await select("#notify-param-0","recipient_name");
     await evaluate(`${previewButton}.click()`);
     await wait("document.querySelectorAll('.notify-preview-body').length===2");
-    assert.deepEqual(previewInputs.at(-1).parameters,[{source:"recipient_name"}]);
+    assert.deepEqual(previewInputs.at(-1).variable_values,[{mode:"auto"}]);
+    assert.equal(previewInputs.at(-1).mapping_revision,template.variable_mapping.revision);
     assert.equal(await evaluate("document.querySelectorAll('.notify-preview-body')[0].textContent.includes('موظف تجريبي') && document.querySelectorAll('.notify-preview-body')[1].textContent.includes('موظف آخر')"),true,"Each recipient has a personalized server body");
     for(const width of [390,768,1280]){
       await send("Emulation.setDeviceMetricsOverride",{width,height:850,deviceScaleFactor:1,mobile:width===390});
-      await evaluate("document.querySelector('#notify-param-0').scrollIntoView({block:'center'})");
-      assert.equal(await evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"),true,`Variable dropdown/preview overflow at ${width}`);
-      assert.equal(await evaluate("!!document.querySelector('#notify-param-0').labels.length"),true,"Source dropdown is labeled");
+      await evaluate("document.querySelector('.notify-variable-slot').scrollIntoView({block:'center'})");
+      assert.equal(await evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"),true,`Variable values/preview overflow at ${width}`);
       await fs.mkdir("generated-artifacts",{recursive:true});
       await fs.writeFile(`generated-artifacts/whatsapp-variables-${width}.png`,Buffer.from((await send("Page.captureScreenshot",{format:"png"})).data,"base64"));
     }
     await send("Page.bringToFront");
-    await evaluate("document.querySelector('#notify-param-0').focus()");
-    assert.equal(await evaluate("getComputedStyle(document.activeElement).outlineStyle!=='none'"),true,"Dropdown keyboard focus is visible");
-    await select("#notify-param-0","username");
-    assert.equal(await evaluate("document.querySelectorAll('.notify-preview-body').length"),0,"Changing source clears preview and confirmation");
+    await evaluate("document.querySelectorAll('.notify-variable-mode input')[1].click()");
+    await wait("!!document.querySelector('#variable-value-0')");
+    assert.equal(await evaluate("document.querySelectorAll('.notify-preview-body').length"),0,"Changing value mode clears preview and confirmation");
+    assert.equal(await evaluate(`${previewButton}.disabled`),true,"Missing manual value blocks preview");
+    await input("#variable-value-0","Manual notice");
+    await evaluate("document.querySelector('#variable-value-0').focus()");
+    assert.equal(await evaluate("getComputedStyle(document.activeElement).outlineStyle!=='none'"),true,"Value input keyboard focus is visible");
+    assert.equal(await evaluate("!!document.querySelector('#variable-value-0').labels.length"),true,"Manual input has a label");
     delayNextPreview = true;
     const completedBefore = completedPreviews;
     await evaluate(`${previewButton}.click()`);
-    while(previewInputs.at(-1).parameters[0].source!=="username") await new Promise(resolve=>setTimeout(resolve,25));
-    await select("#notify-param-0","phone");
+    while(previewInputs.at(-1).variable_values[0].mode!=="manual") await new Promise(resolve=>setTimeout(resolve,25));
+    await input("#variable-value-0","Newer manual notice");
     while(completedPreviews===completedBefore) await new Promise(resolve=>setTimeout(resolve,50));
     await evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))");
     assert.equal(await evaluate("document.querySelectorAll('.notify-preview-body').length"),0,"Late old preview cannot restore sendable state");
     settings.enabled=true;
     await click("#notify-tab-logs");
     await click("#notify-tab-compose");
-    await wait("!!document.querySelector('#notify-param-0')");
+    await wait("!!document.querySelector('#variable-value-0')");
     missingParameter=true;
     await evaluate(`${previewButton}.click()`);
     await wait("document.body.innerText.includes('غير متوفرة لهذا الموظف')");
@@ -302,19 +345,43 @@ const WebSocket = require("ws");
     await evaluate("Array.from(document.querySelectorAll('#notify-panel-compose label')).find(e=>e.innerText.includes('أؤكد إرسال')).querySelector('input').click()");
     failNextSend=true;
     await evaluate(`${sendButton}.click()`);
-    await wait("document.querySelector('#notify-param-0').disabled");
+    await wait("document.querySelector('.notify-variable-slot').disabled");
     await wait("document.body.innerText.includes('Fixture retry only')");
     await evaluate(`${sendButton}.click()`);
     await wait("document.body.innerText.includes('تمت إضافة 2 رسالة')");
     assert.equal(composeInputs.length,2,"Only explicitly confirmed fixture requests sent");
     assert.equal(composeInputs[0].request_id,composeInputs[1].request_id,"Retry retains same intent ID");
-    assert.deepEqual(composeInputs[1].parameters,[{source:"phone"}],"Send carries references, not shared literal data");
+    assert.deepEqual(composeInputs[1].parameters,[],"Send uses saved mapping rather than editable sources");
+    assert.deepEqual(composeInputs[1].variable_values,[{mode:"manual",value:"Newer manual notice"}]);
+    assert.equal(composeInputs[1].preview_token,"fixture-preview-token","Confirmed send includes preview proof");
+    await click("#notify-tab-templates");await wait("!!document.querySelector('#variable-map-1-0')");
+    await saveMapping("order_number");
+    await click("#notify-tab-compose");await wait("!!document.querySelector('#variable-record-0')");
+    await wait("document.querySelector('#variable-record-0').options.length===2");
+    await select("#variable-record-0","7");
+    await evaluate("document.querySelectorAll('#notify-panel-compose .notify-recipient input[type=checkbox]').forEach(e=>e.click())");
+    await evaluate(`${previewButton}.click()`);
+    await wait("document.querySelectorAll('.notify-preview-body').length===2");
+    assert.deepEqual(previewInputs.at(-1).variable_values,[{mode:"record",value:"7"}]);
+    assert.equal(await evaluate("document.querySelector('.notify-preview-body').textContent.includes('O-7')"),true,"Record selector supplies the mapped value");
+    await click("#notify-tab-templates");await wait("!!document.querySelector('#variable-map-1-0')");
+    await saveMapping("shift_name");
+    await click("#notify-tab-compose");await wait("!!document.querySelector('#attendance-context-date')");
+    await input("#attendance-context-date","2026-01-01");
+    await evaluate(`${previewButton}.click()`);
+    await wait("document.querySelectorAll('.notify-preview-body').length===2");
+    assert.equal(previewInputs.at(-1).attendance_date,"2026-01-01");
+    await click("#notify-tab-templates");await wait("!!document.querySelector('#variable-map-1-0')");
+    await saveMapping("username");
+    await click("#notify-tab-compose");await wait("!!document.querySelector('#notify-template')");
     await select("#notify-template","3");
-    assert.equal(await evaluate("document.querySelectorAll('select[id^=notify-param-]').length"),0,"Zero-variable templates require no selectors");
+    assert.equal(await evaluate("document.querySelectorAll('.notify-variable-slot').length"),0,"Zero-variable templates require no value fields");
     language="en";await open("/notifications");await wait("!!document.querySelector('#notify-tab-compose')");
     await click("#notify-tab-compose");await wait("!!document.querySelector('#notify-template')");
     await select("#notify-template","1");
-    assert.equal(await evaluate("document.querySelector('#notify-param-0').innerText.includes('Username') && !/[\\u0600-\\u06ff]/.test(document.querySelector('#notify-param-0').innerText)"),true,"English source choices are localized");
+    assert.equal(await evaluate("document.querySelector('.notify-variable-source').innerText.includes('Username') && !/[\\u0600-\\u06ff]/.test(document.querySelector('.notify-variable-source').innerText)"),true,"English saved source labels are localized");
+    await click("#notify-tab-templates");await wait("!!document.querySelector('#variable-map-1-0')");
+    assert.equal(await evaluate("!/[\\u0600-\\u06ff]/.test(document.querySelector('#variable-map-1-0').innerText)"),true,"English source catalog is localized");
     settings.enabled=false;language="ar";
     await open("/notifications");await wait("!!document.querySelector('#notify-tab-compose')");
     await click("#notify-tab-compose");await wait("!!document.querySelector('#notify-template')");
@@ -425,7 +492,7 @@ const WebSocket = require("ws");
     assert.ok(dismissed, "One-time key has explicit dismiss");
     await wait("!document.body.innerText.includes('mpbf_FIXTURE_ONLY_NOT_A_REAL_KEY')");
     assert.deepEqual(errors, [], "No runtime exceptions");
-    console.log("PASS fixture browser: private WhatsApp attachment states, protected download success/failure, keyboard focus/activation, 44px tap targets, Arabic/English policy and statuses, phone/tablet/desktop layouts; inbound/outbound archive, pagination, safe content, mirror sync, secret-source fields and production webhook URL; attendance disabled preparation, timing save, template filtering, activation confirmation, labels, keyboard navigation and phone/tablet/desktop layouts; private inbox persistence, safe links, unread badges, minimum-reader navigation, WhatsApp queue logs and API-key flows. No real service called.");
+    console.log("PASS fixture browser: template-source catalog and saved mappings; manual/automatic/record values, attendance date, individual previews, late-response protection, proof-bound send and retry; Arabic/English labels and phone/tablet/desktop layouts; existing private WhatsApp attachments, archive, attendance preparation, internal inbox and API-key flows. No real service called.");
   } finally {
     if (ws) ws.terminate(); if (chrome) chrome.kill();
     await new Promise(resolve => server.close(resolve));

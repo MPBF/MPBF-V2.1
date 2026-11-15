@@ -2,13 +2,16 @@ import { Activity, AlertTriangle, Check, CheckCircle2, ChevronLeft, ChevronRight
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type InputHTMLAttributes } from "react";
 
 import { WHATSAPP_PERMISSIONS } from "../../../shared/internal-notifications";
-import { MESSAGE_STATUSES, type NotificationMessage, type NotificationOverview, type NotificationParameterSource, type NotificationRecipient, type NotificationSettings, type WhatsAppTemplate } from "../../../shared/notifications";
+import { NOTIFICATION_VARIABLES, variableAllowed, type NotificationVariableValue } from "../../../shared/notification-variables";
+import { MESSAGE_STATUSES, type NotificationMessage, type NotificationOverview, type NotificationRecipient, type NotificationSettings, type WhatsAppTemplate } from "../../../shared/notifications";
 import i18n from "../i18n";
 import { api } from "../lib/app-api";
 
 import AttendanceNotificationControls from "./AttendanceNotificationControls";
 import AttendanceReadiness from "./notifications/AttendanceReadiness";
 import InternalNotifications from "./notifications/InternalNotifications";
+import VariableMappingEditor from "./notifications/VariableMappingEditor";
+import VariableValueFields from "./notifications/VariableValueFields";
 import WhatsAppArchive from "./notifications/WhatsAppArchive";
 import WhatsAppRuntimePanel from "./notifications/WhatsAppRuntimePanel";
 
@@ -17,8 +20,7 @@ import "./notifications.css";
 type Props = { user: { id?: number; permissions?: string[] } };
 type Section = { id: string; name: string; name_ar: string | null };
 type PreviewRecipient = { id: number; name: string; name_ar?: string | null; phone: string; eligible: boolean; reason: string | null; body: string; parameters: string[] };
-type MessagePreview = { body: string; recipients: PreviewRecipient[]; template_name: string; language: string };
-type ParameterSelection = NotificationParameterSource | "";
+type MessagePreview = { body: string; recipients: PreviewRecipient[]; template_name: string; language: string; preview_token: string };
 const tx = (ar: string, en: string) => i18n.language === "en" ? en : ar;
 const canDo = (user: Props["user"], permissions: string[]) => permissions.some((p) => user.permissions?.includes("*") || user.permissions?.includes(p));
 const fmt = (value: string | null | undefined) => value ? new Intl.DateTimeFormat(i18n.language === "en" ? "en-GB" : "ar-SA-u-nu-latn", { dateStyle: "medium", timeStyle: "short", calendar: "gregory", timeZone: "Asia/Riyadh" }).format(new Date(value)) : "—";
@@ -31,6 +33,20 @@ const statusCopy = (status: string) => ({
   cancelled: tx("أُلغي", "Cancelled"),
 }[status] || tx("حالة غير معروفة — يلزم المراجعة", "Unknown status — review required"));
 const statusClass = (status: string) => ["delivered", "read", "sent"].includes(status) ? "good" : status === "failed" ? "bad" : status === "unknown" ? "unknown" : "";
+const manualValueValid = (kind: string | undefined, value: string) => {
+  if (!value.trim()) return false;
+  if (kind === "number") return Number.isFinite(Number(value));
+  if (kind === "date") return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00`));
+  if (kind === "time") return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+  if (kind === "duration") return /^\d{1,3}:[0-5]\d$/.test(value);
+  return true;
+};
+const initialVariableValues = (template?: WhatsAppTemplate) => (template?.variable_mapping?.sources || []).map((source) => {
+  const definition = NOTIFICATION_VARIABLES.find((item) => item.key === source);
+  return definition?.record ? { mode: "record" as const, value: "" }
+    : definition?.group === "custom" ? { mode: "manual" as const, value: "" }
+      : { mode: "auto" as const };
+});
 const eligibilityReasonCopy = (reason: string | null) => {
   if (reason === "MISSING_PARAMETER_DATA") return tx("بيانات المصدر المختار غير متوفرة لهذا الموظف.", "The selected source data is missing for this employee.");
   if (reason === "INVALID_PARAMETER_DATA") return tx("بيانات المصدر المختار غير صالحة لهذا القالب.", "The selected source data is invalid for this template.");
@@ -38,6 +54,7 @@ const eligibilityReasonCopy = (reason: string | null) => {
   if (reason === "USER_INACTIVE") return tx("حساب الموظف غير نشط.", "Employee account is inactive.");
   if (reason === "INVALID_PHONE") return tx("رقم هاتف الموظف غير صالح.", "Employee phone number is invalid.");
   if (reason === "CONSENT_REQUIRED") return tx("تلزم موافقة مسجلة على رقم الهاتف الحالي.", "Recorded consent for the current phone number is required.");
+  if (reason === "AMBIGUOUS_ATTENDANCE") return tx("تعذر تحديد سجل حضور واحد لهذا التاريخ.", "More than one attendance record matches this date.");
   return tx("غير مؤهل للإرسال.", "Not eligible to send.");
 };
 
@@ -65,7 +82,8 @@ export default function NotificationsPage({ user }: Props) {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [templateId, setTemplateId] = useState("");
   const [category, setCategory] = useState<"administrative" | "attendance" | "account">("administrative");
-  const [parameters, setParameters] = useState<ParameterSelection[]>([]);
+  const [variableValues, setVariableValues] = useState<NotificationVariableValue[]>([]);
+  const [attendanceDate, setAttendanceDate] = useState("");
   const [preview, setPreview] = useState<MessagePreview | null>(null);
   const [previewPending, setPreviewPending] = useState(false);
   const [sendPending, setSendPending] = useState(false);
@@ -136,10 +154,28 @@ export default function NotificationsPage({ user }: Props) {
   const approvedTemplates = useMemo(() => templates.filter((item) => item.status.toLowerCase() === "approved" && item.supported), [templates]);
   const selectedTemplate = templates.find((item) => String(item.id) === templateId);
   const eligiblePreviewCount = preview?.recipients.filter((recipient) => recipient.eligible).length ?? 0;
-  const parametersComplete = Boolean(selectedTemplate
-    && parameters.length === selectedTemplate.parameter_count
-    && parameters.every((source): source is NotificationParameterSource => Boolean(source)));
+  const mappedSources = selectedTemplate?.variable_mapping?.sources || [];
+  const mappingRequired = Boolean(selectedTemplate?.parameter_count);
+  const mappingReady = Boolean(selectedTemplate && (!mappingRequired || (
+    selectedTemplate.variable_mapping?.valid
+    && selectedTemplate.variable_mapping.template_signature === selectedTemplate.template_signature
+    && mappedSources.length === selectedTemplate.parameter_count
+  )));
+  const hasAttendanceSource = mappedSources.some((source) => NOTIFICATION_VARIABLES.find((definition) => definition.key === source)?.group === "attendance");
+  const valuesComplete = Boolean(selectedTemplate
+    && variableValues.length === selectedTemplate.parameter_count
+    && variableValues.every((value, index) => {
+      if (value.mode === "auto") return true;
+      const definition = NOTIFICATION_VARIABLES.find((item) => item.key === mappedSources[index]);
+      return Boolean(value.value && (value.mode === "record" ? value.value.trim() : manualValueValid(definition?.kind, value.value)));
+    })
+    && mappedSources.every((source) => {
+      const definition = NOTIFICATION_VARIABLES.find((item) => item.key === source);
+      return Boolean(definition && variableAllowed(definition, user.permissions || []));
+    }));
+  const parametersComplete = Boolean(mappingReady && valuesComplete && (!hasAttendanceSource || attendanceDate));
   const previewReady = Boolean(preview && preview.recipients.length === selectedIds.length
+    && Boolean(preview.preview_token)
     && preview.recipients.every((recipient) => selectedIds.includes(recipient.id))
     && eligiblePreviewCount === selectedIds.length
     && parametersComplete);
@@ -155,11 +191,22 @@ export default function NotificationsPage({ user }: Props) {
     setError(""); setPreview(null); setConfirmed(false); setSendMessage("");
     if (!selectedTemplate || !selectedTemplate.supported || selectedTemplate.status.toLowerCase() !== "approved") { setError(tx("اختر قالباً نصياً معتمداً ومدعوماً.", "Choose an approved, supported text template.")); return; }
     if (!selectedIds.length) { setError(tx("اختر مستلماً واحداً على الأقل.", "Select at least one recipient.")); return; }
-    if (!parametersComplete) { setError(tx("اختر مصدراً لكل متغير في القالب.", "Choose a source for every template variable.")); return; }
+    if (!mappingReady) { setError(tx("عيّن مصادر المتغيرات في تبويب القوالب أولاً.", "Assign variable sources in the Templates tab first.")); return; }
+    if (!valuesComplete) { setError(tx("أكمل القيم المطلوبة وتحقق من صلاحيات مصادر المتغيرات.", "Complete required values and check your permission for each variable source.")); return; }
+    if (hasAttendanceSource && !attendanceDate) { setError(tx("اختر تاريخ يوم العمل لبيانات الحضور.", "Choose the attendance accounting date.")); return; }
     const version = ++previewVersion.current;
     setPreviewPending(true);
     try {
-      const result = await api("/notifications/messages/preview", { method: "POST", body: JSON.stringify({ template_id: selectedTemplate.id, user_ids: selectedIds, parameters: parameters.map((source) => ({ source })), category }) });
+      const payload: Record<string, unknown> = {
+        template_id: selectedTemplate.id,
+        user_ids: selectedIds,
+        category,
+        parameters: [],
+        variable_values: variableValues,
+      };
+      if (selectedTemplate.parameter_count) payload.mapping_revision = selectedTemplate.variable_mapping?.revision;
+      if (hasAttendanceSource) payload.attendance_date = attendanceDate;
+      const result = await api("/notifications/messages/preview", { method: "POST", body: JSON.stringify(payload) });
       if (version === previewVersion.current) setPreview(result as MessagePreview);
     } catch (e) {
       if (version === previewVersion.current) setError((e as Error).message);
@@ -168,11 +215,23 @@ export default function NotificationsPage({ user }: Props) {
     }
   };
   const send = async () => {
-    if (!sender || !settings?.enabled || !confirmed || !previewReady || !selectedTemplate || sendPending) return;
+    if (!sender || !settings?.enabled || !confirmed || !previewReady || !preview || !selectedTemplate || sendPending) return;
     const id = requestId || crypto.randomUUID();
     setRequestId(id); setBusy(true); setSendPending(true); setError(""); setSendMessage("");
     try {
-      const result = await api("/notifications/messages", { method: "POST", body: JSON.stringify({ request_id: id, template_id: selectedTemplate.id, user_ids: selectedIds, parameters: parameters.map((source) => ({ source })), category, confirmed: true }) });
+      const payload: Record<string, unknown> = {
+        request_id: id,
+        template_id: selectedTemplate.id,
+        user_ids: selectedIds,
+        category,
+        parameters: [],
+        variable_values: variableValues,
+        confirmed: true,
+        preview_token: preview.preview_token,
+      };
+      if (selectedTemplate.parameter_count) payload.mapping_revision = selectedTemplate.variable_mapping?.revision;
+      if (hasAttendanceSource) payload.attendance_date = attendanceDate;
+      const result = await api("/notifications/messages", { method: "POST", body: JSON.stringify(payload) });
       setSendMessage(result.duplicate ? tx("هذا الطلب مسجل مسبقاً؛ لم تُنشأ دفعة جديدة.", "This intent was already recorded; no new batch was created.") : tx(`تمت إضافة ${result.queued} رسالة إلى قائمة الانتظار. القبول لا يعني التسليم.`, `${result.queued} messages queued. Provider acceptance is not delivery.`));
       setRequestId(""); setConfirmed(false); setPreview(null); setSelectedIds([]); setRefresh((n) => n + 1);
     } catch (e) { setError(`${(e as Error).message} ${tx("أعد المحاولة للطلب نفسه فقط؛ لن يتغير معرّف الطلب.", "Retry this same intent only; its request ID is retained.")}`); } finally { setBusy(false); setSendPending(false); }
@@ -259,12 +318,21 @@ export default function NotificationsPage({ user }: Props) {
       {tab === "compose" && <><div className="notify-panel-head"><h3>{tx("رسالة بقالب معتمد", "Approved-template message")}</h3><span className="notify-tag"><ShieldCheck size={14} />{tx("لا توجد رسالة حرة", "No free-text sending")}</span></div><div className="notify-panel-body">
         {!sender && <div className="notify-note warning">{tx("لديك صلاحية العرض فقط. الإرسال متاح للمخوّلين.", "View only. Sending requires an authorized role.")}</div>}
         <div className="notify-grid">
-          <div className="field wide"><label htmlFor="notify-template">{tx("القالب النصي المعتمد", "Approved text template")}</label><select id="notify-template" disabled={sendPending} value={templateId} onChange={(e) => { setTemplateId(e.target.value); resetIntent(); const t = templates.find((x) => String(x.id) === e.target.value); setParameters(Array.from({ length: t?.parameter_count || 0 }, () => "")); }}><option value="">{tx("اختر قالباً", "Choose a template")}</option>{approvedTemplates.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.language} · {t.category}</option>)}</select>
+          <div className="field wide"><label htmlFor="notify-template">{tx("القالب النصي المعتمد", "Approved text template")}</label><select id="notify-template" disabled={sendPending} value={templateId} onChange={(e) => { setTemplateId(e.target.value); resetIntent(); setAttendanceDate(""); const t = templates.find((x) => String(x.id) === e.target.value); setVariableValues(initialVariableValues(t)); }}><option value="">{tx("اختر قالباً", "Choose a template")}</option>{approvedTemplates.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.language} · {t.category}</option>)}</select>
             {selectedTemplate?.body && <div className="notify-note" style={{ marginTop: 8, whiteSpace: "pre-wrap" }}>{selectedTemplate.body}</div>}
+             {selectedTemplate && selectedTemplate.parameter_count > 0 && !mappingReady && <div className="notify-note warning notify-mapping-prompt" role="status">
+               <span>{tx("لم تُسند مصادر هذا القالب أو أصبح الربط قديماً. أكمل الربط في تبويب القوالب قبل المعاينة.", "This template has no current variable mapping. Assign its sources in Templates before previewing.")}</span>
+               <button type="button" className="btn btn-muted" onClick={() => { resetIntent(); setTab("templates"); }}>{tx("فتح القوالب", "Open Templates")}</button>
+             </div>}
           </div>
           <div className="field"><label htmlFor="notify-category">{tx("تصنيف الرسالة", "Message category")}</label><select id="notify-category" disabled={sendPending} value={category} onChange={(e) => { setCategory(e.target.value as typeof category); resetIntent(); }}><option value="administrative">{tx("إدارية", "Administrative")}</option><option value="attendance">{tx("الحضور", "Attendance")}</option><option value="account">{tx("الحساب", "Account")}</option></select><small className="cell-sub">{tx("التصنيف للتنظيم فقط؛ لا يفعّل أي أتمتة.", "Labels only; does not activate automation.")}</small></div>
           <div className="field"><label htmlFor="notify-section">{tx("القسم", "Section")}</label><select id="notify-section" disabled={sendPending} value={sectionId} onChange={(e) => { setSectionId(e.target.value); setRecipientOffset(0); setSelectedIds([]); resetIntent(); }}><option value="">{tx("كل الأقسام", "All sections")}</option>{sections.map((section) => <option key={section.id} value={section.id}>{i18n.language === "en" ? section.name : section.name_ar || section.name}</option>)}</select></div>
-          {parameters.map((value, index) => <div className="field" key={`notify-param-${index}`}><label htmlFor={`notify-param-${index}`}>{tx("مصدر المتغير", "Variable source")} {"{{"}{index + 1}{"}}"}</label><select id={`notify-param-${index}`} disabled={sendPending} value={value} onChange={(e) => { const source = e.target.value as ParameterSelection; setParameters((values) => values.map((v, i) => i === index ? source : v)); resetIntent(); }}><option value="">{tx("اختر مصدراً", "Choose a source")}</option><option value="recipient_name">{tx("اسم الموظف", "Employee name")}</option><option value="username">{tx("اسم المستخدم", "Username")}</option><option value="phone">{tx("رقم الهاتف", "Phone number")}</option></select></div>)}
+          {selectedTemplate && mappingReady && <div className="field wide"><VariableValueFields template={selectedTemplate} values={variableValues} permissions={user.permissions || []} disabled={sendPending} onChange={(values) => { setVariableValues(values); resetIntent(); }} /></div>}
+          {selectedTemplate && mappingReady && hasAttendanceSource && <div className="field">
+            <label htmlFor="attendance-context-date">{tx("تاريخ يوم الحضور", "Attendance accounting date")}</label>
+            <input id="attendance-context-date" type="date" value={attendanceDate} disabled={sendPending} required onChange={(event) => { setAttendanceDate(event.target.value); resetIntent(); }} />
+            <small className="cell-sub">{tx("يُستخدم هذا اليوم لتحديد الوردية لكل مستلم.", "This date selects the shift accounting day for every recipient.")}</small>
+          </div>}
           <div className="field wide"><label htmlFor="recipient-search">{tx("البحث عن موظف", "Find an employee")}</label><div className="notify-toolbar"><input id="recipient-search" type="search" disabled={sendPending} value={search} onChange={(e) => { setSearch(e.target.value); setRecipientOffset(0); resetIntent(); }} placeholder={tx("الاسم أو اسم المستخدم", "Name or username")} /><span>{recipientTotal} {tx("نتيجة", "results")}</span></div>
             <div className="notify-recipient-list" aria-label={tx("المستلمون", "Recipients")}>{recipients.map((r) => <label className="notify-recipient" key={r.id}><input type="checkbox" checked={selectedIds.includes(r.id)} disabled={sendPending || !r.consented || !r.phone} onChange={(e) => { setSelectedIds((ids) => e.target.checked ? [...ids, r.id] : ids.filter((id) => id !== r.id)); resetIntent(); }} /><span><strong>{i18n.language === "en" ? r.name : r.name_ar || r.name}</strong><small>{r.phone || tx("لا يوجد رقم هاتف", "No phone number")}</small></span><span className={`notify-tag ${r.consented ? "good" : "bad"}`}>{r.consented ? tx("موافقة مسجلة", "Consented") : tx("لا توجد موافقة", "No consent")}</span></label>)}
               {!recipients.length && <div className="notify-empty"><strong>{tx("لا يوجد مستلم مطابق", "No matching recipients")}</strong>{tx("الموظف يحتاج رقماً وموافقة صريحة مسجلة.", "A recipient needs a phone number and explicit recorded consent.")}</div>}</div>
@@ -289,7 +357,16 @@ export default function NotificationsPage({ user }: Props) {
           <div className="field wide"><label htmlFor="template-body">{tx("نص الرسالة فقط", "Text body only")}</label><textarea id="template-body" value={templateForm.body} onChange={(e) => setTemplateForm({ ...templateForm, body: e.target.value })} required /></div>
           <div className="wide"><button className="btn btn-primary" disabled={templateBusy}><Send size={15} />{templateBusy ? tx("جارٍ الإرسال…", "Submitting…") : tx("إرسال إلى Meta للمراجعة", "Submit to Meta for review")}</button></div>
         </div></form>}
-        <div className="integration-layout">{templates.map((t) => <article className="notify-template" key={t.id}><div className="notify-template-head"><strong>{t.name}</strong><span className={`notify-tag ${t.status.toLowerCase() === "approved" ? "good" : "unknown"}`}>{t.status}</span></div><div className="integration-meta"><span>{t.language}</span><span>{t.category}</span><span>{t.parameter_count} {tx("متغير", "parameters")}</span></div><p>{t.body || t.unsupported_reason || tx("لا يوجد نص متاح.", "No body available.")}</p>{!t.supported && <span className="notify-tag bad"><AlertTriangle size={13} />{t.unsupported_reason || tx("نوع غير مدعوم للإرسال", "Unsupported for sending")}</span>}</article>)}
+        <div className="integration-layout">{templates.map((t) => <article className="notify-template" key={t.id}><div className="notify-template-head"><strong>{t.name}</strong><span className={`notify-tag ${t.status.toLowerCase() === "approved" ? "good" : "unknown"}`}>{t.status}</span></div><div className="integration-meta"><span>{t.language}</span><span>{t.category}</span><span>{t.parameter_count} {tx("متغير", "parameters")}</span></div><p>{t.body || t.unsupported_reason || tx("لا يوجد نص متاح.", "No body available.")}</p>{!t.supported && <span className="notify-tag bad"><AlertTriangle size={13} />{t.unsupported_reason || tx("نوع غير مدعوم للإرسال", "Unsupported for sending")}</span>}
+          <VariableMappingEditor
+            key={`${t.id}-${t.template_signature || ""}-${t.variable_mapping?.revision || "unmapped"}`}
+            template={t}
+            permissions={user.permissions || []}
+            canManage={manager}
+            onSaved={(updated) => { setTemplates((current) => current.map((item) => item.id === updated.id ? updated : item)); if (String(updated.id) === templateId) { setVariableValues(initialVariableValues(updated)); setAttendanceDate(""); } resetIntent(); setSaved(tx("تم حفظ ربط المتغيرات لهذا القالب واللغة.", "Variable mapping saved for this template and language.")); }}
+            onError={(message) => setError(message)}
+          />
+        </article>)}
           {!templates.length && <div className="notify-empty"><strong>{tx("لا توجد قوالب بعد", "No templates yet")}</strong>{tx("زامن القوالب المعتمدة من Meta. لا تُرسل أنواع القوالب غير المدعومة.", "Sync approved templates from Meta. Unsupported template types cannot be sent.")}</div>}</div>
         <div className="notify-panel" style={{ marginTop: 18 }}><div className="panel-head"><h3>{tx("موافقة الموظفين", "Employee consent")}</h3><span className="notify-tag"><Users size={14} />{tx("موافقة صريحة فقط", "Explicit opt-in only")}</span></div><div className="notify-log-list">{recipients.slice(0, 50).map((r) => <div className="notify-log-row" key={r.id}><strong>{i18n.language === "en" ? r.name : r.name_ar || r.name}</strong><span>{r.phone || "—"}</span><span className={`notify-tag ${r.consented ? "good" : "bad"}`}>{r.consented ? tx("موافقة مسجلة", "Consented") : tx("غير موافق", "Not consented")}</span>{manager && <button className="btn btn-muted" onClick={() => void toggleConsent(r)}>{r.consented ? tx("إزالة الموافقة", "Remove consent") : tx("تأكيد الموافقة", "Record consent")}</button>}</div>)}{!recipients.length && <div className="notify-empty">{tx("لا توجد نتائج.", "No results.")}</div>}</div></div>
       </div></>}

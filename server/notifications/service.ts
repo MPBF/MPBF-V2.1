@@ -6,8 +6,10 @@ import { describeTemplate, type GraphCall } from "./provider";
 import { environmentAppSecret, hasAppSecret } from "./app-secret";
 import { environmentVerifyToken, hasVerifyToken } from "./verify-token";
 import { NOTIFICATION_PARAMETER_SOURCES } from "../../shared/notifications";
+import { dateValue, parameterText, templateMappings, variableValue } from "./template-variables";
+import { resolveVariableValues } from "./variable-resolver";
+import { confirmVariablePreview, readVariablePreview } from "./variable-preview";
 
-const parameterText = z.string().min(1).max(1024).refine(v => !/[\n\r\t]| {5}/.test(v));
 export const sendInput = z.object({
   template_id: z.number().int().positive(), user_ids: z.array(z.number().int().positive()).min(1).max(50)
     .refine(v => new Set(v).size === v.length, "Select distinct users"),
@@ -15,6 +17,10 @@ export const sendInput = z.object({
   // Field references are resolved from authoritative recipient records, never client data.
   parameters: z.array(z.union([parameterText,
     z.object({ source: z.enum(NOTIFICATION_PARAMETER_SOURCES) }).strict()])).max(20),
+  variable_values: z.array(variableValue).max(20).optional(),
+  mapping_revision: z.string().uuid().optional(),
+  attendance_date: dateValue.optional(),
+  preview_token: z.string().max(2048).optional(),
   category: z.enum(["administrative", "attendance", "account"]),
 }).strict();
 export const messageProjection = `id,batch_id,user_id,recipient_name,phone,template_name,language,body,category,
@@ -69,17 +75,42 @@ export async function syncTemplates(db: Database, graph: GraphCall) {
   });
   return templates.length;
 }
-export async function previewMessage(db: Queryable, input: z.infer<typeof sendInput>, lock = false) {
+export async function previewMessage(db: Queryable, input: z.infer<typeof sendInput>, lock = false,
+  actor?: { id: number; permissions: string[] }) {
   const { rows: templates } = await db.query(`SELECT * FROM notification_templates WHERE id=$1${lock ? " FOR SHARE" : ""}`, [input.template_id]);
   const template = templates[0];
   if (!template || template.status !== "APPROVED" || !template.supported)
     throw httpError(409, "اختر قالبًا نصيًا مدعومًا ومعتمدًا من Meta", "Select a supported, Meta-approved text template");
-  if (input.parameters.length !== template.parameter_count)
+  const mapped = input.variable_values !== undefined;
+  if ((mapped ? input.variable_values!.length : input.parameters.length) !== template.parameter_count)
     throw httpError(400, "عدد متغيرات القالب غير صحيح", "Template parameter count does not match");
+  let sources: string[] = [];
+  const previous = mapped && input.preview_token && actor ? readVariablePreview(input.preview_token, actor.id) : undefined;
+  const reference = previous ? new Date(previous.at) : new Date();
+  if (mapped) {
+    if (!actor || input.parameters.length) throw httpError(400, "طلب قيم متغيرات غير صالح", "Invalid variable-values request");
+    if (template.parameter_count) {
+      const mapping = (await templateMappings(db, [template]))[0].variable_mapping;
+      if (!mapping?.valid || mapping.revision !== input.mapping_revision)
+        throw httpError(409, "تعيين المتغيرات غير مكتمل أو تغير؛ راجع تبويب القوالب وأعد التحميل", "Variable mapping is missing or changed; review Templates and reload");
+      sources = mapping.sources;
+    } else if (input.mapping_revision) {
+      throw httpError(400, "القالب لا يحتاج تعيين متغيرات", "This template has no variables");
+    }
+  } else if (input.mapping_revision || input.attendance_date || input.preview_token) {
+    throw httpError(400, "طلب قيم متغيرات غير صالح", "Invalid variable-values request");
+  } else if (actor && (await templateMappings(db, [template]))[0].variable_mapping) {
+    // Automated attendance calls are internal and do not pass a web actor.
+    throw httpError(409, "استخدم تعيين المتغيرات المحفوظ وأعد المعاينة", "Use the saved variable mapping and preview again");
+  }
   const { rows } = await db.query(`SELECT u.id,u.username,u.display_name,u.display_name_ar,u.phone,u.status,
+    ${mapped ? "s.name AS section_name,s.name_ar AS section_name_ar," : ""}
     COALESCE(c.consented,false) AS consented,c.phone AS consent_phone
-    FROM users u LEFT JOIN notification_consents c ON c.user_id=u.id
+    FROM users u ${mapped ? "LEFT JOIN sections s ON s.id=u.section_id" : ""} LEFT JOIN notification_consents c ON c.user_id=u.id
     WHERE u.id=ANY($1::int[]) ORDER BY u.id${lock ? " FOR SHARE OF u" : ""}`, [input.user_ids]);
+  const resolved = mapped ? await resolveVariableValues(db, sources, input.variable_values!,
+    rows.map(u => ({ ...u, normalized_phone: normalizeWhatsAppPhone(u.phone) })), template.language,
+    actor!.permissions, reference, input.attendance_date) : null;
   const byId = new Map(rows.map(r => [r.id, r]));
   const recipients = input.user_ids.map(id => {
     const user = byId.get(id), phone = normalizeWhatsAppPhone(user?.phone);
@@ -88,7 +119,7 @@ export async function previewMessage(db: Queryable, input: z.infer<typeof sendIn
       ? user?.display_name_ar || user?.display_name || user?.username
       : user?.display_name || user?.username;
     const fields = { recipient_name: name, username: user?.username, phone };
-    const parameters = input.parameters.map(parameter =>
+    const parameters = resolved ? resolved.get(id) ?? input.variable_values!.map(() => "") : input.parameters.map(parameter =>
       typeof parameter === "string" ? parameter : fields[parameter.source] ?? "");
     const missing = parameters.some(value => !value.trim());
     const invalid = parameters.some(value => !parameterText.safeParse(value).success);
@@ -102,9 +133,11 @@ export async function previewMessage(db: Queryable, input: z.infer<typeof sendIn
   });
   // Retain the summary body for existing clients; per-recipient bodies are authoritative.
   const body = recipients[0]?.body ?? String(template.body);
-  return { body, recipients, template_name: template.name, language: template.language };
+  const result = { body, recipients, template_name: template.name, language: template.language };
+  return { ...result, ...(mapped ? { preview_token: confirmVariablePreview(input, result, actor!.id, reference.toISOString(), previous) } : {}) };
 }
-export async function enqueueMessages(db: Database, actorId: number, requestId: string, input: z.infer<typeof sendInput>) {
+export async function enqueueMessages(db: Database, actorId: number, requestId: string, input: z.infer<typeof sendInput>,
+  permissions: string[] = []) {
   const fingerprint = createHash("sha256").update(JSON.stringify({ ...input, user_ids: [...input.user_ids].sort((a, b) => a - b) })).digest("hex");
   return transaction(db, async tx => {
     await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`notification-batch:${requestId}`]);
@@ -117,7 +150,9 @@ export async function enqueueMessages(db: Database, actorId: number, requestId: 
     const s = await readSettings(tx, true); requireConfigured(s);
     if (!s.enabled || !hasAppSecret(s) || !hasVerifyToken(s))
       throw httpError(409, "الإرسال غير مفعّل أو لم تكتمل إعدادات إشعارات التسليم", "Sending is disabled or webhook credentials are incomplete");
-    const preview = await previewMessage(tx, input, true);
+    if (input.variable_values !== undefined && !input.preview_token)
+      throw httpError(409, "عاين الرسائل قبل تأكيد الإرسال", "Preview the messages before confirming send");
+    const preview = await previewMessage(tx, input, true, { id: actorId, permissions });
     if (preview.recipients.some(r => !r.eligible))
       throw httpError(409, "يوجد مستلم ببيانات متغيرات ناقصة أو غير صالحة، أو بلا موافقة أو رقم صحيح؛ لم تُجدول أي رسالة", "Some recipients have missing or invalid parameter data, consent, or phone numbers; no messages were queued");
     await tx.query("INSERT INTO notification_batches(id,fingerprint,created_by) VALUES($1,$2,$3)", [requestId, fingerprint, actorId]);

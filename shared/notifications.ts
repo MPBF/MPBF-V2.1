@@ -1,3 +1,4 @@
+import type { TemplateVariableMapping } from "./notification-variables";
 export const INTEGRATION_SCOPES = ["users:read", "orders:read", "production:read"] as const;
 export const NOTIFICATION_PERMISSIONS = ["view_notifications", "view_alerts", "manage_alerts", "manage_whatsapp", "send_notifications", "admin"];
 export type IntegrationScope = typeof INTEGRATION_SCOPES[number];
@@ -15,6 +16,8 @@ export type WhatsAppTemplate = {
   id: number; meta_id: string; name: string; language: string; status: string; category: string;
   body: string; parameter_count: number; supported: boolean; unsupported_reason: string | null;
   synced_at: string;
+  template_signature?: string;
+  variable_mapping?: TemplateVariableMapping | null;
 };
 export type NotificationRecipient = {
   id: number; name: string; name_ar: string | null; username: string | null; phone: string | null;
