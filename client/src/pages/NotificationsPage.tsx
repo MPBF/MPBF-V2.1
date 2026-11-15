@@ -153,6 +153,15 @@ export default function NotificationsPage({ user }: Props) {
 
   const approvedTemplates = useMemo(() => templates.filter((item) => item.status.toLowerCase() === "approved" && item.supported), [templates]);
   const selectedTemplate = templates.find((item) => String(item.id) === templateId);
+  const bindingKey = selectedTemplate ? JSON.stringify([selectedTemplate.id, selectedTemplate.revision,
+    selectedTemplate.status, selectedTemplate.variable_mapping]) : "";
+  useEffect(() => {
+    setVariableValues(initialVariableValues(selectedTemplate));
+    previewVersion.current += 1;
+    setPreviewPending(false); setPreview(null); setConfirmed(false); setRequestId("");
+    // bindingKey contains every template field relevant to default selection.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bindingKey]);
   const eligiblePreviewCount = preview?.recipients.filter((recipient) => recipient.eligible).length ?? 0;
   const mappedSources = selectedTemplate?.variable_mapping?.sources || [];
   const mappingRequired = Boolean(selectedTemplate?.parameter_count);
@@ -199,6 +208,7 @@ export default function NotificationsPage({ user }: Props) {
     try {
       const payload: Record<string, unknown> = {
         template_id: selectedTemplate.id,
+        template_revision: selectedTemplate.revision,
         user_ids: selectedIds,
         category,
         parameters: [],
@@ -222,6 +232,7 @@ export default function NotificationsPage({ user }: Props) {
       const payload: Record<string, unknown> = {
         request_id: id,
         template_id: selectedTemplate.id,
+        template_revision: selectedTemplate.revision,
         user_ids: selectedIds,
         category,
         parameters: [],

@@ -18,6 +18,9 @@ export type WhatsAppTemplate = {
   synced_at: string;
   template_signature?: string;
   variable_mapping?: TemplateVariableMapping | null;
+  revision?: string;
+  binding_available?: boolean;
+  parameter_binding?: { sources: NotificationParameterSource[]; needs_review: boolean; updated_at: string } | null;
 };
 export type NotificationRecipient = {
   id: number; name: string; name_ar: string | null; username: string | null; phone: string | null;

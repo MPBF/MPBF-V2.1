@@ -17,6 +17,7 @@ import { readArchive, archiveOutbound } from "./archive";
 import { readPrimaryMedia, requireArchiveSchema, synchronizeWhatsAppArchive, whatsappRuntimeStatus } from "./bridge";
 import { mediaPolicy, readStoredMedia, sendMedia, type PrivateMediaStore } from "./media";
 import { saveVariableMapping, templateMappings, variableOptions } from "./template-variables";
+import { invalidateBindings, listTemplates, reconcileBindings, saveBinding } from "./template-bindings";
 
 const page = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -105,8 +106,10 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
       const { rows } = await tx.query(`UPDATE notification_settings SET waba_id=$1,phone_number_id=$2,graph_version=$3,
         enabled=$4,app_secret_ciphertext=$5,verify_token_ciphertext=$6,updated_at=clock_timestamp() WHERE id=1 RETURNING *`,
       [input.waba_id, input.phone_number_id, input.graph_version, input.enabled, appSecret, verifyToken]);
-      if (current.waba_id !== input.waba_id || current.phone_number_id !== input.phone_number_id)
+      if (current.waba_id !== input.waba_id || current.phone_number_id !== input.phone_number_id) {
         await tx.query("UPDATE notification_templates SET status='STALE',synced_at=clock_timestamp()");
+        await invalidateBindings(tx);
+      }
       await audit(tx, req.user!.id, "whatsapp.settings_updated", "whatsapp");
       return settingsView(rows[0]);
     });
@@ -122,9 +125,10 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
     } catch (error: any) { throw error.status ? error : providerError(error); }
   }));
   router.get("/templates", endpoint(async (_req, res) => {
-    const rows = (await db.query(`SELECT id,meta_id,name,language,status,category,body,parameter_count,supported,
-      unsupported_reason,synced_at FROM notification_templates ORDER BY name,language LIMIT 3000`)).rows;
-    res.json({ rows: await templateMappings(db, rows) });
+    res.json({ rows: await templateMappings(db, await listTemplates(db)) });
+  }));
+  router.put("/templates/:id/binding", manage, endpoint(async (req, res) => {
+    res.json(await saveBinding(db, req.user!.id, numericId.parse(req.params.id), req.body));
   }));
   router.put("/templates/:id/variables", manage, endpoint(async (req, res) =>
     res.json(await saveVariableMapping(db, req.user!.id, numericId.parse(req.params.id), req.body))));
@@ -156,7 +160,10 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
     let data: any;
     try { data = await graph(`/${s.graph_version}/${s.waba_id}/message_templates`, { method: "POST", body: { ...input, body: undefined, components } }); }
     catch (error) { throw providerError(error); }
-    await saveTemplate(db, { ...input, id: data.id, status: data.status ?? "PENDING", components });
+    await transaction(db, async tx => {
+      await saveTemplate(tx, { ...input, id: data.id, status: data.status ?? "PENDING", components });
+      await reconcileBindings(tx);
+    });
     await audit(db, req.user!.id, "whatsapp.template_submitted", `template:${input.name}`);
     res.status(201).json({ id: data.id, status: data.status ?? "PENDING" });
   }));

@@ -1,7 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { NOTIFICATION_VARIABLES, variableAllowed, type TemplateVariableMapping } from "../../shared/notification-variables";
 import { audit, httpError, transaction, type Database, type Queryable } from "../integrations/common";
+import { templateRevision } from "./template-bindings";
 
 export const dateValue = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value =>
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value);
@@ -15,8 +16,7 @@ export const mappingInput = z.object({
   expected_revision: z.string().uuid().nullable(),
 }).strict();
 export const definitionFor = (key: string) => NOTIFICATION_VARIABLES.find(v => v.key === key);
-export const templateSignature = (t: any) => createHash("sha256")
-  .update(JSON.stringify([t.meta_id, t.name, t.language, t.body, t.parameter_count])).digest("hex");
+export const templateSignature = (t: any): string => t.revision ?? templateRevision(t);
 export async function variableSchemaReady(db: Queryable) {
   return !!(await db.query("SELECT to_regclass('notification_template_variables') AS relation")).rows[0]?.relation;
 }
@@ -29,7 +29,7 @@ export async function templateMappings(db: Queryable, templates: any[]) {
     const signature = templateSignature(t);
     const variable_mapping: TemplateVariableMapping | null = saved ? {
       sources: saved.sources, revision: saved.revision, template_signature: saved.template_signature,
-      valid: saved.template_signature === signature && Array.isArray(saved.sources)
+      valid: t.status === "APPROVED" && t.supported && saved.template_signature === signature && Array.isArray(saved.sources)
         && saved.sources.length === t.parameter_count && saved.sources.every((s: string) => !!definitionFor(s)),
     } : null;
     return { ...t, template_signature: signature, variable_mapping };
@@ -44,7 +44,7 @@ export async function saveVariableMapping(db: Database, actor: number, templateI
   return transaction(db, async tx => {
     const t = (await tx.query("SELECT * FROM notification_templates WHERE id=$1 FOR UPDATE", [templateId])).rows[0];
     if (!t) throw httpError(404, "القالب غير موجود", "Template not found");
-    if (!t.supported || t.parameter_count !== input.sources.length || templateSignature(t) !== input.template_signature)
+    if (t.status !== "APPROVED" || !t.supported || t.parameter_count !== input.sources.length || templateSignature(t) !== input.template_signature)
       throw httpError(409, "تغير القالب؛ أعد تحميله وتعيين متغيراته", "Template changed; reload and reassign its variables");
     const current = (await tx.query("SELECT revision FROM notification_template_variables WHERE template_id=$1", [templateId])).rows[0];
     if ((current?.revision ?? null) !== input.expected_revision)
@@ -54,6 +54,8 @@ export async function saveVariableMapping(db: Database, actor: number, templateI
       template_signature=EXCLUDED.template_signature,sources=EXCLUDED.sources,revision=EXCLUDED.revision,
       updated_by=EXCLUDED.updated_by,updated_at=clock_timestamp()`,
     [templateId, input.template_signature, JSON.stringify(input.sources), randomUUID(), actor]);
+    if ((await tx.query("SELECT to_regclass('notification_template_bindings') AS relation")).rows[0]?.relation)
+      await tx.query("UPDATE notification_template_bindings SET needs_review=true WHERE template_id=$1", [templateId]);
     await audit(tx, actor, "whatsapp.template_variables_saved", `template:${templateId}`);
     return (await templateMappings(tx, [t]))[0];
   });

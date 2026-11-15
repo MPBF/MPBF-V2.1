@@ -55,6 +55,7 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     await pool.query(readFileSync("migrations/0025_internal_notifications.sql", "utf8"));
     await pool.query(readFileSync("migrations/0025_attendance_notifications.sql", "utf8"));
     await pool.query(readFileSync("migrations/0026_whatsapp_archive.sql", "utf8"));
+    await pool.query(readFileSync("migrations/0028_notification_template_bindings.sql", "utf8"));
     graph = jest.fn<GraphCall>();
     const app = express();
     app.use("/api/notifications/webhook", express.raw({ type: "application/json" }), createWhatsAppWebhook(db));
@@ -100,6 +101,129 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     await pool.query(`INSERT INTO notification_consents(user_id,consented,phone,consented_at,recorded_by)
       VALUES(2,true,'966551234567',clock_timestamp(),1) ON CONFLICT(user_id) DO UPDATE SET consented=true`);
   }
+  async function templateView(id = 1) {
+    return (await (await request("/api/notifications/templates")).json()).rows.find((t: any) => t.id === id);
+  }
+  async function saveDefaults(sources = ["recipient_name"], permissions = ["manage_whatsapp"]) {
+    return request("/api/notifications/templates/1/binding", "PUT",
+      { revision: (await templateView()).revision, sources }, permissions);
+  }
+  const remoteTemplate = (extra: Record<string, unknown> = {}) => ({
+    id: "meta1", name: "attendance_update", language: "ar", status: "APPROVED", category: "UTILITY",
+    components: [{ type: "BODY", text: "Hello {{1}}." }], ...extra,
+  });
+  async function synchronize(remote: unknown[]) {
+    graph.mockResolvedValueOnce({ data: remote });
+    expect((await request("/api/notifications/templates/sync", "POST", {})).status).toBe(200);
+  }
+  it("persists explicitly chosen per-language defaults with audit, without queueing or enabling sending", async () => {
+    expect((await templateView()).parameter_binding).toBeNull();
+    expect((await saveDefaults()).status).toBe(200);
+    expect((await templateView()).parameter_binding).toMatchObject({ sources: ["recipient_name"], needs_review: false });
+    expect((await saveDefaults(["username"])).status).toBe(200);
+    expect((await templateView()).parameter_binding.sources).toEqual(["username"]);
+    await pool.query(`INSERT INTO notification_templates(meta_id,name,language,status,category,body,parameter_count,supported,components)
+      SELECT 'meta-en',name,'en',status,category,body,parameter_count,supported,components FROM notification_templates WHERE id=1`);
+    expect((await templateView(2)).parameter_binding).toBeNull();
+    const audit = (await pool.query("SELECT actor_id,action,resource FROM integration_audit ORDER BY id")).rows;
+    expect(audit).toEqual([
+      { actor_id: 1, action: "whatsapp.template_binding_saved", resource: "template:1:ar:recipient_name" },
+      { actor_id: 1, action: "whatsapp.template_binding_saved", resource: "template:1:ar:username" },
+    ]);
+    expect((await pool.query("SELECT enabled FROM notification_settings")).rows[0].enabled).toBe(false);
+    expect((await pool.query("SELECT * FROM notification_messages")).rows).toHaveLength(0);
+    expect(graph).not.toHaveBeenCalled();
+  });
+  it.each([[], ["view_notifications"], ["view_alerts"], ["send_notifications"], ["manage_alerts"]].map(grants => ({ grants })))(
+    "denies changing shared defaults without manager authority: $grants", async ({ grants }) => {
+      expect((await saveDefaults(["phone"], grants)).status).toBe(grants.length ? 403 : 401);
+      expect((await pool.query("SELECT * FROM notification_template_bindings")).rows).toHaveLength(0);
+    });
+  it("validates the allowlist, count, schema, approval and current revision", async () => {
+    for (const sources of [["password"], ["text"], ["Employee"], [{ source: "phone" }], [], ["phone", "username"]]) {
+      expect((await request("/api/notifications/templates/1/binding", "PUT",
+        { revision: (await templateView()).revision, sources })).status).toBe(400);
+    }
+    expect((await request("/api/notifications/templates/1/binding", "PUT",
+      { revision: (await templateView()).revision, sources: ["phone"], extra: "secret" })).status).toBe(400);
+    const revision = (await templateView()).revision;
+    await pool.query("UPDATE notification_templates SET body='Updated {{1}}.' WHERE id=1");
+    expect((await request("/api/notifications/templates/1/binding", "PUT", { revision, sources: ["phone"] })).status).toBe(409);
+    await pool.query("UPDATE notification_templates SET status='PENDING' WHERE id=1");
+    expect((await saveDefaults()).status).toBe(409);
+    await pool.query("UPDATE notification_templates SET status='APPROVED',supported=false WHERE id=1");
+    expect((await saveDefaults()).status).toBe(409);
+    await pool.query("UPDATE notification_templates SET supported=true,parameter_count=0,body='Fixed notice.' WHERE id=1");
+    expect((await saveDefaults([])).status).toBe(200);
+    expect((await templateView()).parameter_binding.sources).toEqual([]);
+  });
+  it("rolls back binding edits if the audit record cannot be saved", async () => {
+    await saveDefaults();
+    await pool.query(`ALTER TABLE integration_audit ADD CONSTRAINT isolated_audit_failure
+      CHECK(action <> 'whatsapp.template_binding_saved') NOT VALID`);
+    try {
+      expect((await saveDefaults(["phone"])).status).toBe(500);
+      expect((await templateView()).parameter_binding.sources).toEqual(["recipient_name"]);
+    } finally {
+      await pool.query("ALTER TABLE integration_audit DROP CONSTRAINT isolated_audit_failure");
+    }
+  });
+  it("invalidates bindings on account changes, without restoring them on account reversal", async () => {
+    await saveDefaults();
+    const settings = { waba_id: "1234", phone_number_id: "4567", graph_version: "v23.0", enabled: false };
+    expect((await request("/api/notifications/settings", "PUT", settings)).status).toBe(200);
+    expect((await templateView()).parameter_binding.needs_review).toBe(true);
+    expect((await request("/api/notifications/settings", "PUT", { ...settings, waba_id: "123", phone_number_id: "456" })).status).toBe(200);
+    await synchronize([remoteTemplate()]);
+    expect((await templateView()).parameter_binding.needs_review).toBe(true);
+  });
+  it("keeps an unchanged sync valid but permanently disables changed defaults until explicitly re-saved", async () => {
+    await saveDefaults();
+    await synchronize([remoteTemplate()]);
+    expect((await templateView()).parameter_binding.needs_review).toBe(false);
+    await synchronize([remoteTemplate({ components: [{ type: "BODY", text: "Changed {{1}} {{2}}." }] })]);
+    expect((await templateView()).parameter_binding).toMatchObject({ sources: [], needs_review: true });
+    await synchronize([remoteTemplate()]);
+    expect((await templateView()).parameter_binding.needs_review).toBe(true);
+    expect((await saveDefaults(["phone"])).status).toBe(200);
+    expect((await templateView()).parameter_binding).toMatchObject({ sources: ["phone"], needs_review: false });
+  });
+  it.each(["PAUSED", "REJECTED", "REMOVED", "UNSUPPORTED", "REPLACED"])(
+    "requires review after Meta state/identity changes, even after restoration: %s", async change => {
+      await saveDefaults();
+      const remote = change === "REMOVED" ? [] : [remoteTemplate(change === "UNSUPPORTED"
+        ? { components: [{ type: "BODY", text: "Hello {{1}}." }, { type: "BUTTONS", buttons: [] }] }
+        : change === "REPLACED" ? { id: "meta2" } : { status: change })];
+      await synchronize(remote);
+      expect((await templateView()).parameter_binding.needs_review).toBe(true);
+      await synchronize([remoteTemplate()]);
+      expect((await templateView()).parameter_binding).toMatchObject({ sources: [], needs_review: true });
+    });
+  it("rejects a stale template revision in previews and queueing, without any provider send", async () => {
+    await ready(); await saveDefaults();
+    const old = await templateView();
+    await synchronize([remoteTemplate({ components: [{ type: "BODY", text: "Changed {{1}}." }] })]);
+    const body = { ...requestBody(), parameters: [{ source: "recipient_name" }], template_revision: old.revision };
+    const { request_id, confirmed, ...preview } = body;
+    expect((await request("/api/notifications/messages/preview", "POST", preview)).status).toBe(409);
+    expect((await request("/api/notifications/messages", "POST", body)).status).toBe(409);
+    expect((await pool.query("SELECT * FROM notification_messages")).rows).toHaveLength(0);
+    expect(graph).toHaveBeenCalledTimes(1); // Read-only Meta synchronization only.
+  });
+  it("keeps ordinary messaging and sync available before the optional binding migration", async () => {
+    await pool.query("ALTER TABLE notification_template_bindings RENAME TO isolated_hidden_bindings");
+    try {
+      const view = await templateView();
+      expect(view.binding_available).toBe(false);
+      expect(view.parameter_binding).toBeNull();
+      expect((await saveDefaults()).status).toBe(503);
+      await synchronize([remoteTemplate()]);
+      await ready();
+      expect((await request("/api/notifications/messages", "POST", requestBody())).status).toBe(202);
+    } finally {
+      await pool.query("ALTER TABLE isolated_hidden_bindings RENAME TO notification_template_bindings");
+    }
+  });
   const internalInput = () => ({ request_id: randomUUID(), title: "Private notice", body: "Fixture internal notification",
     user_ids: [2], section_ids: [], deep_link: "/orders", confirmed: true });
   async function internalReady() {

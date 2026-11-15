@@ -13,7 +13,8 @@ const WebSocket = require("ws");
   const root = path.resolve("dist/public"), pending = new Map(), errors = [], calls = [];
   const template = { id: 1, meta_id: "fixture", name: "employee_notice", language: "ar", status: "APPROVED",
     category: "UTILITY", body: "Hello {{1}}.", parameter_count: 1, supported: true, unsupported_reason: null, synced_at: new Date().toISOString(),
-    template_signature: "a".repeat(64), variable_mapping: null };
+    template_signature: "a".repeat(64), variable_mapping: null,
+    revision:"a".repeat(64),binding_available:true,parameter_binding:null };
   const settings = { waba_id: "123", phone_number_id: "456", graph_version: "v23.0", enabled: false,
     has_app_secret: true, has_verify_token: true, webhook_path: "/api/notifications/webhook",
     app_secret_source:"environment",verify_token_source:"environment",access_token_source:"environment",has_access_token:true };
@@ -273,7 +274,10 @@ const WebSocket = require("ws");
     await open("/notifications"); await wait("!!document.querySelector('#notify-tab-compose')");
     await click("#notify-tab-compose"); await wait("!!document.querySelector('#notify-template') && document.body.innerText.includes('موظف تجريبي')");
     assert.equal(await evaluate("document.body.innerText.includes('غير مفعّلة')"), true);
-    const select = (selector, value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    const select = async (selector, value) => {
+      await wait(`Array.from(document.querySelector(${JSON.stringify(selector)})?.options || []).some(o=>o.value===${JSON.stringify(value)})`);
+      return evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}));return new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));})()`);
+    };
     const previewButton = "Array.from(document.querySelectorAll('#notify-panel-compose button')).find(b=>b.innerText.includes('معاينة الأهلية'))";
     const sendButton = "document.querySelector('#notify-panel-compose .notify-panel .notify-toolbar button.btn-primary')";
     await select("#notify-template", "1");

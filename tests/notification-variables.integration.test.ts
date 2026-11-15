@@ -5,7 +5,7 @@ import express from "express";
 import { Pool } from "pg";
 import { createNotificationsRouter } from "../server/notifications/routes";
 import { encryptCredential } from "../server/integrations/security";
-import { saveTemplate } from "../server/notifications/service";
+import { saveTemplate, syncTemplates } from "../server/notifications/service";
 import type { Database } from "../server/integrations/common";
 
 jest.mock("../server/db", () => ({ pool: {} }));
@@ -40,6 +40,7 @@ if (socket && !/^\/tmp\/notifications-test-[\w-]+$/.test(socket)) throw new Erro
       CREATE TABLE attendance_events(id int PRIMARY KEY,user_id int,shift_assignment_id int,session_id int,action text,occurred_at timestamptz);`);
     await pool.query(readFileSync("migrations/0024_notifications_integrations.sql", "utf8"));
     await pool.query(readFileSync("migrations/0028_notification_template_variables.sql", "utf8"));
+    await pool.query(readFileSync("migrations/0028_notification_template_bindings.sql", "utf8"));
     const app = express();
     app.use(express.json());
     app.use((req: any, _res, next) => {
@@ -143,6 +144,44 @@ if (socket && !/^\/tmp\/notifications-test-[\w-]+$/.test(socket)) throw new Erro
     await saveTemplate(pool as unknown as Database, { ...remote, components: [{ type: "BODY", text: "Changed {{1}}." }] });
     expect((await templates())[0].variable_mapping.valid).toBe(false);
     expect((await request("/messages/preview", "POST", message(saved, [{ mode: "auto" }]))).status).toBe(409);
+  });
+  it("shares three-field defaults with the current editor without bypassing preview confirmation", async () => {
+    const original = (await templates())[0];
+    const saved = await request("/templates/1/binding", "PUT", { sources: ["username"], revision: original.revision });
+    expect(saved.status).toBe(200);
+    const t = (await templates())[0];
+    expect(t.variable_mapping).toMatchObject({ sources: ["username"], valid: true });
+    expect(t.parameter_binding).toMatchObject({ sources: ["username"], needs_review: false });
+    const input = message(t, [{ mode: "auto" }]);
+    expect((await request("/messages", "POST", { ...input, request_id: randomUUID(), confirmed: true })).status).toBe(409);
+    const proof = await preview(input);
+    expect(proof.recipients[0].parameters).toEqual(["worker"]);
+    await configure(["phone"]);
+    expect((await templates())[0].parameter_binding.needs_review).toBe(true);
+    expect((await templates())[0].variable_mapping.sources).toEqual(["phone"]);
+    expect((await send(input, proof)).status).toBe(409);
+  });
+  it.each(["PAUSED", "REJECTED", "REMOVED", "HEADER"])("requires explicit review of editor mappings after a synchronized %s change", async change => {
+    const t = await configure(["username"]);
+    const remote = { id: t.meta_id, name: t.name, language: t.language, status: "APPROVED", category: "UTILITY",
+      components: [{ type: "BODY", text: t.body }] };
+    const sync = (data: unknown[]) => syncTemplates(pool as unknown as Database, async () => ({ data }));
+    await sync([remote]);
+    expect((await templates())[0].variable_mapping.valid).toBe(true);
+    await sync(change === "REMOVED" ? [] : [{ ...remote,
+      ...(change === "HEADER" ? { components: [...remote.components, { type: "HEADER", format: "TEXT", text: "New header" }] } : { status: change }),
+    }]);
+    expect((await templates())[0].variable_mapping.valid).toBe(false);
+    await sync([remote]);
+    expect((await templates())[0].variable_mapping.valid).toBe(false);
+    expect((await configure(["phone"])).variable_mapping.valid).toBe(true);
+  });
+  it("rejects edits to editor mappings while the template is unapproved", async () => {
+    await pool.query("UPDATE notification_templates SET status='PAUSED' WHERE id=1");
+    const t = (await templates())[0];
+    expect((await request("/templates/1/variables", "PUT", {
+      sources: ["username"], template_signature: t.template_signature, expected_revision: null,
+    })).status).toBe(409);
   });
   it("resolves recipient and section values individually and safely preserves literal substitutions", async () => {
     const t = await configure(["recipient_name", "username", "phone", "section_name", "custom_text"]);

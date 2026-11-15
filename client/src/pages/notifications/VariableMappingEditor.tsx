@@ -35,7 +35,7 @@ export default function VariableMappingEditor({ template, permissions, canManage
     setSaved(false);
   };
   const save = async () => {
-    if (!canManage || saving || !template.template_signature || sources.length !== template.parameter_count || sources.some((source) => !source)) return;
+    if (!canManage || saving || template.status !== "APPROVED" || !template.supported || !template.template_signature || sources.length !== template.parameter_count || sources.some((source) => !source)) return;
     setSaving(true);
     setSaved(false);
     try {
@@ -72,7 +72,7 @@ export default function VariableMappingEditor({ template, permissions, canManage
         const id = `variable-map-${template.id}-${index}`;
         return <div className="field" key={id}>
           <label htmlFor={id}>{tx("مصدر المتغير", "Variable source")} <span dir="ltr">{`{{${index + 1}}}`}</span></label>
-          <select id={id} value={source} disabled={!canManage || saving} onChange={(event) => setSource(index, event.target.value)}>
+          <select id={id} value={source} disabled={!canManage || saving || template.status !== "APPROVED" || !template.supported} onChange={(event) => setSource(index, event.target.value)}>
             <option value="">{tx("اختر مصدراً", "Choose a source")}</option>
             {NOTIFICATION_VARIABLES.map((definition) => {
               const allowed = variableAllowed(definition, permissions);
@@ -86,7 +86,7 @@ export default function VariableMappingEditor({ template, permissions, canManage
       })}
     </div>
     {canManage && <div className="notify-toolbar">
-      <button type="button" className="btn btn-primary" disabled={saving || !template.template_signature || sources.some((source) => !source)} onClick={() => void save()}>
+      <button type="button" className="btn btn-primary" disabled={saving || template.status !== "APPROVED" || !template.supported || !template.template_signature || sources.some((source) => !source)} onClick={() => void save()}>
         {saved ? <Check size={16} /> : <Save size={16} />}
         {saving ? tx("جارٍ الحفظ…", "Saving…") : saved ? tx("تم الحفظ", "Saved") : tx("حفظ ربط المتغيرات", "Save variable mapping")}
       </button>
