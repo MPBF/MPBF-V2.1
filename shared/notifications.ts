@@ -21,8 +21,11 @@ export type NotificationRecipient = {
   section_id: string | null; section_name: string | null; section_name_ar: string | null;
   consented: boolean; consented_at: string | null;
 };
+export const NOTIFICATION_PARAMETER_SOURCES = ["recipient_name", "username", "phone"] as const;
+export type NotificationParameterSource = typeof NOTIFICATION_PARAMETER_SOURCES[number];
+export type NotificationParameter = string | { source: NotificationParameterSource };
 export type SendNotificationInput = {
-  request_id: string; template_id: number; user_ids: number[]; parameters: string[];
+  request_id: string; template_id: number; user_ids: number[]; parameters: NotificationParameter[];
   category: "administrative" | "attendance" | "account"; confirmed: true;
 };
 export type NotificationMessage = {

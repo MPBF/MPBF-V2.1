@@ -262,6 +262,87 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     expect((await request("/api/notifications/messages", "POST", requestBody())).status).toBe(409);
     expect(graph).not.toHaveBeenCalled();
   });
+  it("resolves dropdown sources per recipient and persists the exact personalized messages", async () => {
+    await ready();
+    await pool.query(`INSERT INTO users VALUES(3,'second','Second','الثاني','0551234568','active',2,'S1');
+      INSERT INTO notification_consents(user_id,consented,phone,consented_at,recorded_by)
+        VALUES(3,true,'966551234568',clock_timestamp(),1);
+      UPDATE notification_templates SET body='Name {{1}} login {{2}} phone {{3}}.',parameter_count=3`);
+    const input = { ...requestBody(), user_ids: [2, 3],
+      parameters: [{ source: "recipient_name" }, { source: "username" }, { source: "phone" }] };
+    const { request_id, confirmed, ...previewInput } = input;
+    const response = await request("/api/notifications/messages/preview", "POST", previewInput);
+    expect(response.status).toBe(200);
+    const preview = await response.json();
+    expect(preview.recipients.map((r: any) => ({ body: r.body, parameters: r.parameters, eligible: r.eligible }))).toEqual([
+      { body: "Name الموظف login worker phone 966551234567.", parameters: ["الموظف", "worker", "966551234567"], eligible: true },
+      { body: "Name الثاني login second phone 966551234568.", parameters: ["الثاني", "second", "966551234568"], eligible: true },
+    ]);
+    const responses = await Promise.all([
+      request("/api/notifications/messages", "POST", input),
+      request("/api/notifications/messages", "POST", input),
+    ]);
+    expect(responses.map(r => r.status)).toEqual([202, 202]);
+    const stored = (await pool.query("SELECT body,parameters FROM notification_messages ORDER BY user_id")).rows;
+    expect(stored).toEqual(preview.recipients.map((r: any) => ({ body: r.body, parameters: r.parameters })));
+    expect((await request("/api/notifications/messages", "POST", {
+      ...input, parameters: [{ source: "username" }, { source: "username" }, { source: "phone" }],
+    })).status).toBe(409);
+    expect(graph).not.toHaveBeenCalled();
+  });
+  it("resolves English names without choosing the Arabic name field and rechecks data on enqueue", async () => {
+    await ready();
+    await pool.query("UPDATE notification_templates SET language='en'");
+    const input = { ...requestBody(), parameters: [{ source: "recipient_name" }] };
+    const { request_id, confirmed, ...previewInput } = input;
+    const preview = await (await request("/api/notifications/messages/preview", "POST", previewInput)).json();
+    expect(preview.recipients[0].body).toBe("Hello Worker.");
+    await pool.query("UPDATE users SET display_name='Updated' WHERE id=2");
+    expect((await request("/api/notifications/messages", "POST", input)).status).toBe(202);
+    expect((await pool.query("SELECT body,parameters FROM notification_messages")).rows[0]).toEqual({
+      body: "Hello Updated.", parameters: ["Updated"],
+    });
+  });
+  it.each(["password", "password_hash", "email", "", "__proto__"])("rejects unsupported source %s without exposing account data", async source => {
+    await ready();
+    const input = { ...requestBody(), parameters: [{ source }] };
+    const { request_id, confirmed, ...previewInput } = input;
+    expect((await request("/api/notifications/messages/preview", "POST", previewInput)).status).toBe(400);
+    expect((await request("/api/notifications/messages", "POST", input)).status).toBe(400);
+    expect((await pool.query("SELECT count(*)::int count FROM notification_messages")).rows[0].count).toBe(0);
+  });
+  it("rejects spoofed values and wrong dropdown counts, preserving zero-parameter templates", async () => {
+    await ready();
+    for (const parameters of [[{ source: "username", value: "spoofed" }], [], [{ source: "username" }, { source: "phone" }]]) {
+      expect((await request("/api/notifications/messages", "POST", { ...requestBody(), parameters })).status).toBe(400);
+    }
+    await pool.query("UPDATE notification_templates SET body='Fixed notice.',parameter_count=0");
+    expect((await request("/api/notifications/messages", "POST", { ...requestBody(), parameters: [] })).status).toBe(202);
+    expect((await pool.query("SELECT body,parameters FROM notification_messages")).rows[0]).toEqual({ body: "Fixed notice.", parameters: [] });
+  });
+  it.each([null, "", "   ", "bad\nvalue", "a".repeat(1025)])("blocks the entire batch when an automatic field is missing or invalid: %s", async username => {
+    await ready();
+    await pool.query(`INSERT INTO users VALUES(3,'second','Second','الثاني','0551234568','active',2,'S1');
+      INSERT INTO notification_consents(user_id,consented,phone,consented_at,recorded_by)
+        VALUES(3,true,'966551234568',clock_timestamp(),1)`);
+    await pool.query("UPDATE users SET username=$1 WHERE id=3", [username]);
+    const input = { ...requestBody(), user_ids: [2, 3], parameters: [{ source: "username" }] };
+    const { request_id, confirmed, ...previewInput } = input;
+    const preview = await (await request("/api/notifications/messages/preview", "POST", previewInput)).json();
+    expect(preview.recipients[0].eligible).toBe(true);
+    expect(preview.recipients[1]).toMatchObject({ eligible: false,
+      reason: !username?.trim() ? "MISSING_PARAMETER_DATA" : "INVALID_PARAMETER_DATA" });
+    expect((await request("/api/notifications/messages", "POST", input)).status).toBe(409);
+    expect((await pool.query("SELECT count(*)::int count FROM notification_batches")).rows[0].count).toBe(0);
+    expect((await pool.query("SELECT count(*)::int count FROM notification_messages")).rows[0].count).toBe(0);
+  });
+  it("renders replacement markers and HTML as literal data without recursive interpolation", async () => {
+    await ready();
+    await pool.query("UPDATE users SET username=$1 WHERE id=2", ["$& {{1}} <img src=x>"]);
+    const input = { ...requestBody(), parameters: [{ source: "username" }] };
+    expect((await request("/api/notifications/messages", "POST", input)).status).toBe(202);
+    expect((await pool.query("SELECT body FROM notification_messages")).rows[0].body).toBe("Hello $& {{1}} <img src=x>.");
+  });
   it("queues a confirmed intent once even with concurrent duplicate requests", async () => {
     await ready();
     const input = requestBody();

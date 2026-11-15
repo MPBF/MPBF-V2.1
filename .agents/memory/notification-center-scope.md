@@ -105,3 +105,11 @@ attendance messages.
 **How to apply:** keep production as the default automatic sender and fail closed
 when cross-environment sending protection cannot be verified. This decision does
 not authorize enabling automation, sending real messages or changing production.
+
+For manual approved-template messages, the user chose dropdowns of automatic
+recipient fields instead of free-text variable values shared across recipients.
+
+**Why:** the user explicitly selected “حقول تلقائية لكل مستلم”.
+**How to apply:** keep variable choices recipient-specific and show each
+recipient's resolved message before confirmation. Do not silently replace this
+with a common manually entered value or add stored passwords as a source.
