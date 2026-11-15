@@ -26,6 +26,12 @@ const WebSocket = require("ws");
       ...(i===0?{bytes:32,mime:"image/png"}:{})}:undefined,
   }));
   let syncCalls=0,attachmentCalls=0,attachmentFailure=true;
+  const composeRecipients = [
+    { id: 2, name: "Fixture employee", name_ar: "موظف تجريبي", username: "fixture", phone: "0551234567", consented: true, section_id: "S1" },
+    { id: 3, name: "Second employee", name_ar: "موظف آخر", username: "fixture2", phone: "0551234568", consented: true, section_id: "S1" },
+  ];
+  const previewInputs = [], composeInputs = [];
+  let delayNextPreview = false, completedPreviews = 0, missingParameter = false, failNextSend = false;
   let attendance = { enabled:false,confirmations:true,reminders:true,start_minutes:30,end_minutes:15,
     check_in_template:null,check_out_template:null,start_template:null,end_template:null };
   const logs = [{ id: 1, batch_id: "fixture", user_id: 2, recipient_name: "Fixture employee", phone: "966551234567",
@@ -76,9 +82,33 @@ const WebSocket = require("ws");
           return json(res,attendance);
         }
         if (route === "/api/notifications/templates") return json(res, { rows: [template,
-          {...template,id:2,name:"attendance_three_parameters",body:"Hello {{1}} date {{2}} time {{3}}.",parameter_count:3}] });
+          {...template,id:2,name:"attendance_three_parameters",body:"Hello {{1}} date {{2}} time {{3}}.",parameter_count:3},
+          {...template,id:3,name:"fixed_notice",body:"Fixed notice.",parameter_count:0}] });
         if (route === "/api/notifications/sections") return json(res, { rows: [{ id: "S1", name: "Factory", name_ar: "المصنع" }] });
-        if (route === "/api/notifications/recipients") return json(res, { rows: [{ id: 2, name: "Fixture employee", name_ar: "موظف تجريبي", username: "fixture", phone: "0551234567", consented: true, section_id: "S1" }], total: 1 });
+        if (route === "/api/notifications/recipients") return json(res, { rows: composeRecipients, total: composeRecipients.length });
+        if (route === "/api/notifications/messages/preview") {
+          previewInputs.push(input);
+          const slow = delayNextPreview; delayNextPreview = false;
+          const sourceMissing = missingParameter;
+          const recipients = input.user_ids.map(id => {
+            const user = composeRecipients.find(r => r.id === id);
+            const values = { recipient_name: user.name_ar, username: user.username, phone: "966" + user.phone.slice(1) };
+            const parameters = input.parameters.map(p => values[p.source]);
+            const body = (input.template_id === 3 ? "Fixed notice." : template.body)
+              .replace(/\{\{(\d+)\}\}/g, (_, n) => parameters[Number(n) - 1]);
+            return { ...user, body, parameters, eligible: !(sourceMissing && id === 3),
+              reason: sourceMissing && id === 3 ? "MISSING_PARAMETER_DATA" : null };
+          });
+          if (slow) await new Promise(resolve => setTimeout(resolve, 650));
+          completedPreviews++;
+          return json(res, { template_name: template.name, language: "ar", body: recipients[0]?.body, recipients });
+        }
+        if (route === "/api/notifications/messages" && req.method === "POST") {
+          composeInputs.push(input);
+          await new Promise(resolve => setTimeout(resolve, 250));
+          if (failNextSend) { failNextSend = false; return json(res, { message: "Fixture retry only" }, 500); }
+          return json(res, { batch_id: input.request_id, queued: input.user_ids.length, duplicate: false }, 202);
+        }
         if (route === "/api/notifications/messages") return json(res, { rows: logs, total: 1 });
         if (route === "/api/notifications/attendance/readiness") return json(res,{
           rows:[],total:0,evaluated_at:new Date().toISOString(),date:url.searchParams.get("date"),
@@ -222,6 +252,72 @@ const WebSocket = require("ws");
     await open("/notifications"); await wait("!!document.querySelector('#notify-tab-compose')");
     await click("#notify-tab-compose"); await wait("!!document.querySelector('#notify-template') && document.body.innerText.includes('موظف تجريبي')");
     assert.equal(await evaluate("document.body.innerText.includes('غير مفعّلة')"), true);
+    const select = (selector, value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    const previewButton = "Array.from(document.querySelectorAll('#notify-panel-compose button')).find(b=>b.innerText.includes('معاينة الأهلية'))";
+    const sendButton = "document.querySelector('#notify-panel-compose .notify-panel .notify-toolbar button.btn-primary')";
+    await select("#notify-template", "1");
+    await wait("!!document.querySelector('select#notify-param-0')");
+    assert.equal(await evaluate("!!document.querySelector('input#notify-param-0')"),false,"No free-text variable field");
+    assert.deepEqual(await evaluate("Array.from(document.querySelector('#notify-param-0').options).map(o=>o.value)"),
+      ["","recipient_name","username","phone"],"Dropdown exposes only approved sources");
+    await evaluate("document.querySelectorAll('#notify-panel-compose .notify-recipient input[type=checkbox]').forEach(e=>e.click())");
+    assert.equal(await evaluate(`${previewButton}.disabled`),true,"Missing source blocks preview");
+    await select("#notify-param-0","recipient_name");
+    await evaluate(`${previewButton}.click()`);
+    await wait("document.querySelectorAll('.notify-preview-body').length===2");
+    assert.deepEqual(previewInputs.at(-1).parameters,[{source:"recipient_name"}]);
+    assert.equal(await evaluate("document.querySelectorAll('.notify-preview-body')[0].textContent.includes('موظف تجريبي') && document.querySelectorAll('.notify-preview-body')[1].textContent.includes('موظف آخر')"),true,"Each recipient has a personalized server body");
+    for(const width of [390,768,1280]){
+      await send("Emulation.setDeviceMetricsOverride",{width,height:850,deviceScaleFactor:1,mobile:width===390});
+      await evaluate("document.querySelector('#notify-param-0').scrollIntoView({block:'center'})");
+      assert.equal(await evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"),true,`Variable dropdown/preview overflow at ${width}`);
+      assert.equal(await evaluate("!!document.querySelector('#notify-param-0').labels.length"),true,"Source dropdown is labeled");
+      await fs.mkdir("generated-artifacts",{recursive:true});
+      await fs.writeFile(`generated-artifacts/whatsapp-variables-${width}.png`,Buffer.from((await send("Page.captureScreenshot",{format:"png"})).data,"base64"));
+    }
+    await send("Page.bringToFront");
+    await evaluate("document.querySelector('#notify-param-0').focus()");
+    assert.equal(await evaluate("getComputedStyle(document.activeElement).outlineStyle!=='none'"),true,"Dropdown keyboard focus is visible");
+    await select("#notify-param-0","username");
+    assert.equal(await evaluate("document.querySelectorAll('.notify-preview-body').length"),0,"Changing source clears preview and confirmation");
+    delayNextPreview = true;
+    const completedBefore = completedPreviews;
+    await evaluate(`${previewButton}.click()`);
+    while(previewInputs.at(-1).parameters[0].source!=="username") await new Promise(resolve=>setTimeout(resolve,25));
+    await select("#notify-param-0","phone");
+    while(completedPreviews===completedBefore) await new Promise(resolve=>setTimeout(resolve,50));
+    await evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))");
+    assert.equal(await evaluate("document.querySelectorAll('.notify-preview-body').length"),0,"Late old preview cannot restore sendable state");
+    settings.enabled=true;
+    await click("#notify-tab-logs");
+    await click("#notify-tab-compose");
+    await wait("!!document.querySelector('#notify-param-0')");
+    missingParameter=true;
+    await evaluate(`${previewButton}.click()`);
+    await wait("document.body.innerText.includes('غير متوفرة لهذا الموظف')");
+    assert.equal(await evaluate(`${sendButton}.disabled`),true,"Missing recipient data blocks sending");
+    missingParameter=false;
+    await evaluate(`${previewButton}.click()`);
+    await wait("document.querySelectorAll('.notify-preview-body').length===2 && !document.body.innerText.includes('غير متوفرة لهذا الموظف')");
+    await evaluate("Array.from(document.querySelectorAll('#notify-panel-compose label')).find(e=>e.innerText.includes('أؤكد إرسال')).querySelector('input').click()");
+    failNextSend=true;
+    await evaluate(`${sendButton}.click()`);
+    await wait("document.querySelector('#notify-param-0').disabled");
+    await wait("document.body.innerText.includes('Fixture retry only')");
+    await evaluate(`${sendButton}.click()`);
+    await wait("document.body.innerText.includes('تمت إضافة 2 رسالة')");
+    assert.equal(composeInputs.length,2,"Only explicitly confirmed fixture requests sent");
+    assert.equal(composeInputs[0].request_id,composeInputs[1].request_id,"Retry retains same intent ID");
+    assert.deepEqual(composeInputs[1].parameters,[{source:"phone"}],"Send carries references, not shared literal data");
+    await select("#notify-template","3");
+    assert.equal(await evaluate("document.querySelectorAll('select[id^=notify-param-]').length"),0,"Zero-variable templates require no selectors");
+    language="en";await open("/notifications");await wait("!!document.querySelector('#notify-tab-compose')");
+    await click("#notify-tab-compose");await wait("!!document.querySelector('#notify-template')");
+    await select("#notify-template","1");
+    assert.equal(await evaluate("document.querySelector('#notify-param-0').innerText.includes('Username') && !/[\\u0600-\\u06ff]/.test(document.querySelector('#notify-param-0').innerText)"),true,"English source choices are localized");
+    settings.enabled=false;language="ar";
+    await open("/notifications");await wait("!!document.querySelector('#notify-tab-compose')");
+    await click("#notify-tab-compose");await wait("!!document.querySelector('#notify-template')");
     await fs.mkdir("generated-artifacts", { recursive: true });
     await fs.writeFile("generated-artifacts/notifications-ui-desktop.png", Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
     await click("#notify-tab-attendance"); await wait("!!document.querySelector('#attendance-enabled')");

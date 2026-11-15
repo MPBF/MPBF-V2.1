@@ -5,11 +5,16 @@ import { normalizeWhatsAppPhone } from "../integrations/security";
 import { describeTemplate, type GraphCall } from "./provider";
 import { environmentAppSecret, hasAppSecret } from "./app-secret";
 import { environmentVerifyToken, hasVerifyToken } from "./verify-token";
+import { NOTIFICATION_PARAMETER_SOURCES } from "../../shared/notifications";
 
+const parameterText = z.string().min(1).max(1024).refine(v => !/[\n\r\t]| {5}/.test(v));
 export const sendInput = z.object({
   template_id: z.number().int().positive(), user_ids: z.array(z.number().int().positive()).min(1).max(50)
     .refine(v => new Set(v).size === v.length, "Select distinct users"),
-  parameters: z.array(z.string().min(1).max(1024).refine(v => !/[\n\r\t]| {5}/.test(v))).max(20),
+  // Literal values remain supported for existing attendance automation callers.
+  // Field references are resolved from authoritative recipient records, never client data.
+  parameters: z.array(z.union([parameterText,
+    z.object({ source: z.enum(NOTIFICATION_PARAMETER_SOURCES) }).strict()])).max(20),
   category: z.enum(["administrative", "attendance", "account"]),
 }).strict();
 export const messageProjection = `id,batch_id,user_id,recipient_name,phone,template_name,language,body,category,
@@ -79,12 +84,24 @@ export async function previewMessage(db: Queryable, input: z.infer<typeof sendIn
   const recipients = input.user_ids.map(id => {
     const user = byId.get(id), phone = normalizeWhatsAppPhone(user?.phone);
     const consented = user?.consented && phone && phone === user.consent_phone;
+    const name = template.language.startsWith("ar")
+      ? user?.display_name_ar || user?.display_name || user?.username
+      : user?.display_name || user?.username;
+    const fields = { recipient_name: name, username: user?.username, phone };
+    const parameters = input.parameters.map(parameter =>
+      typeof parameter === "string" ? parameter : fields[parameter.source] ?? "");
+    const missing = parameters.some(value => !value.trim());
+    const invalid = parameters.some(value => !parameterText.safeParse(value).success);
     const reason = !user ? "USER_NOT_FOUND" : user.status !== "active" ? "USER_INACTIVE"
       : !phone ? "INVALID_PHONE" : !consented ? "CONSENT_REQUIRED" : null;
+    const parameterReason = missing ? "MISSING_PARAMETER_DATA" : invalid ? "INVALID_PARAMETER_DATA" : null;
+    // A replacement callback preserves literal "$&"/"$1" and never re-interpolates user data.
+    const body = String(template.body).replace(/\{\{(\d+)\}\}/g, (_match, n) => parameters[Number(n) - 1]);
     return { id, name: user?.display_name ?? user?.username ?? String(id), name_ar: user?.display_name_ar ?? null,
-      phone, eligible: !reason, reason };
+      phone, eligible: !reason && !parameterReason, reason: reason ?? parameterReason, parameters, body };
   });
-  const body = String(template.body).replace(/\{\{(\d+)\}\}/g, (_match, n) => input.parameters[Number(n) - 1]);
+  // Retain the summary body for existing clients; per-recipient bodies are authoritative.
+  const body = recipients[0]?.body ?? String(template.body);
   return { body, recipients, template_name: template.name, language: template.language };
 }
 export async function enqueueMessages(db: Database, actorId: number, requestId: string, input: z.infer<typeof sendInput>) {
@@ -102,12 +119,12 @@ export async function enqueueMessages(db: Database, actorId: number, requestId: 
       throw httpError(409, "الإرسال غير مفعّل أو لم تكتمل إعدادات إشعارات التسليم", "Sending is disabled or webhook credentials are incomplete");
     const preview = await previewMessage(tx, input, true);
     if (preview.recipients.some(r => !r.eligible))
-      throw httpError(409, "يوجد مستلم بلا موافقة صالحة أو رقم صحيح؛ لم تُجدول أي رسالة", "Some recipients lack consent or valid numbers; no messages were queued");
+      throw httpError(409, "يوجد مستلم ببيانات متغيرات ناقصة أو غير صالحة، أو بلا موافقة أو رقم صحيح؛ لم تُجدول أي رسالة", "Some recipients have missing or invalid parameter data, consent, or phone numbers; no messages were queued");
     await tx.query("INSERT INTO notification_batches(id,fingerprint,created_by) VALUES($1,$2,$3)", [requestId, fingerprint, actorId]);
     for (const recipient of preview.recipients) {
       await tx.query(`INSERT INTO notification_messages(batch_id,user_id,recipient_name,phone,template_name,language,parameters,body,category)
         VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)`, [requestId, recipient.id, recipient.name, recipient.phone,
-        preview.template_name, preview.language, JSON.stringify(input.parameters), preview.body, input.category]);
+        preview.template_name, preview.language, JSON.stringify(recipient.parameters), recipient.body, input.category]);
     }
     await audit(tx, actorId, "whatsapp.batch_queued", `batch:${requestId}`);
     return { batch_id: requestId, queued: preview.recipients.length, duplicate: false };
