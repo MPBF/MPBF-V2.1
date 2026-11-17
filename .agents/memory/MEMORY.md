@@ -123,3 +123,4 @@
 - [Late browser replies](browser-late-response-verification.md) — wait for browser completion and rendering before asserting stale replies were ignored.
 - [WhatsApp media retention](whatsapp-media-retention.md) — permanent private retention, 25 MiB/file and 10 GiB total; primary-only capture and separately approved live activation.
 - [Notification test isolation](notification-test-environment.md) — inherited provider settings can override synthetic webhook credentials even with a disposable database.
+- [Manual message confirmation](manual-message-confirmation.md) — preview expiry must not prevent recovery of an already committed batch after a lost response.

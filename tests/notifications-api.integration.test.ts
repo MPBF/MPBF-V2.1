@@ -101,6 +101,15 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     await pool.query(`INSERT INTO notification_consents(user_id,consented,phone,consented_at,recorded_by)
       VALUES(2,true,'966551234567',clock_timestamp(),1) ON CONFLICT(user_id) DO UPDATE SET consented=true`);
   }
+  async function proofFor(input: ReturnType<typeof requestBody> | Record<string, unknown>) {
+    const { request_id, confirmed, ...message } = input;
+    const response = await request("/api/notifications/messages/preview", "POST", message);
+    expect(response.status).toBe(200);
+    return { ...input, preview_token: (await response.json()).preview_token };
+  }
+  async function queueFixture() {
+    return request("/api/notifications/messages", "POST", await proofFor(requestBody()));
+  }
   async function templateView(id = 1) {
     return (await (await request("/api/notifications/templates")).json()).rows.find((t: any) => t.id === id);
   }
@@ -219,7 +228,7 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
       expect((await saveDefaults()).status).toBe(503);
       await synchronize([remoteTemplate()]);
       await ready();
-      expect((await request("/api/notifications/messages", "POST", requestBody())).status).toBe(202);
+      expect((await queueFixture()).status).toBe(202);
     } finally {
       await pool.query("ALTER TABLE isolated_hidden_bindings RENAME TO notification_template_bindings");
     }
@@ -403,8 +412,8 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
       { body: "Name الثاني login second phone 966551234568.", parameters: ["الثاني", "second", "966551234568"], eligible: true },
     ]);
     const responses = await Promise.all([
-      request("/api/notifications/messages", "POST", input),
-      request("/api/notifications/messages", "POST", input),
+      request("/api/notifications/messages", "POST", { ...input, preview_token: preview.preview_token }),
+      request("/api/notifications/messages", "POST", { ...input, preview_token: preview.preview_token }),
     ]);
     expect(responses.map(r => r.status)).toEqual([202, 202]);
     const stored = (await pool.query("SELECT body,parameters FROM notification_messages ORDER BY user_id")).rows;
@@ -414,7 +423,7 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     })).status).toBe(409);
     expect(graph).not.toHaveBeenCalled();
   });
-  it("resolves English names without choosing the Arabic name field and rechecks data on enqueue", async () => {
+  it("rejects an English recipient name changed after preview, then permits a new confirmation", async () => {
     await ready();
     await pool.query("UPDATE notification_templates SET language='en'");
     const input = { ...requestBody(), parameters: [{ source: "recipient_name" }] };
@@ -422,10 +431,102 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     const preview = await (await request("/api/notifications/messages/preview", "POST", previewInput)).json();
     expect(preview.recipients[0].body).toBe("Hello Worker.");
     await pool.query("UPDATE users SET display_name='Updated' WHERE id=2");
-    expect((await request("/api/notifications/messages", "POST", input)).status).toBe(202);
+    const rejected = await request("/api/notifications/messages", "POST", { ...input, preview_token: preview.preview_token });
+    expect(rejected.status).toBe(409);
+    expect((await rejected.json()).code).toBe("PREVIEW_REQUIRED");
+    expect((await pool.query("SELECT * FROM notification_batches")).rows).toHaveLength(0);
+    expect((await pool.query("SELECT * FROM notification_messages")).rows).toHaveLength(0);
+    expect((await request("/api/notifications/messages", "POST", await proofFor(input))).status).toBe(202);
     expect((await pool.query("SELECT body,parameters FROM notification_messages")).rows[0]).toEqual({
       body: "Hello Updated.", parameters: ["Updated"],
     });
+  });
+  it.each([
+    ["recipient_name", "UPDATE users SET display_name_ar='اسم جديد' WHERE id=2"],
+    ["username", "UPDATE users SET username='changed' WHERE id=2"],
+    ["phone", `UPDATE users SET phone='0551234568' WHERE id=2;
+      UPDATE notification_consents SET phone='966551234568' WHERE user_id=2`],
+  ])("rejects changed legacy %s values rather than silently sending new text", async (source, sql) => {
+    await ready();
+    const input = await proofFor({ ...requestBody(), parameters: [{ source }] });
+    await pool.query(sql);
+    const response = await request("/api/notifications/messages", "POST", input);
+    expect(response.status).toBe(409);
+    expect((await response.json()).code).toBe("PREVIEW_REQUIRED");
+    expect((await pool.query("SELECT * FROM notification_batches")).rows).toHaveLength(0);
+    expect((await pool.query("SELECT * FROM notification_messages")).rows).toHaveLength(0);
+    expect(graph).not.toHaveBeenCalled();
+  });
+  it.each([
+    "UPDATE notification_templates SET body='Changed {{1}}.'",
+    "UPDATE notification_templates SET name='changed_template'",
+    "UPDATE notification_templates SET language='en'",
+    "UPDATE notification_templates SET meta_id='replacement'",
+    "UPDATE notification_templates SET status='PAUSED'",
+    "UPDATE notification_templates SET supported=false",
+    "UPDATE notification_templates SET parameter_count=2",
+  ])("binds proof to authoritative template state even without a client revision: %s", async sql => {
+    await ready();
+    const input = await proofFor(requestBody());
+    await pool.query(sql);
+    const response = await request("/api/notifications/messages", "POST", input);
+    expect(response.status).toBe(409);
+    expect((await response.json()).code).toBe("PREVIEW_REQUIRED");
+    expect((await pool.query("SELECT * FROM notification_batches")).rows).toHaveLength(0);
+    expect((await pool.query("SELECT * FROM notification_messages")).rows).toHaveLength(0);
+    expect(graph).not.toHaveBeenCalled();
+  });
+  it("requires a signed, unexpired, actor-bound proof on the legacy literal path", async () => {
+    await ready();
+    const input = await proofFor(requestBody());
+    const { preview_token, ...withoutProof } = input;
+    for (const body of [withoutProof, { ...input, preview_token: preview_token + "x" }]) {
+      expect((await request("/api/notifications/messages", "POST", body)).status).toBe(409);
+    }
+    expect((await request("/api/notifications/messages", "POST", input, ["admin"], { "x-test-user": "2" })).status).toBe(409);
+    expect((await request("/api/notifications/messages", "POST", input, ["view_notifications"])).status).toBe(403);
+    const clock = jest.spyOn(Date, "now").mockReturnValue(Date.now() + 901000);
+    try {
+      expect((await request("/api/notifications/messages", "POST", input)).status).toBe(409);
+    } finally { clock.mockRestore(); }
+    expect((await pool.query("SELECT * FROM notification_batches")).rows).toHaveLength(0);
+    expect(graph).not.toHaveBeenCalled();
+  });
+  it("rejects changed recipients or category and rolls back the entire multi-recipient intent", async () => {
+    await ready();
+    await pool.query(`INSERT INTO users VALUES(3,'second','Second','الثاني','0551234568','active',2,'S1');
+      INSERT INTO notification_consents(user_id,consented,phone,consented_at,recorded_by)
+        VALUES(3,true,'966551234568',clock_timestamp(),1)`);
+    const input = await proofFor({ ...requestBody(), user_ids: [2, 3], parameters: [{ source: "username" }] });
+    for (const extra of [{ user_ids: [2] }, { category: "account" }]) {
+      expect((await request("/api/notifications/messages", "POST", { ...input, ...extra })).status).toBe(409);
+    }
+    await pool.query("UPDATE users SET username='changed_second' WHERE id=3");
+    expect((await request("/api/notifications/messages", "POST", input)).status).toBe(409);
+    expect((await pool.query("SELECT * FROM notification_batches")).rows).toHaveLength(0);
+    expect((await pool.query("SELECT * FROM notification_messages")).rows).toHaveLength(0);
+    expect(graph).not.toHaveBeenCalled();
+  });
+  it("recovers a saved batch before proof expiry and data checks, without changing stored text", async () => {
+    await ready();
+    const input = await proofFor({ ...requestBody(), parameters: [{ source: "username" }] });
+    expect((await request("/api/notifications/messages", "POST", input)).status).toBe(202);
+    await pool.query(`UPDATE users SET username='changed' WHERE id=2;
+      UPDATE notification_templates SET body='Changed {{1}}.';
+      UPDATE notification_settings SET enabled=false;
+      UPDATE notification_consents SET consented=false`);
+    const clock = jest.spyOn(Date, "now").mockReturnValue(Date.now() + 901000);
+    try {
+      const response = await request("/api/notifications/messages", "POST", input);
+      expect(response.status).toBe(202);
+      expect(await response.json()).toMatchObject({ duplicate: true, queued: 0 });
+      expect((await request("/api/notifications/messages", "POST", input, ["admin"], { "x-test-user": "2" })).status).toBe(409);
+      expect((await request("/api/notifications/messages", "POST", input, ["view_notifications"])).status).toBe(403);
+    } finally { clock.mockRestore(); }
+    expect((await pool.query("SELECT body,parameters FROM notification_messages")).rows).toEqual([
+      { body: "Hello worker.", parameters: ["worker"] },
+    ]);
+    expect(graph).not.toHaveBeenCalled();
   });
   it.each(["password", "password_hash", "email", "", "__proto__"])("rejects unsupported source %s without exposing account data", async source => {
     await ready();
@@ -438,10 +539,10 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
   it("rejects spoofed values and wrong dropdown counts, preserving zero-parameter templates", async () => {
     await ready();
     for (const parameters of [[{ source: "username", value: "spoofed" }], [], [{ source: "username" }, { source: "phone" }]]) {
-      expect((await request("/api/notifications/messages", "POST", { ...requestBody(), parameters })).status).toBe(400);
+      expect((await request("/api/notifications/messages", "POST", { ...requestBody(), parameters, preview_token: "invalid" })).status).toBe(parameters.length === 1 ? 400 : 409);
     }
     await pool.query("UPDATE notification_templates SET body='Fixed notice.',parameter_count=0");
-    expect((await request("/api/notifications/messages", "POST", { ...requestBody(), parameters: [] })).status).toBe(202);
+    expect((await request("/api/notifications/messages", "POST", await proofFor({ ...requestBody(), parameters: [] }))).status).toBe(202);
     expect((await pool.query("SELECT body,parameters FROM notification_messages")).rows[0]).toEqual({ body: "Fixed notice.", parameters: [] });
   });
   it.each([null, "", "   ", "bad\nvalue", "a".repeat(1025)])("blocks the entire batch when an automatic field is missing or invalid: %s", async username => {
@@ -456,7 +557,7 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     expect(preview.recipients[0].eligible).toBe(true);
     expect(preview.recipients[1]).toMatchObject({ eligible: false,
       reason: !username?.trim() ? "MISSING_PARAMETER_DATA" : "INVALID_PARAMETER_DATA" });
-    expect((await request("/api/notifications/messages", "POST", input)).status).toBe(409);
+    expect((await request("/api/notifications/messages", "POST", { ...input, preview_token: preview.preview_token })).status).toBe(409);
     expect((await pool.query("SELECT count(*)::int count FROM notification_batches")).rows[0].count).toBe(0);
     expect((await pool.query("SELECT count(*)::int count FROM notification_messages")).rows[0].count).toBe(0);
   });
@@ -464,12 +565,12 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     await ready();
     await pool.query("UPDATE users SET username=$1 WHERE id=2", ["$& {{1}} <img src=x>"]);
     const input = { ...requestBody(), parameters: [{ source: "username" }] };
-    expect((await request("/api/notifications/messages", "POST", input)).status).toBe(202);
+    expect((await request("/api/notifications/messages", "POST", await proofFor(input))).status).toBe(202);
     expect((await pool.query("SELECT body FROM notification_messages")).rows[0].body).toBe("Hello $& {{1}} <img src=x>.");
   });
   it("queues a confirmed intent once even with concurrent duplicate requests", async () => {
     await ready();
-    const input = requestBody();
+    const input = await proofFor(requestBody());
     const responses = await Promise.all([request("/api/notifications/messages", "POST", input), request("/api/notifications/messages", "POST", input)]);
     expect(responses.map(r => r.status)).toEqual([202, 202]);
     const results = await Promise.all(responses.map(r => r.json()));
@@ -480,7 +581,7 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
   });
   it("distinguishes acceptance from delivery and applies signed webhooks monotonically", async () => {
     await ready();
-    await request("/api/notifications/messages", "POST", requestBody());
+    await queueFixture();
     graph.mockResolvedValue({ messages: [{ id: "wamid.fixture" }] });
     await dispatchOne(db, graph);
     expect((await pool.query("SELECT status FROM notification_messages")).rows[0].status).toBe("accepted");
@@ -499,7 +600,7 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
   });
   it("never retries unknown network outcomes, but allows explicit retry of rejected sends", async () => {
     await ready();
-    await request("/api/notifications/messages", "POST", requestBody());
+    await queueFixture();
     graph.mockRejectedValue(new GraphError("NETWORK_OUTCOME_UNKNOWN", false));
     await dispatchOne(db, graph);
     const row = (await pool.query("SELECT id,status FROM notification_messages")).rows[0];
@@ -507,7 +608,7 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     expect((await request(`/api/notifications/messages/${row.id}/retry`, "POST", {})).status).toBe(409);
     await dispatchOne(db, graph);
     expect(graph).toHaveBeenCalledTimes(1);
-    await request("/api/notifications/messages", "POST", requestBody());
+    await queueFixture();
     graph.mockRejectedValue(new GraphError("131026", true));
     await dispatchOne(db, graph);
     const failed = (await pool.query("SELECT id FROM notification_messages WHERE status='failed'")).rows[0];
@@ -515,12 +616,12 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
   });
   it("rechecks consent at dispatch and supports cancellation without provider calls", async () => {
     await ready();
-    await request("/api/notifications/messages", "POST", requestBody());
+    await queueFixture();
     const row = (await pool.query("SELECT id FROM notification_messages")).rows[0];
     expect((await request(`/api/notifications/messages/${row.id}/cancel`, "POST", {})).status).toBe(200);
     await dispatchOne(db, graph);
     expect(graph).not.toHaveBeenCalled();
-    await request("/api/notifications/messages", "POST", requestBody());
+    await queueFixture();
     await request("/api/notifications/recipients/2/consent", "PATCH", { consented: false });
     await dispatchOne(db, graph);
     expect(graph).not.toHaveBeenCalled();
@@ -528,7 +629,7 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
   });
   it("reconciles delivery events that commit after the provider acknowledgement race", async () => {
     await ready();
-    await request("/api/notifications/messages", "POST", requestBody());
+    await queueFixture();
     graph.mockResolvedValue({ messages: [{ id: "wamid.race" }] });
     await dispatchOne(db, graph);
     await pool.query(`INSERT INTO notification_delivery_events(event_key,provider_id,status)
@@ -542,7 +643,7 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
       ALTER TABLE notification_batches DROP COLUMN attendance_context`);
     try {
       await ready();
-      expect((await request("/api/notifications/messages","POST",requestBody())).status).toBe(202);
+      expect((await queueFixture()).status).toBe(202);
       graph.mockResolvedValueOnce({messages:[{id:"wamid.pre-attendance-schema"}]});
       expect(await dispatchOne(db,graph)).toBe(true);
       expect(graph).toHaveBeenCalledTimes(1);
@@ -579,7 +680,7 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
       expect((await request("/api/notifications/settings", "PUT", { ...input, app_secret: "unused-manual-secret-fixture" })).status).toBe(409);
       const response = await request("/api/notifications/settings");
       expect(JSON.stringify(await response.json())).not.toContain(projectSecret);
-      expect((await request("/api/notifications/messages", "POST", requestBody())).status).toBe(202);
+      expect((await queueFixture()).status).toBe(202);
       expect(graph).not.toHaveBeenCalled();
     } finally {
       replaced.restore();

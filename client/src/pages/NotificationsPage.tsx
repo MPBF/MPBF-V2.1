@@ -245,7 +245,14 @@ export default function NotificationsPage({ user }: Props) {
       const result = await api("/notifications/messages", { method: "POST", body: JSON.stringify(payload) });
       setSendMessage(result.duplicate ? tx("هذا الطلب مسجل مسبقاً؛ لم تُنشأ دفعة جديدة.", "This intent was already recorded; no new batch was created.") : tx(`تمت إضافة ${result.queued} رسالة إلى قائمة الانتظار. القبول لا يعني التسليم.`, `${result.queued} messages queued. Provider acceptance is not delivery.`));
       setRequestId(""); setConfirmed(false); setPreview(null); setSelectedIds([]); setRefresh((n) => n + 1);
-    } catch (e) { setError(`${(e as Error).message} ${tx("أعد المحاولة للطلب نفسه فقط؛ لن يتغير معرّف الطلب.", "Retry this same intent only; its request ID is retained.")}`); } finally { setBusy(false); setSendPending(false); }
+    } catch (e) {
+      if ((e as Error & { code?: string }).code === "PREVIEW_REQUIRED") {
+        resetIntent();
+        setError(tx("تغيرت بيانات المعاينة أو انتهت صلاحيتها؛ لم تُجدول أي رسالة. أعد المعاينة ثم أكد الإرسال.", "Preview data changed or expired; no messages were queued. Preview again before confirming send."));
+      } else {
+        setError(`${(e as Error).message} ${tx("أعد المحاولة للطلب نفسه فقط؛ لن يتغير معرّف الطلب.", "Retry this same intent only; its request ID is retained.")}`);
+      }
+    } finally { setBusy(false); setSendPending(false); }
   };
   const saveSettings = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true); setError(""); setSaved("");

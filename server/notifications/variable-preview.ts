@@ -22,9 +22,9 @@ export function readVariablePreview(token: string, actor: number): Proof {
 }
 export function variablePreviewDigest(input: any, preview: any) {
   const { preview_token: _token, ...message } = input;
-  return createHash("sha256").update(JSON.stringify({ input: message, template_name: preview.template_name,
+  return createHash("sha256").update(JSON.stringify({ input: message, template_revision: preview.template_revision, template_name: preview.template_name,
     language: preview.language, body: preview.body,
-    recipients: preview.recipients.map((r: any) => ({ id: r.id, phone: r.phone, eligible: r.eligible, reason: r.reason, parameters: r.parameters, body: r.body })),
+    recipients: preview.recipients.map((r: any) => ({ id: r.id, name: r.name, name_ar: r.name_ar, phone: r.phone, eligible: r.eligible, reason: r.reason, parameters: r.parameters, body: r.body })),
   })).digest("hex");
 }
 export function confirmVariablePreview(input: any, preview: any, actor: number, at: string, previous?: Proof) {

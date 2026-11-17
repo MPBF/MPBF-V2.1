@@ -206,7 +206,14 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
   router.post("/messages", send, endpoint(async (req, res) => {
     const input = sendInput.extend({ request_id: z.string().uuid(), confirmed: z.literal(true) }).parse(req.body);
     const { request_id, confirmed, ...message } = input;
-    res.status(202).json(await enqueueMessages(db, req.user!.id, request_id, message, req.user!.permissions || []));
+    try {
+      res.status(202).json(await enqueueMessages(db, req.user!.id, request_id, message, req.user!.permissions || []));
+    } catch (error: any) {
+      if (!error.previewRequired) throw error;
+      res.status(409).json({ code: "PREVIEW_REQUIRED",
+        message: "تغيرت بيانات المعاينة أو انتهت صلاحيتها؛ لم تُجدول أي رسالة. أعد المعاينة ثم أكد الإرسال.",
+        message_en: "Preview data changed or expired; no messages were queued. Preview again before confirming send." });
+    }
   }));
   router.get("/messages", endpoint(async (req, res) => {
     const { limit, offset, search } = page.parse(req.query);

@@ -94,7 +94,7 @@ export async function previewMessage(db: Queryable, input: z.infer<typeof sendIn
   if ((mapped ? input.variable_values!.length : input.parameters.length) !== template.parameter_count)
     throw httpError(400, "عدد متغيرات القالب غير صحيح", "Template parameter count does not match");
   let sources: string[] = [];
-  const previous = mapped && input.preview_token && actor ? readVariablePreview(input.preview_token, actor.id) : undefined;
+  const previous = input.preview_token && actor ? readVariablePreview(input.preview_token, actor.id) : undefined;
   const reference = previous ? new Date(previous.at) : new Date();
   if (mapped) {
     if (!actor || input.parameters.length) throw httpError(400, "طلب قيم متغيرات غير صالح", "Invalid variable-values request");
@@ -106,7 +106,7 @@ export async function previewMessage(db: Queryable, input: z.infer<typeof sendIn
     } else if (input.mapping_revision) {
       throw httpError(400, "القالب لا يحتاج تعيين متغيرات", "This template has no variables");
     }
-  } else if (input.mapping_revision || input.attendance_date || input.preview_token) {
+  } else if (input.mapping_revision || input.attendance_date || (input.preview_token && !actor)) {
     throw httpError(400, "طلب قيم متغيرات غير صالح", "Invalid variable-values request");
   } else if (actor && (await templateMappings(db, [template]))[0].variable_mapping) {
     // Automated attendance calls are internal and do not pass a web actor.
@@ -142,8 +142,9 @@ export async function previewMessage(db: Queryable, input: z.infer<typeof sendIn
   });
   // Retain the summary body for existing clients; per-recipient bodies are authoritative.
   const body = recipients[0]?.body ?? String(template.body);
-  const result = { body, recipients, template_name: template.name, language: template.language };
-  return { ...result, ...(mapped ? { preview_token: confirmVariablePreview(input, result, actor!.id, reference.toISOString(), previous) } : {}) };
+  const result = { body, recipients, template_name: template.name, language: template.language,
+    template_revision: templateRevision(template) };
+  return { ...result, ...(actor ? { preview_token: confirmVariablePreview(input, result, actor.id, reference.toISOString(), previous) } : {}) };
 }
 export async function enqueueMessages(db: Database, actorId: number, requestId: string, input: z.infer<typeof sendInput>,
   permissions: string[] = []) {
@@ -159,9 +160,14 @@ export async function enqueueMessages(db: Database, actorId: number, requestId: 
     const s = await readSettings(tx, true); requireConfigured(s);
     if (!s.enabled || !hasAppSecret(s) || !hasVerifyToken(s))
       throw httpError(409, "الإرسال غير مفعّل أو لم تكتمل إعدادات إشعارات التسليم", "Sending is disabled or webhook credentials are incomplete");
-    if (input.variable_values !== undefined && !input.preview_token)
-      throw httpError(409, "عاين الرسائل قبل تأكيد الإرسال", "Preview the messages before confirming send");
-    const preview = await previewMessage(tx, input, true, { id: actorId, permissions });
+    if (!input.preview_token)
+      throw Object.assign(httpError(409, "عاين الرسائل قبل تأكيد الإرسال", "Preview the messages before confirming send"),
+        { previewRequired: true });
+    const preview = await previewMessage(tx, input, true, { id: actorId, permissions }).catch(error => {
+      // A saved batch was already handled above: these conflicts cannot have queued it.
+      if (error.status === 409 || error.status === 400) error.previewRequired = true;
+      throw error;
+    });
     if (preview.recipients.some(r => !r.eligible))
       throw httpError(409, "يوجد مستلم ببيانات متغيرات ناقصة أو غير صالحة، أو بلا موافقة أو رقم صحيح؛ لم تُجدول أي رسالة", "Some recipients have missing or invalid parameter data, consent, or phone numbers; no messages were queued");
     await tx.query("INSERT INTO notification_batches(id,fingerprint,created_by) VALUES($1,$2,$3)", [requestId, fingerprint, actorId]);
