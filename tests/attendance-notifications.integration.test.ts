@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, jest } from "@jest/globals";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
+import { get } from "node:http";
 import { Pool } from "pg";
 import express from "express";
 import { createNotificationsRouter } from "../server/notifications/routes";
@@ -12,6 +13,7 @@ import { attendanceBatchId, attendanceDispatchAllowed, attendanceEligible, colle
 import type { Database } from "../server/integrations/common";
 import { readAttendanceReadiness } from "../server/notifications/attendance-readiness";
 import { serialReadiness } from "./fixtures/attendance-readiness-serial";
+import { seedReadinessLoad } from "./fixtures/attendance-readiness-load";
 jest.mock("../server/db", () => ({ pool: {} }));
 jest.mock("../server/auth", () => ({
   requireAnyPermission: (...grants: string[]) => (req: any, res: any, next: any) =>
@@ -437,32 +439,7 @@ describe("attendance notification clock and keys", () => {
   });
   it("keeps page reads constant and fast with 5,000 synthetic employees and 20,000 sessions",async () => {
     // All setup writes are confined to the disposable test schema. No new indexes.
-    await pool.query(`INSERT INTO users
-      SELECT n,'synthetic-'||n,'Synthetic '||n,'موظف تجريبي '||n,'0551234567','active',2
-      FROM generate_series(100,5099) n;
-      INSERT INTO notification_consents(user_id,consented,phone)
-      SELECT id,true,'966551234567' FROM users WHERE id>=100;
-      INSERT INTO shift_definitions VALUES('day','07:00','15:00',true);
-      INSERT INTO user_shift_assignments
-      SELECT n*2+s,n,CASE WHEN s=0 THEN 'night' ELSE 'day' END,'2026-11-01',NULL
-      FROM generate_series(100,5099) n CROSS JOIN generate_series(0,1) s;
-      INSERT INTO attendance_sessions(user_id,shift_assignment_id,shift_date,shift_start_at,shift_end_at,check_in_at,check_out_at)
-      SELECT a.user_id,a.id,'2026-11-12',b.start_at,b.start_at+interval '8 hours',
-        b.start_at-interval '10 minutes',CASE WHEN n=0 THEN NULL ELSE b.start_at+interval '8 hours' END
-      FROM user_shift_assignments a CROSS JOIN generate_series(0,1) n
-      CROSS JOIN LATERAL (SELECT '2026-11-12'::date + CASE WHEN a.shift_id='night'
-        THEN '19:00'::time ELSE '07:00'::time END - n*interval '1 hour') t(local_start)
-      CROSS JOIN LATERAL (SELECT t.local_start AT TIME ZONE 'Asia/Riyadh' AS start_at) b
-      WHERE a.user_id>=100;
-      INSERT INTO administrative_requests(user_id,type,status,leave_start_date,leave_end_date)
-      SELECT id,'leave',CASE WHEN id%3=0 THEN 'approved' ELSE 'pending' END,'2026-11-12','2026-11-12'
-      FROM users WHERE id>=100 AND id%5=0;
-      INSERT INTO notification_batches(id,fingerprint,created_by)
-      SELECT md5('unrelated-'||n)::uuid,'synthetic',1 FROM generate_series(1,30000) n;
-      INSERT INTO notification_messages(batch_id,user_id,recipient_name,phone,template_name,language,parameters,body,category,status)
-      SELECT id,100,'Synthetic','966551234567','attendance','ar','[]','fixture','attendance','read'
-      FROM notification_batches;
-      ANALYZE;`);
+    await seedReadinessLoad(db);
     const selectOnly = {query:jest.fn(async (sql: string,args?: any[]) => {
       expect(sql.trim()).toMatch(/^SELECT\b/);
       expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE|MERGE|CALL|FOR\s+SHARE)\b/i);
@@ -493,6 +470,117 @@ describe("attendance notification clock and keys", () => {
       expect((await pool.query("SELECT count(*)::int AS n FROM notification_batches")).rows[0].n).toBe(30000);
       expect((await pool.query("SELECT count(*)::int AS n FROM integration_audit")).rows[0].n).toBe(0);
     } finally { network.mockRestore(); }
+  });
+  it("bounds concurrent HTTP readiness latency including pool queueing without writes or provider access",async () => {
+    await seedReadinessLoad(db);
+    const readers = new Pool({
+      host:socket!,port:5432,database:"postgres",user:"runner",max:5,
+      connectionTimeoutMillis:4000,
+      options:`-c search_path=${schema} -c default_transaction_read_only=on -c statement_timeout=4000`,
+    });
+    let reads = 0, peakWaiting = 0;
+    const waits: number[] = [];
+    const selectOnly: Database = {
+      query:async (sql,args) => {
+        expect(sql.trim()).toMatch(/^SELECT\b/);
+        expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE|MERGE|CALL|FOR\s+(UPDATE|SHARE))\b/i);
+        reads++;
+        const started = performance.now();
+        const pending = readers.connect();
+        peakWaiting = Math.max(peakWaiting,readers.waitingCount);
+        const client = await pending;
+        waits.push(performance.now()-started);
+        try { return await client.query(sql,args); }
+        finally { client.release(); }
+      },
+      connect:async () => { throw new Error("Readiness must not open a write transaction"); },
+    };
+    // Fingerprint every table (including settings, attendance, queues and audit),
+    // not just row counts: an UPDATE must be detected too. Outside the timed burst.
+    const snapshot = async () => {
+      const tables = (await pool.query(
+        "SELECT tablename FROM pg_tables WHERE schemaname=$1 ORDER BY tablename",[schema])).rows;
+      const result: Record<string, unknown> = {};
+      for (const {tablename} of tables) {
+        const quoted = `"${String(tablename).replace(/"/g,'""')}"`;
+        result[tablename] = (await pool.query(`SELECT count(*)::int AS count,
+          md5(COALESCE(string_agg(row_to_json(t)::text,'' ORDER BY row_to_json(t)::text),'')) AS digest
+          FROM ${quoted} t`)).rows[0];
+      }
+      result.sequences = (await pool.query(
+        "SELECT sequencename,last_value FROM pg_sequences WHERE schemaname=$1 ORDER BY sequencename",[schema])).rows;
+      return result;
+    };
+    const graph = jest.fn<GraphCall>().mockRejectedValue(new Error("No provider calls in readiness"));
+    const network = jest.spyOn(globalThis,"fetch").mockRejectedValue(new Error("No external fetch in readiness"));
+    const app = express();
+    // Distinct synthetic readers, each with the minimum WhatsApp read permission.
+    app.use((req: any,_res,next) => {
+      req.user={id:Number(req.headers["x-test-user"]),permissions:["view_alerts"]};
+      next();
+    });
+    app.use("/api/notifications",createNotificationsRouter(selectOnly,graph));
+    app.use((error: any,_req: any,res: any,_next: any) => res.status(500).json({message:error.message}));
+    const loadServer = app.listen(0,"127.0.0.1");
+    try {
+      await new Promise<void>(resolve => loadServer.once("listening",resolve));
+      const loadOrigin = `http://127.0.0.1:${(loadServer.address() as {port:number}).port}`;
+      // Warm all five connections, and prove the server-side read-only setting.
+      const clients = await Promise.all(Array.from({length:5},() => readers.connect()));
+      try {
+        for (const client of clients)
+          expect((await client.query("SHOW transaction_read_only")).rows[0].transaction_read_only).toBe("on");
+      } finally { clients.forEach(client => client.release()); }
+      const before = await snapshot();
+      for (const limit of [1,25]) {
+        reads=0; peakWaiting=0; waits.length=0;
+        const samples = await Promise.all(Array.from({length:20},(_,index) => new Promise<{
+          elapsed:number; status:number | undefined; cache:string | undefined; body:any;
+        }>((resolve,reject) => {
+          const started = performance.now();
+          // node:http is local only; global fetch stays blocked for provider code.
+          const request = get(`${loadOrigin}/api/notifications/attendance/readiness?date=2026-11-12&search=synthetic&limit=${limit}&offset=${2400+index*25}`,
+            {headers:{"x-test-user":String(100+index)},agent:false},response => {
+              let body="";
+              response.setEncoding("utf8");
+              response.on("data",chunk => { body+=chunk; });
+              response.on("error",reject);
+              response.on("end",() => {
+                try { resolve({elapsed:performance.now()-started,status:response.statusCode,
+                  cache:response.headers["cache-control"],body:JSON.parse(body)}); }
+                catch (error) { reject(error); }
+              });
+            });
+          request.setTimeout(5000,() => request.destroy(new Error("Readiness HTTP deadline exceeded")));
+          request.on("error",reject);
+        })));
+        for (const sample of samples) {
+          expect(sample.status).toBe(200);
+          expect(sample.cache).toBe("no-store");
+          expect(sample.body).toMatchObject({total:5000,date:"2026-11-12"});
+          expect(sample.body.rows).toHaveLength(limit*12);
+          expect(new Set(sample.body.rows.map((row: any) => row.user_id)).size).toBe(limit);
+        }
+        const elapsed = samples.map(s => s.elapsed).sort((a,b) => a-b);
+        const p95 = elapsed[Math.ceil(elapsed.length*0.95)-1];
+        console.info(`Concurrent readiness: readers=20 pool=5 limit=${limit} reads=${reads} peak_waiting=${peakWaiting} max_acquire_ms=${Math.ceil(Math.max(...waits))} p95_ms=${Math.ceil(p95)} max_ms=${Math.ceil(elapsed[19])}`);
+        expect(reads).toBe(20*10);
+        expect(waits).toHaveLength(reads);
+        expect(peakWaiting).toBeGreaterThan(0);
+        expect(readers.totalCount).toBeLessThanOrEqual(5);
+        expect(readers.waitingCount).toBe(0);
+        expect(p95).toBeLessThan(2500);
+        expect(elapsed[19]).toBeLessThan(3000);
+      }
+      expect(await snapshot()).toEqual(before);
+      expect(network).not.toHaveBeenCalled();
+      expect(graph).not.toHaveBeenCalled();
+      expect(previewGraph).not.toHaveBeenCalled();
+    } finally {
+      await new Promise<void>(resolve => loadServer.close(() => resolve()));
+      await readers.end();
+      network.mockRestore();
+    }
   });
   it("preserves saved occurrences, latest message status, empty pages and assignment boundary semantics",async () => {
     await session("2026-11-13T00:00Z");
