@@ -98,6 +98,53 @@ Run `bash scripts/test-attendance-notifications-isolated.sh` for disposable
 database regressions. Its focused transpilation tests runtime behavior;
 `npm run check` separately checks application types.
 
+## Attendance readiness consistency contract
+
+`readAttendanceReadiness` is an advisory, read-only evaluation, not an atomic
+snapshot or permission to send. In the current route it uses independent
+READ COMMITTED statements, without a request-wide transaction. Each statement
+sees committed data, but settings, users/consent, templates, assignments,
+sessions, eligibility and message statuses can come from different instants.
+`evaluated_at` is the fixed clock supplied to the attendance rules, **not** a
+database snapshot timestamp or settings revision. Refreshing is necessary after
+an edit, but another concurrent edit can affect that refresh too. Separate
+pages/requests have no common snapshot.
+
+The isolated concurrency cases in
+`tests/attendance-notifications.integration.test.ts` characterize three
+deterministic interleavings. A separate PostgreSQL backend commits two edits
+atomically after one read batch and before the next. For the start-reminder row:
+
+| Read completed before commit | Atomic edits | Mixed result with current reads |
+| --- | --- | --- |
+| Automation settings | Disable automation and approve dated leave | `approved_leave`, missing `automation_disabled` |
+| Assignment/shift bounds | Move the shift an hour later and disable automation | `assignment_ineligible` for old bounds, missing `automation_disabled` |
+| Attendance sessions | Record check-in and approve dated leave | `approved_leave`, missing `already_checked_in` |
+
+Each mixed result differs from **both** the complete before and after results;
+it cannot represent a committed intermediate state because both writes commit
+together. All cases use the same evaluation clock. A test-only read-only
+REPEATABLE READ transaction on one dedicated connection returns the complete
+before result under the same edits. This establishes that shared eligibility
+rules are not the cause: the boundary between statement snapshots is.
+
+For a future coherent-preview requirement, the proposed acceptance contract is
+one committed database snapshot for **all facts and the count within a single
+response**, with unchanged attendance rules and one evaluation clock. It would
+still not promise freshness at response arrival, cross-page consistency,
+reservation of eligibility, or equality with a later send. A possible
+implementation is a short read-only REPEATABLE READ transaction on one leased
+connection; BEGIN on a pool or ordinary READ COMMITTED alone is insufficient.
+This is a proposal, **not implemented or approved as a runtime change here**;
+connection occupancy and concurrent-request cost need evaluation before adoption.
+
+Scheduling and dispatch must continue using `server/notifications/attendance.ts`
+and dispatch-time revalidation; never use preview rows as authorization or
+replace a fresh send check with an old snapshot. The concurrency tests perform
+only synthetic local fixture edits, assert no queue/claim/audit/provider side
+effects from previewing, and do not enable any real sending or alter a live
+schema. These are database interleaving tests, not live-use UI filter tests.
+
 ## API keys and outgoing connection definitions
 
 The admin tab lists read-only integration scopes and dedicated endpoints.

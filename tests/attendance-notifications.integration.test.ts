@@ -256,6 +256,93 @@ describe("attendance notification clock and keys", () => {
     expect(invalid.status).toBe(400);
   });
   const readiness = (at = now, day = "2026-11-12") => readAttendanceReadiness(db,day,25,0,"worker",at);
+  describe("preview consistency across committed concurrent edits", () => {
+    const leave = `INSERT INTO administrative_requests(user_id,type,status,leave_start_date,leave_end_date)
+      VALUES(2,'leave','approved','2026-11-12','2026-11-12')`;
+    const cases = [
+      {
+        name:"settings",
+        boundary:/SELECT \* FROM notification_attendance_settings WHERE id=1$/,
+        edit:`UPDATE notification_attendance_settings SET enabled=false,revision=revision+1; ${leave}`,
+        mixedReasons:["approved_leave"],
+        afterReasons:["automation_disabled","approved_leave"],
+      },
+      {
+        name:"assignment",
+        boundary:/SELECT a\.id,a\.user_id,d\.start_time,d\.end_time FROM user_shift_assignments a/,
+        edit:`UPDATE shift_definitions SET start_time='20:00',end_time='04:00';
+          UPDATE notification_attendance_settings SET enabled=false,revision=revision+1`,
+        mixedReasons:["assignment_ineligible"],
+        afterReasons:["automation_disabled","reminder_not_due"],
+      },
+      {
+        name:"session",
+        boundary:/SELECT s\.user_id,s\.shift_assignment_id,s\.shift_date::text/,
+        edit:`INSERT INTO attendance_sessions(user_id,shift_assignment_id,shift_date,shift_start_at,shift_end_at,check_in_at)
+          VALUES(2,1,'2026-11-12','2026-11-12T16:00Z','2026-11-13T00:00Z','2026-11-12T15:30Z'); ${leave}`,
+        mixedReasons:["approved_leave"],
+        afterReasons:["approved_leave","already_checked_in"],
+      },
+    ];
+    describe.each(["autocommit","repeatable read"] as const)("%s reader", isolation => {
+      it.each(cases)("characterizes a committed $name edit between read batches",async scenario => {
+        const before = await readiness();
+        expect(before.rows.find(r=>r.kind==="start")?.reasons).toEqual([]);
+        const reader = await pool.connect();
+        const writer = await pool.connect();
+        const network = jest.spyOn(globalThis,"fetch").mockRejectedValue(new Error("Preview must not send"));
+        let edits = 0;
+        try {
+          const readerPid = (await reader.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+          expect((await writer.query("SELECT pg_backend_pid() AS pid")).rows[0].pid).not.toBe(readerPid);
+          if (isolation === "repeatable read")
+            await reader.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+          else
+            expect((await reader.query("SHOW transaction_isolation")).rows[0].transaction_isolation).toBe("read committed");
+          const interleaved = {query:jest.fn(async (sql: string,args?: any[]) => {
+            expect(sql.trim()).toMatch(/^SELECT\b/);
+            expect(sql).not.toMatch(/\bFOR\s+(UPDATE|SHARE)\b/i);
+            const result = await reader.query(sql,args);
+            if (scenario.boundary.test(sql)) {
+              // Deterministic barrier: the selected batch has finished, but the
+              // next batch cannot begin until a separate backend commits BOTH
+              // edits atomically. There is no committed intermediate state.
+              edits++;
+              await writer.query("BEGIN");
+              await writer.query(scenario.edit);
+              await writer.query("COMMIT");
+            }
+            return result;
+          })};
+          const during = await readAttendanceReadiness(interleaved,"2026-11-12",25,0,"worker",now);
+          const after = await readiness();
+          expect(edits).toBe(1);
+          expect(interleaved.query).toHaveBeenCalledTimes(10);
+          expect(after.rows.find(r=>r.kind==="start")?.reasons).toEqual(scenario.afterReasons);
+          expect(after).not.toEqual(before);
+          expect(during.evaluated_at).toBe(now.toISOString());
+          if (isolation === "autocommit") {
+            expect(during.rows.find(r=>r.kind==="start")?.reasons).toEqual(scenario.mixedReasons);
+            expect(during).not.toEqual(before);
+            expect(during).not.toEqual(after);
+          } else {
+            // Test-only control, not a production transaction/isolation change.
+            expect(during).toEqual(before);
+          }
+          for (const table of ["notification_batches","notification_messages","notification_attendance_claims","integration_audit"])
+            expect((await pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n).toBe(0);
+          expect(network).not.toHaveBeenCalled();
+          expect(previewGraph).not.toHaveBeenCalled();
+        } finally {
+          try { await writer.query("ROLLBACK"); }
+          finally {
+            try { if (isolation === "repeatable read") await reader.query("ROLLBACK"); }
+            finally { reader.release(); writer.release(); network.mockRestore(); }
+          }
+        }
+      });
+    });
+  });
   it("previews eligible reminders without creating batches, messages, audit entries or provider calls",async () => {
     const selectOnly = {query:async (sql: string,args?: any[]) => {
       expect(sql.trim()).toMatch(/^SELECT\b/);
