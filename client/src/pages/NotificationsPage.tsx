@@ -153,6 +153,15 @@ export default function NotificationsPage({ user }: Props) {
 
   const approvedTemplates = useMemo(() => templates.filter((item) => item.status.toLowerCase() === "approved" && item.supported), [templates]);
   const selectedTemplate = templates.find((item) => String(item.id) === templateId);
+  const bindingKey = selectedTemplate ? JSON.stringify([selectedTemplate.id, selectedTemplate.revision,
+    selectedTemplate.status, selectedTemplate.variable_mapping]) : "";
+  useEffect(() => {
+    setVariableValues(initialVariableValues(selectedTemplate));
+    previewVersion.current += 1;
+    setPreviewPending(false); setPreview(null); setConfirmed(false); setRequestId("");
+    // bindingKey contains every template field relevant to default selection.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bindingKey]);
   const eligiblePreviewCount = preview?.recipients.filter((recipient) => recipient.eligible).length ?? 0;
   const mappedSources = selectedTemplate?.variable_mapping?.sources || [];
   const mappingRequired = Boolean(selectedTemplate?.parameter_count);
@@ -199,6 +208,7 @@ export default function NotificationsPage({ user }: Props) {
     try {
       const payload: Record<string, unknown> = {
         template_id: selectedTemplate.id,
+        template_revision: selectedTemplate.revision,
         user_ids: selectedIds,
         category,
         parameters: [],
@@ -222,6 +232,7 @@ export default function NotificationsPage({ user }: Props) {
       const payload: Record<string, unknown> = {
         request_id: id,
         template_id: selectedTemplate.id,
+        template_revision: selectedTemplate.revision,
         user_ids: selectedIds,
         category,
         parameters: [],
@@ -234,7 +245,14 @@ export default function NotificationsPage({ user }: Props) {
       const result = await api("/notifications/messages", { method: "POST", body: JSON.stringify(payload) });
       setSendMessage(result.duplicate ? tx("هذا الطلب مسجل مسبقاً؛ لم تُنشأ دفعة جديدة.", "This intent was already recorded; no new batch was created.") : tx(`تمت إضافة ${result.queued} رسالة إلى قائمة الانتظار. القبول لا يعني التسليم.`, `${result.queued} messages queued. Provider acceptance is not delivery.`));
       setRequestId(""); setConfirmed(false); setPreview(null); setSelectedIds([]); setRefresh((n) => n + 1);
-    } catch (e) { setError(`${(e as Error).message} ${tx("أعد المحاولة للطلب نفسه فقط؛ لن يتغير معرّف الطلب.", "Retry this same intent only; its request ID is retained.")}`); } finally { setBusy(false); setSendPending(false); }
+    } catch (e) {
+      if ((e as Error & { code?: string }).code === "PREVIEW_REQUIRED") {
+        resetIntent();
+        setError(tx("تغيرت بيانات المعاينة أو انتهت صلاحيتها؛ لم تُجدول أي رسالة. أعد المعاينة ثم أكد الإرسال.", "Preview data changed or expired; no messages were queued. Preview again before confirming send."));
+      } else {
+        setError(`${(e as Error).message} ${tx("أعد المحاولة للطلب نفسه فقط؛ لن يتغير معرّف الطلب.", "Retry this same intent only; its request ID is retained.")}`);
+      }
+    } finally { setBusy(false); setSendPending(false); }
   };
   const saveSettings = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true); setError(""); setSaved("");

@@ -13,7 +13,8 @@ const WebSocket = require("ws");
   const root = path.resolve("dist/public"), pending = new Map(), errors = [], calls = [];
   const template = { id: 1, meta_id: "fixture", name: "employee_notice", language: "ar", status: "APPROVED",
     category: "UTILITY", body: "Hello {{1}}.", parameter_count: 1, supported: true, unsupported_reason: null, synced_at: new Date().toISOString(),
-    template_signature: "a".repeat(64), variable_mapping: null };
+    template_signature: "a".repeat(64), variable_mapping: null,
+    revision:"a".repeat(64),binding_available:true,parameter_binding:null };
   const settings = { waba_id: "123", phone_number_id: "456", graph_version: "v23.0", enabled: false,
     has_app_secret: true, has_verify_token: true, webhook_path: "/api/notifications/webhook",
     app_secret_source:"environment",verify_token_source:"environment",access_token_source:"environment",has_access_token:true };
@@ -32,7 +33,7 @@ const WebSocket = require("ws");
     { id: 3, name: "Second employee", name_ar: "موظف آخر", username: "fixture2", phone: "0551234568", consented: true, section_id: "S1" },
   ];
   const previewInputs = [], composeInputs = [], mappingInputs = [];
-  let delayNextPreview = false, completedPreviews = 0, missingParameter = false, failNextSend = false;
+  let delayNextPreview = false, completedPreviews = 0, missingParameter = false, failNextSend = false, staleNextSend = false;
   let attendance = { enabled:false,confirmations:true,reminders:true,start_minutes:30,end_minutes:15,
     check_in_template:null,check_out_template:null,start_template:null,end_template:null };
   const logs = [{ id: 1, batch_id: "fixture", user_id: 2, recipient_name: "Fixture employee", phone: "966551234567",
@@ -128,6 +129,10 @@ const WebSocket = require("ws");
           composeInputs.push(input);
           await new Promise(resolve => setTimeout(resolve, 250));
           if (failNextSend) { failNextSend = false; return json(res, { message: "Fixture retry only" }, 500); }
+          if (staleNextSend) {
+            staleNextSend = false;
+            return json(res, { code: "PREVIEW_REQUIRED", message: "Fixture stale preview" }, 409);
+          }
           return json(res, { batch_id: input.request_id, queued: input.user_ids.length, duplicate: false }, 202);
         }
         if (route === "/api/notifications/messages") return json(res, { rows: logs, total: 1 });
@@ -273,7 +278,10 @@ const WebSocket = require("ws");
     await open("/notifications"); await wait("!!document.querySelector('#notify-tab-compose')");
     await click("#notify-tab-compose"); await wait("!!document.querySelector('#notify-template') && document.body.innerText.includes('موظف تجريبي')");
     assert.equal(await evaluate("document.body.innerText.includes('غير مفعّلة')"), true);
-    const select = (selector, value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    const select = async (selector, value) => {
+      await wait(`Array.from(document.querySelector(${JSON.stringify(selector)})?.options || []).some(o=>o.value===${JSON.stringify(value)})`);
+      return evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}));return new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));})()`);
+    };
     const previewButton = "Array.from(document.querySelectorAll('#notify-panel-compose button')).find(b=>b.innerText.includes('معاينة الأهلية'))";
     const sendButton = "document.querySelector('#notify-panel-compose .notify-panel .notify-toolbar button.btn-primary')";
     await select("#notify-template", "1");
@@ -354,6 +362,26 @@ const WebSocket = require("ws");
     assert.deepEqual(composeInputs[1].parameters,[],"Send uses saved mapping rather than editable sources");
     assert.deepEqual(composeInputs[1].variable_values,[{mode:"manual",value:"Newer manual notice"}]);
     assert.equal(composeInputs[1].preview_token,"fixture-preview-token","Confirmed send includes preview proof");
+    await evaluate("document.querySelectorAll('#notify-panel-compose .notify-recipient input[type=checkbox]').forEach(e=>e.click())");
+    await evaluate(`${previewButton}.click()`);
+    await wait("document.querySelectorAll('.notify-preview-body').length===2");
+    await evaluate("Array.from(document.querySelectorAll('#notify-panel-compose label')).find(e=>e.innerText.includes('أؤكد إرسال')).querySelector('input').click()");
+    staleNextSend=true;
+    await evaluate(`${sendButton}.click()`);
+    await wait("document.body.innerText.includes('أعد المعاينة ثم أكد الإرسال')");
+    assert.equal(await evaluate("document.querySelectorAll('.notify-preview-body').length"),0,"Rejected stale proof clears the preview");
+    assert.equal(await evaluate("document.body.innerText.includes('لن يتغير معرّف الطلب')"),false,"Stale proof must not suggest retrying the rejected intent");
+    const rejectedIntent=composeInputs.at(-1).request_id;
+    const sentBeforeRepreview=composeInputs.length;
+    await evaluate(`${previewButton}.click()`);
+    await wait("document.querySelectorAll('.notify-preview-body').length===2");
+    assert.equal(await evaluate(`${sendButton}.disabled`),true,"New preview requires explicit confirmation again");
+    assert.equal(await evaluate("Array.from(document.querySelectorAll('#notify-panel-compose label')).find(e=>e.innerText.includes('أؤكد إرسال')).querySelector('input').checked"),false);
+    assert.equal(composeInputs.length,sentBeforeRepreview,"Preview never submits a message");
+    await evaluate("Array.from(document.querySelectorAll('#notify-panel-compose label')).find(e=>e.innerText.includes('أؤكد إرسال')).querySelector('input').click()");
+    await evaluate(`${sendButton}.click()`);
+    await wait("document.body.innerText.includes('تمت إضافة 2 رسالة')");
+    assert.notEqual(composeInputs.at(-1).request_id,rejectedIntent,"New confirmation uses a new intent after definitive stale rejection");
     await click("#notify-tab-templates");await wait("!!document.querySelector('#variable-map-1-0')");
     await saveMapping("order_number");
     await click("#notify-tab-compose");await wait("!!document.querySelector('#variable-record-0')");

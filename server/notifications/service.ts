@@ -9,8 +9,10 @@ import { NOTIFICATION_PARAMETER_SOURCES } from "../../shared/notifications";
 import { dateValue, parameterText, templateMappings, variableValue } from "./template-variables";
 import { resolveVariableValues } from "./variable-resolver";
 import { confirmVariablePreview, readVariablePreview } from "./variable-preview";
+import { reconcileBindings, templateRevision } from "./template-bindings";
 
 export const sendInput = z.object({
+  template_revision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   template_id: z.number().int().positive(), user_ids: z.array(z.number().int().positive()).min(1).max(50)
     .refine(v => new Set(v).size === v.length, "Select distinct users"),
   // Literal values remain supported for existing attendance automation callers.
@@ -47,13 +49,15 @@ export function requireConfigured(s: any) {
 export async function saveTemplate(db: Queryable, template: any) {
   const shape = describeTemplate(template);
   if (!template.id || !template.name || !template.language) throw new Error("Invalid Meta template response");
-  await db.query(`INSERT INTO notification_templates(meta_id,name,language,status,category,body,parameter_count,
+  const { rows } = await db.query(`INSERT INTO notification_templates(meta_id,name,language,status,category,body,parameter_count,
     supported,unsupported_reason,components) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)
     ON CONFLICT(name,language) DO UPDATE SET meta_id=EXCLUDED.meta_id,status=EXCLUDED.status,
     category=EXCLUDED.category,body=EXCLUDED.body,parameter_count=EXCLUDED.parameter_count,
-    supported=EXCLUDED.supported,unsupported_reason=EXCLUDED.unsupported_reason,components=EXCLUDED.components,synced_at=clock_timestamp()`,
+    supported=EXCLUDED.supported,unsupported_reason=EXCLUDED.unsupported_reason,components=EXCLUDED.components,synced_at=clock_timestamp()
+    RETURNING id`,
   [String(template.id), template.name, template.language, template.status ?? "PENDING", template.category ?? "UTILITY",
     shape.body, shape.parameter_count, shape.supported, shape.unsupported_reason, JSON.stringify(template.components ?? [])]);
+  return rows[0].id as number;
 }
 export async function syncTemplates(db: Database, graph: GraphCall) {
   const s = await readSettings(db); requireConfigured(s);
@@ -70,8 +74,11 @@ export async function syncTemplates(db: Database, graph: GraphCall) {
   } while (cursor);
   await transaction(db, async tx => {
     // Don't keep a removed or unapproved remote template locally approved.
-    await tx.query("UPDATE notification_templates SET status='REMOVED',synced_at=clock_timestamp()");
-    for (const template of templates) await saveTemplate(tx, template);
+    const currentIds: number[] = [];
+    for (const template of templates) currentIds.push(await saveTemplate(tx, template));
+    await tx.query(`UPDATE notification_templates SET status='REMOVED',synced_at=clock_timestamp()
+      WHERE NOT (id=ANY($1::int[]))`, [currentIds]);
+    await reconcileBindings(tx);
   });
   return templates.length;
 }
@@ -82,10 +89,12 @@ export async function previewMessage(db: Queryable, input: z.infer<typeof sendIn
   if (!template || template.status !== "APPROVED" || !template.supported)
     throw httpError(409, "اختر قالبًا نصيًا مدعومًا ومعتمدًا من Meta", "Select a supported, Meta-approved text template");
   const mapped = input.variable_values !== undefined;
+  if (input.template_revision && input.template_revision !== templateRevision(template))
+    throw httpError(409, "تغير القالب؛ أعد تحميله وراجع مصادر المتغيرات", "The template changed; reload and review parameter sources");
   if ((mapped ? input.variable_values!.length : input.parameters.length) !== template.parameter_count)
     throw httpError(400, "عدد متغيرات القالب غير صحيح", "Template parameter count does not match");
   let sources: string[] = [];
-  const previous = mapped && input.preview_token && actor ? readVariablePreview(input.preview_token, actor.id) : undefined;
+  const previous = input.preview_token && actor ? readVariablePreview(input.preview_token, actor.id) : undefined;
   const reference = previous ? new Date(previous.at) : new Date();
   if (mapped) {
     if (!actor || input.parameters.length) throw httpError(400, "طلب قيم متغيرات غير صالح", "Invalid variable-values request");
@@ -97,7 +106,7 @@ export async function previewMessage(db: Queryable, input: z.infer<typeof sendIn
     } else if (input.mapping_revision) {
       throw httpError(400, "القالب لا يحتاج تعيين متغيرات", "This template has no variables");
     }
-  } else if (input.mapping_revision || input.attendance_date || input.preview_token) {
+  } else if (input.mapping_revision || input.attendance_date || (input.preview_token && !actor)) {
     throw httpError(400, "طلب قيم متغيرات غير صالح", "Invalid variable-values request");
   } else if (actor && (await templateMappings(db, [template]))[0].variable_mapping) {
     // Automated attendance calls are internal and do not pass a web actor.
@@ -133,8 +142,9 @@ export async function previewMessage(db: Queryable, input: z.infer<typeof sendIn
   });
   // Retain the summary body for existing clients; per-recipient bodies are authoritative.
   const body = recipients[0]?.body ?? String(template.body);
-  const result = { body, recipients, template_name: template.name, language: template.language };
-  return { ...result, ...(mapped ? { preview_token: confirmVariablePreview(input, result, actor!.id, reference.toISOString(), previous) } : {}) };
+  const result = { body, recipients, template_name: template.name, language: template.language,
+    template_revision: templateRevision(template) };
+  return { ...result, ...(actor ? { preview_token: confirmVariablePreview(input, result, actor.id, reference.toISOString(), previous) } : {}) };
 }
 export async function enqueueMessages(db: Database, actorId: number, requestId: string, input: z.infer<typeof sendInput>,
   permissions: string[] = []) {
@@ -150,9 +160,14 @@ export async function enqueueMessages(db: Database, actorId: number, requestId: 
     const s = await readSettings(tx, true); requireConfigured(s);
     if (!s.enabled || !hasAppSecret(s) || !hasVerifyToken(s))
       throw httpError(409, "الإرسال غير مفعّل أو لم تكتمل إعدادات إشعارات التسليم", "Sending is disabled or webhook credentials are incomplete");
-    if (input.variable_values !== undefined && !input.preview_token)
-      throw httpError(409, "عاين الرسائل قبل تأكيد الإرسال", "Preview the messages before confirming send");
-    const preview = await previewMessage(tx, input, true, { id: actorId, permissions });
+    if (!input.preview_token)
+      throw Object.assign(httpError(409, "عاين الرسائل قبل تأكيد الإرسال", "Preview the messages before confirming send"),
+        { previewRequired: true });
+    const preview = await previewMessage(tx, input, true, { id: actorId, permissions }).catch(error => {
+      // A saved batch was already handled above: these conflicts cannot have queued it.
+      if (error.status === 409 || error.status === 400) error.previewRequired = true;
+      throw error;
+    });
     if (preview.recipients.some(r => !r.eligible))
       throw httpError(409, "يوجد مستلم ببيانات متغيرات ناقصة أو غير صالحة، أو بلا موافقة أو رقم صحيح؛ لم تُجدول أي رسالة", "Some recipients have missing or invalid parameter data, consent, or phone numbers; no messages were queued");
     await tx.query("INSERT INTO notification_batches(id,fingerprint,created_by) VALUES($1,$2,$3)", [requestId, fingerprint, actorId]);

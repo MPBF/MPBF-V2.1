@@ -13,6 +13,7 @@
     "test": "jest --runInBand",
     "test:general-modals": "npm run build && node scripts/check-general-modals.cjs",
     "test:attendance-readiness:browser": "npm run build && bash scripts/test-attendance-readiness-browser.sh",
+    "test:attendance-readiness:load": "bash scripts/test-attendance-notifications-isolated.sh --testNamePattern='bounds concurrent HTTP readiness' --verbose",
     "db:push": "drizzle-kit push",
     "dev:full": "npm ci && npm run lint && npm run check && npm run build && npm start",
     "lint": "eslint . --ext .ts,.tsx,.js,.jsx --max-warnings=0",
