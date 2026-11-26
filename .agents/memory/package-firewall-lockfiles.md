@@ -22,3 +22,9 @@ Local transitive overrides require clean-install and real-consumer validation, n
 **Why:** Incremental installs can hide broken nested links or vulnerable leftovers. A full dependency re-resolution can also update unrelated frontend packages and exceed the login bundle budget.
 
 **How to apply:** Preserve unrelated locked versions, verify clean installation and dependency-tree validity, exercise actual consumers, and retain the initial-load budget. Check local security archives against their reviewed source.
+
+For security upgrades of login-critical dependencies, a patched minor line may be necessary instead of the latest minor.
+
+**Why:** A newer safe i18next minor exceeded the unchanged login gzip budget; the maintained first-patched minor line passed without changing application behavior or relaxing limits.
+
+**How to apply:** Try the latest compatible release first. If it fails the existing budget, use a verified patched minor with a tilde range, regenerate both npm and pnpm locks, and retain exploit regression coverage.
