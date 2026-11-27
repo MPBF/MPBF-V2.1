@@ -1,5 +1,13 @@
 /** English coverage for indirect configuration labels and localized validation. */
 const reviewed: Record<string, string> = {
+  "اختر التخريم": "Choose punching",
+  "الطول": "Length",
+  "غير مطبوعة": "Not printed",
+  "حالة الطلب": "Order status",
+  "حدد من سجل واحد إلى 100 سجل.": "Select between 1 and 100 records.",
+  "أكمل الأوقات الأربعة للتصحيح الجماعي.": "Complete all four times for bulk correction.",
+  "موظف غير محدد": "Unrecorded employee",
+  "أدخل كمية صحيحة وموجبة بالكيلوجرام.": "Enter a valid positive quantity in kg.",
   "يسمح باستراحة واحدة فقط في اليوم": "Only one break is allowed per day.",
   "تصحيح الوردية": "Correct shift",
   "تم حفظ تصحيح الحضور.": "Attendance correction saved.",

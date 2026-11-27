@@ -188,4 +188,24 @@ describe("English dictionary merge audit", () => {
     expect(status).toBe(1);
     expect(report.errors.join("\n")).toMatch(/Stale reviewed override/);
   });
+
+  it("counts local coverage by occurrence, never by a global exemption for the Arabic key", () => {
+    const { root, sourceRoot } = fixture({
+      "i18n-en.ts": dictionary({ أساسي: "Base" }),
+    }, "{ ...base }");
+    fs.writeFileSync(path.join(sourceRoot, "page.ts"), `
+      const tx = (ar, en) => language === "en" ? en : ar;
+      tx("عنوان محلي", "Local title");
+    `);
+    const reviews = path.join(root, "overrides.json");
+    fs.writeFileSync(reviews, "[]");
+    const run = () => spawnSync(process.execPath, [coverageScript, reviews], { cwd: root, encoding: "utf8" });
+    expect(run().status).toBe(0);
+    fs.appendFileSync(path.join(sourceRoot, "page.ts"), '\ntranslate("عنوان محلي");');
+    const uncovered = run();
+    expect(uncovered.status).toBe(1);
+    expect(uncovered.stdout).toContain("Missing English entries: 1");
+    fs.writeFileSync(path.join(sourceRoot, "page.ts"), 'const tx = (ar,en) => ar; tx("عنوان محلي", "Local title");');
+    expect(run().status).toBe(1);
+  });
 });

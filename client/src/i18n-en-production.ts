@@ -16,8 +16,6 @@ const productionEnglish: Record<string, string> = {
   "[RawInventoryPage.retry] إعادة المحاولة": "Retry",
   "[RawInventoryPage.raw] صالة الخام": "Raw materials",
   "[RawInventoryPage.raw-materials] صالة الخام": "Raw materials",
-  "[ReceiptVoucherModal.save] حفظ سند الاستلام": "Save receipt voucher",
-  "[receipt-print.كيلو] كيلو": "kg",
   "[receipt-print.الصنف] الصنف": "Item",
   "تخصيص لوحة الإنتاج للدور": "Role production navigation",
   "نوع التنقّل": "Navigation type",

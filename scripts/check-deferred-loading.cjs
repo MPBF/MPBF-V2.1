@@ -45,6 +45,8 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
     totals: { requested_kg: "100.00", planned_kg: "105.00", production_order_count: 1, by_status: {} },
     actual_production: { available: false, message: "" }, public_print_path: publicPath };
   const serveInterface = process.argv.includes("--serve-interface");
+  const liveLanguageAudit = process.argv.includes("--live-language");
+  const forbiddenWrites = [], languageWrites = [];
   const interfaceAudit = serveInterface || process.argv.includes("--arabic-interface") || process.argv.includes("--interface-flows");
   const interfaceFixture = interfaceAudit
     ? require("./lib/arabic-interface-fixture.cjs")({ customer, product, order, employee })
@@ -82,6 +84,28 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
       }
       if (url.pathname.startsWith("/api/")) {
         apiRequests.push(url.pathname);
+        if (liveLanguageAudit) {
+          if (url.pathname === "/api/me/language" && request.method === "PUT") {
+            let raw = "";
+            for await (const chunk of request) raw += chunk;
+            language = JSON.parse(raw).preferred_language;
+            assert.ok(["ar", "en"].includes(language));
+            languageWrites.push(language);
+            response.writeHead(200, { "Content-Type": "application/json" });
+            response.end(JSON.stringify({ preferred_language: language })); return;
+          }
+          // Reject before any other fixture handler can simulate a business write.
+          if (request.method !== "GET") {
+            forbiddenWrites.push(`${request.method} ${url.pathname}`);
+            response.writeHead(405, { "Content-Type": "application/json" });
+            response.end(JSON.stringify({ message: "Business writes forbidden" })); return;
+          }
+          const result = require("./lib/live-language-fixture.cjs")({ url, customer, product, employee, order });
+          if (result !== undefined) {
+            response.writeHead(200, { "Content-Type": "application/json" });
+            response.end(JSON.stringify(result)); return;
+          }
+        }
         if (interfaceFixture) {
           let raw = "";
           for await (const chunk of request) raw += chunk;
@@ -258,6 +282,18 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
       return evaluate("window.__observedLoadingText");
     };
     const open = async route => { assets.length = 0; await send("Page.navigate", { url: origin + route }); };
+    if (liveLanguageAudit) {
+      signedIn = true;
+      await require("./lib/live-language-browser.cjs")({
+        open, wait, evaluate, send, check,
+        setLanguage: value => { language = value; },
+      });
+      check("Live language: no business submissions", forbiddenWrites, []);
+      check("Live language: both switch directions exercised", [...new Set(languageWrites)].sort(), ["ar", "en"]);
+      check("Live language: no fixture or browser errors", errors, []);
+      console.log(`Verified ${checks} live-language checks using isolated data only.`);
+      return;
+    }
     if (interfaceAudit) {
       signedIn = true;
       await require("./lib/arabic-interface-browser.cjs")({
@@ -545,6 +581,7 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
         await wait("document.body.innerText.includes('No mixes have been recorded yet.') && document.body.innerText.includes('There are no raw materials in the catalog.')");
         check("English mixing empty materials", (await body()).includes("There are no raw materials in the catalog."));
         check("English mixing empty machines", (await body()).includes("No film machines are available."));
+        check("English mixing preserves the local Save action", await evaluate("[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='Save')"));
         await englishOnly("English mixing empty state has no Arabic");
         productionFailure = true;
         await open("/production/mixing");
@@ -578,6 +615,8 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
         await click("[data-receipt-launcher]");
         await wait("!!document.querySelector('[role=dialog]')");
         check("English receipt dialog quantity label", (await body()).includes("Quantity to receive (kg)"));
+        check("English receipt uses the current local Save copy", await evaluate("document.querySelector('[data-receipt-voucher] button[type=submit]').textContent.trim()"), "Save");
+        check("English receipt local receiver heading does not become Received", (await body()).includes("Receiver"));
         check("English receipt accepts kg without unit or factor controls",await evaluate("!!document.querySelector('[data-receipt-quantity]')&&!document.querySelector('[data-receipt-unit],[data-receipt-factor],[data-receipt-method]')"));
         await englishOnly("English receipt dialog has no Arabic");
         await evaluate("document.querySelector('[role=dialog] form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");

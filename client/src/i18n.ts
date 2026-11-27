@@ -15,6 +15,7 @@ void i18n.use(initReactI18next).init({
   lng: "ar",
   fallbackLng: "ar",
   keySeparator: false,
+  nsSeparator: false,
   interpolation: { escapeValue: false },
   returnNull: false,
 });
@@ -22,13 +23,20 @@ void i18n.use(initReactI18next).init({
 export default i18n;
 
 export function translate(source: string, values?: Record<string, unknown>): string {
+  // The static audit still fails on missing keys. At runtime an unknown key
+  // must not turn English UI copy back into Arabic. Inspect the template, not
+  // its interpolated business data (e.g. an Arabic shift or employee name).
+  const template = i18n.getResource("en", "translation", source) ?? values?.defaultValue ?? source;
+  if (i18n.language === "en" && typeof template === "string" && /\p{Script=Arabic}/u.test(template)) {
+    return "Translation unavailable";
+  }
   return i18n.t(source, values) as string;
 }
 
 export function translateError(message: unknown): string {
   const source = typeof message === "string" && message.trim() ? message : "تعذر تنفيذ الطلب";
-  const translated = translate(source);
-  if (i18n.language === "en" && /[\u0600-\u06ff]/.test(translated) && translated === source) {
+  const translated = i18n.t(source) as string;
+  if (i18n.language === "en" && /\p{Script=Arabic}/u.test(translated)) {
     return "Request failed. Please check the details and try again.";
   }
   return translated;

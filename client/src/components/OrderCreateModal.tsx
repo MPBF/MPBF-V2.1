@@ -1,4 +1,4 @@
-import { localizedName, translate, translateError } from "../i18n";
+import i18n, { localizedName, translate, translateError } from "../i18n";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { AlertCircle, Boxes, Check, ClipboardList, LoaderCircle, Plus, Trash2, X } from "lucide-react";
 import "../styles/form-primitives.css";
@@ -150,7 +150,7 @@ function CustomerSearchSelect({ customers, selectedId, onSelect, disabled, onCre
 
   useEffect(() => {
     if (selected) setQuery(customerLabel(selected));
-  }, [selected?.id]);
+  }, [selected?.id, i18n.language]);
 
   const choose = (customer: Row) => {
     onSelect(String(customer.id));
@@ -419,16 +419,16 @@ export default function OrderCreateModal({ editId, onClose, onSaved }: { editId?
     if (detailsLoading || detailsError) return;
     const normalizedLines = lines.map((line) => ({ ...line, quantityKg: normalizeDigits(line.quantityKg) }));
     if (!selectedCustomer) {
-      setError(translate("يرجى اختيار العميل."));
+      setError("يرجى اختيار العميل.");
       return;
     }
     const normalizedDeliveryDays = validDeliveryDays(deliveryDays);
     if (normalizedDeliveryDays === null) {
-      setError(translate("أدخل مدة تسليم صحيحة من يوم واحد إلى 3650 يوماً."));
+      setError("أدخل مدة تسليم صحيحة من يوم واحد إلى 3650 يوماً.");
       return;
     }
     if (normalizedLines.length < 1) {
-      setError(translate("أضف منتجاً واحداً على الأقل إلى الطلب."));
+      setError("أضف منتجاً واحداً على الأقل إلى الطلب.");
       return;
     }
     for (let index = 0; index < normalizedLines.length; index += 1) {
@@ -500,7 +500,7 @@ export default function OrderCreateModal({ editId, onClose, onSaved }: { editId?
         </header>
 
         <form className="order-create-form" noValidate onSubmit={submit}>
-          {error && <Alert>{error}</Alert>}
+          {error && <Alert>{translateError(error)}</Alert>}
           {detailsLoading && <div className="order-options-state" role="status">{translate("جارٍ تحميل بنود الطلب…")}</div>}
           {detailsError && <Alert>{translate("تعذر تحميل بنود الطلب:")}{" "}{detailsError} <button type="button" onClick={() => setDetailsRetry((value) => value + 1)}>{translate("إعادة المحاولة")}</button></Alert>}
           {baseOptionErrors.length > 0 && (
