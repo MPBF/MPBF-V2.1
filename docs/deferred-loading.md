@@ -98,6 +98,30 @@ initial network isolation, lazy loading feedback, real XLSX downloads and
 values, PDF export, attendance print HTML, private/public order printing,
 read-only/forbidden print permissions, and chunk-failure recovery.
 
+### Switching language while editing
+
+```sh
+npm run test:live-language
+# With an up-to-date production build:
+node scripts/check-deferred-loading.cjs --live-language
+```
+
+This focused suite reuses the same disposable server and Chromium driver.
+Starting in each language, it switches to the other language and back while
+customer and order create/edit forms, the finished-goods receipt, and single
+and bulk attendance correction dialogs remain open. It checks actual headings,
+labels, existing validation messages, accessible labels and computed direction.
+Document and dialog identity checks reject page reloads or remounts. Snapshots
+preserve input values, selected options and checkboxes; localized combobox names
+are checked separately along with the selected product ID.
+
+All data is synthetic. The server rejects every non-GET API request before any
+business fixture handler, except `/api/me/language`, which only changes the
+in-memory actor preference. Invalid customer/order/receipt drafts exercise
+client-side validation without sending them; attendance drafts exercise inline
+validation and disabled-save behavior. No application server, database,
+credentials or external providers are used.
+
 Existing browser regression suites also passed against the running development
 workflow, with every application API intercepted:
 
