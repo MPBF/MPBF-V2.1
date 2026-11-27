@@ -26,6 +26,7 @@ function objectProperty(object, name) {
 
 /** Inspect the actual init resource expression without executing browser code. */
 export function auditEnglish(sourceRoot, reviewedOverrides = []) {
+  sourceRoot = path.resolve(sourceRoot);
   const errors = [];
   const conflicts = [];
   const dictionaries = [];

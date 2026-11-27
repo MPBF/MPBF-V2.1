@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "@jest/globals";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 
 import i18n, { localizedName, normalizeLanguage, translate, translateError } from "../client/src/i18n";
 import { rollLabelPreviewCopy } from "../client/src/pages/production/roll-label-document";
@@ -27,9 +28,14 @@ describe("interface localization", () => {
     await i18n.changeLanguage("ar");
   });
 
-  it("translates known interface keys and falls back to Arabic", async () => {
+  it("translates known interface keys without leaking unknown Arabic into English", async () => {
     await i18n.changeLanguage("en");
     expect(translate("لوحة الإدارة")).toBe("Admin dashboard");
+    expect(translate("عبارة غير مترجمة")).toBe("Translation unavailable");
+    expect(translate("التاريخ:")).toBe("Date:");
+    expect(translate("الكمية المطلوبة")).toBe("Required quantity");
+    expect(translate("رقم أمر الإنتاج")).toBe("Production order number");
+    await i18n.changeLanguage("ar");
     expect(translate("عبارة غير مترجمة")).toBe("عبارة غير مترجمة");
   });
 
@@ -42,6 +48,18 @@ describe("interface localization", () => {
     expect(localizedName("اسم عربي", "  English name  ")).toBe("English name");
     await i18n.changeLanguage("ar");
     expect(localizedName("اسم عربي", "English name")).toBe("اسم عربي");
+  });
+
+  it("preserves Arabic business data in valid English templates, including destructive confirmations", async () => {
+    await i18n.changeLanguage("en");
+    expect(translate("حذف وردية {{name}}؟", { name: "الوردية الليلية" }))
+      .toBe("Delete shift الوردية الليلية?");
+    expect(translate("مساحة الموظف · {{name}}", { name: "اسم الموظف" }))
+      .toBe("Employee workspace · اسم الموظف");
+    expect(translate("تحديد {{employee}} بتاريخ {{date}}", {
+      employee: "اسم الموظف", date: "2026-11-27", defaultValue: "Select {{employee}} on {{date}}",
+    })).toBe("Select اسم الموظف on 2026-11-27");
+    expect(translate("عبارة غير مترجمة", { name: "اسم الموظف" })).toBe("Translation unavailable");
   });
 
   it("uses a readable English fallback for unrecognized Arabic API errors", async () => {
@@ -93,8 +111,37 @@ describe("interface localization", () => {
     const english = rollLabelPreviewCopy("en");
     await i18n.changeLanguage("en");
     for (const key of Object.keys(arabic) as (keyof typeof arabic)[]) {
-      if (key !== "direction") expect(translate(arabic[key])).toBe(english[key]);
+      if (key === "direction") continue;
+      expect(english[key]).not.toMatch(/\p{Script=Arabic}/u);
+      if (Object.hasOwn(dictionaryAudit.effective, arabic[key])) {
+        expect(translate(arabic[key])).toBe(english[key]);
+      } else {
+        // Colocated copy is read directly by the print renderer, not translate().
+        // It must not be duplicated into the login dictionary to pass this test.
+        expect(translate(arabic[key])).toBe("Translation unavailable");
+      }
     }
+  });
+
+  it("the attendance screen uses its actual local copy, not a shadowed defaultValue", async () => {
+    const source = ts.createSourceFile("HumanResourcesOperations.tsx",
+      fs.readFileSync("client/src/pages/HumanResourcesOperations.tsx", "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    let declaration = "";
+    const visit = (node: ts.Node) => {
+      if (ts.isVariableDeclaration(node) && node.name.getText(source) === "auditTranslate") declaration = node.getText(source);
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    expect(declaration).not.toBe("");
+    const js = ts.transpileModule(`const ${declaration};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const screenTranslate = new Function("i18n", "translate", `${js}; return auditTranslate;`)(i18n, translate);
+    await i18n.changeLanguage("en");
+    expect(translate("الحضور")).toBe("Attendance");
+    expect(screenTranslate("الحضور", "Check-in")).toBe("Check-in");
+    expect(screenTranslate("استراحة", "Break start")).toBe("Break start");
+    expect(screenTranslate("تم تصحيح {{count}} سجلًا.", "Corrected {{count}} records.", { count: 3 })).toBe("Corrected 3 records.");
+    await i18n.changeLanguage("ar");
+    expect(screenTranslate("الحضور", "Check-in")).toBe("الحضور");
   });
 
   it("translates indirect configuration, validation, and unit labels", async () => {

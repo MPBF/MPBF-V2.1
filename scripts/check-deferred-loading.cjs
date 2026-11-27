@@ -545,6 +545,7 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
         await wait("document.body.innerText.includes('No mixes have been recorded yet.') && document.body.innerText.includes('There are no raw materials in the catalog.')");
         check("English mixing empty materials", (await body()).includes("There are no raw materials in the catalog."));
         check("English mixing empty machines", (await body()).includes("No film machines are available."));
+        check("English mixing preserves the local Save action", await evaluate("[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='Save')"));
         await englishOnly("English mixing empty state has no Arabic");
         productionFailure = true;
         await open("/production/mixing");
@@ -578,6 +579,8 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
         await click("[data-receipt-launcher]");
         await wait("!!document.querySelector('[role=dialog]')");
         check("English receipt dialog quantity label", (await body()).includes("Quantity to receive (kg)"));
+        check("English receipt uses the current local Save copy", await evaluate("document.querySelector('[data-receipt-voucher] button[type=submit]').textContent.trim()"), "Save");
+        check("English receipt local receiver heading does not become Received", (await body()).includes("Receiver"));
         check("English receipt accepts kg without unit or factor controls",await evaluate("!!document.querySelector('[data-receipt-quantity]')&&!document.querySelector('[data-receipt-unit],[data-receipt-factor],[data-receipt-method]')"));
         await englishOnly("English receipt dialog has no Arabic");
         await evaluate("document.querySelector('[role=dialog] form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");
