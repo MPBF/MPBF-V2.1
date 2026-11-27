@@ -15,8 +15,24 @@ export const attendanceSettingsInput = z.object({
   start_template: z.number().int().positive().nullable(), end_template: z.number().int().positive().nullable(),
 }).strict();
 export async function readAttendanceSettings(db: Queryable, lock = false) {
-  const { rows } = await db.query(`SELECT * FROM notification_attendance_settings WHERE id=1${lock ? " FOR UPDATE" : ""}`);
-  if (!rows[0]) throw httpError(503, "طبّق ترحيل إعدادات الحضور أولًا", "Apply the attendance notification migration first");
+  let result: Awaited<ReturnType<Queryable["query"]>>;
+  try {
+    result = await db.query(`SELECT * FROM notification_attendance_settings WHERE id=1${lock ? " FOR UPDATE" : ""}`);
+  } catch (error) {
+    // Only undefined table/column errors indicate missing schema. Never repair
+    // it during a read or expose database driver details to the caller.
+    const code = (error as { code?: string } | null)?.code;
+    if (code === "42P01" || code === "42703") {
+      throw httpError(503,
+        "مخطط إعدادات إشعارات الحضور غير مكتمل؛ على مسؤول مخول التحقق من قاعدة البيانات المستهدفة ومراجعة الترحيل المعتمد قبل تطبيقه. لم تتغير حالة أتمتة الحضور",
+        "Attendance notification settings schema is incomplete; an authorized administrator must verify the target database and review the approved migration before applying it. Attendance automation state is unchanged");
+    }
+    throw error;
+  }
+  const { rows } = result;
+  if (!rows[0]) throw httpError(503,
+    "صف تهيئة إعدادات إشعارات الحضور مفقود؛ على مسؤول مخول التحقق من قاعدة البيانات المستهدفة ومراجعة خطة تهيئة بيانات معتمدة. لا يُنشأ الصف تلقائيًا ولم تتغير حالة أتمتة الحضور",
+    "Attendance notification settings initialization row is missing; an authorized administrator must verify the target database and review an approved data-initialization plan. The row is not created automatically and attendance automation state is unchanged");
   return rows[0];
 }
 export async function saveAttendanceSettings(db: Database, actor: number, raw: unknown) {
