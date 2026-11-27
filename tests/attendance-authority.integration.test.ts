@@ -9,7 +9,7 @@ import { attendanceBatchId, enqueueAttendanceCandidate, shiftBounds, type Attend
 import { applyAttendanceAuthority, attendanceOccurrenceKey, callAttendanceAuthority, requestAttendanceAuthority,
   type AttendanceAuthorityCall, type AttendanceAuthorityInput } from "../server/notifications/attendance-authority";
 import { dispatchOne } from "../server/notifications/delivery";
-import { enqueueMessages } from "../server/notifications/service";
+import { enqueueMessages, previewMessage } from "../server/notifications/service";
 import { GraphError, type GraphCall } from "../server/notifications/provider";
 
 const socket = process.env.NOTIFICATIONS_TEST_SOCKET;
@@ -48,6 +48,11 @@ const asDb = (pool: Pool) => pool as unknown as Database;
   const primary = (value: string) => production.query(
     "UPDATE notification_attendance_authority SET primary_environment=$1,updated_at=clock_timestamp() WHERE id=1",[value]);
   const count = async (pool: Pool,table: string) => (await pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n;
+  const queueManual = async (pool: Pool) => {
+    const payload = {template_id:1,user_ids:[2],parameters:["Worker","2026-11-12","19:00"],category:"attendance" as const};
+    const preview = await previewMessage(asDb(pool),payload,false,{id:1,permissions:["admin"]});
+    return enqueueMessages(asDb(pool),1,randomUUID(),{...payload,preview_token:preview.preview_token},["admin"]);
+  };
   const input = (action: AttendanceAuthorityInput["action"] = "reserve"): AttendanceAuthorityInput => ({
     action,waba_id:"123",phone_number_id:"456",
     occurrence_key:attendanceOccurrenceKey({phone_number_id:"456"},"0551234567",candidate),
@@ -251,9 +256,7 @@ const asDb = (pool: Pool) => pool as unknown as Database;
   });
   it("permits manually confirmed attendance-category messages even during authority failure",async () => {
     await primary("development"); await queue(development);
-    const payload = {template_id:1,user_ids:[2],parameters:["Worker","2026-11-12","19:00"],category:"attendance" as const};
-    // enqueueMessages is the confirmed-send service, not the automation scheduler.
-    await enqueueMessages(asDb(development),1,randomUUID(),payload);
+    await queueManual(development);
     offline = true;
     await send(development);
     expect(graph).toHaveBeenCalledTimes(1);
@@ -264,8 +267,7 @@ const asDb = (pool: Pool) => pool as unknown as Database;
     await production.query("ALTER TABLE notification_attendance_claims RENAME TO fixture_hidden_claims");
     try {
       await expect(queue()).rejects.toMatchObject({status:503});
-      await enqueueMessages(asDb(production),1,randomUUID(),{template_id:1,user_ids:[2],
-        parameters:["Worker","2026-11-12","19:00"],category:"attendance"});
+      await queueManual(production);
       await send();
       expect(graph).toHaveBeenCalledTimes(1);
     } finally { await production.query("ALTER TABLE fixture_hidden_claims RENAME TO notification_attendance_claims"); }

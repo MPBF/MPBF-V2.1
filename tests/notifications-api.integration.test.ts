@@ -593,9 +593,18 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
       return request("/api/notifications/webhook", "POST", body, [], { "x-hub-signature-256": signature });
     };
     expect((await webhook("delivered", false)).status).toBe(403);
+    expect((await webhook("sent")).status).toBe(200);
+    expect((await pool.query("SELECT status FROM notification_messages")).rows[0].status).toBe("sent");
+    expect((await webhook("failed")).status).toBe(200);
+    expect((await pool.query("SELECT status FROM notification_messages")).rows[0].status).toBe("failed");
+    expect((await webhook("delivered")).status).toBe(200);
+    expect((await pool.query("SELECT status FROM notification_messages")).rows[0].status).toBe("delivered");
+    await webhook("sent"); await webhook("failed");
+    expect((await pool.query("SELECT status FROM notification_messages")).rows[0].status).toBe("delivered");
     expect((await webhook("read")).status).toBe(200);
     await webhook("sent"); await webhook("failed"); await webhook("read");
     expect((await pool.query("SELECT status FROM notification_messages")).rows[0].status).toBe("read");
+    expect((await pool.query("SELECT count(*)::int AS count FROM notification_delivery_events")).rows[0].count).toBe(4);
     expect(graph).toHaveBeenCalledTimes(1);
   });
   it("never retries unknown network outcomes, but allows explicit retry of rejected sends", async () => {
@@ -613,6 +622,44 @@ const requestBody = () => ({ request_id: randomUUID(), template_id: 1, user_ids:
     await dispatchOne(db, graph);
     const failed = (await pool.query("SELECT id FROM notification_messages WHERE status='failed'")).rows[0];
     expect((await request(`/api/notifications/messages/${failed.id}/retry`, "POST", {})).status).toBe(200);
+  });
+  it.each(["190", "132001"])("records definitive provider rejection %s without automatically resending", async code => {
+    await ready();
+    await queueFixture();
+    graph.mockRejectedValue(new GraphError(code, true));
+    await dispatchOne(db, graph);
+    expect((await pool.query("SELECT status,error_code,retryable FROM notification_messages")).rows[0])
+      .toMatchObject({ status: "failed", error_code: code, retryable: true });
+    await dispatchOne(db, graph);
+    expect(graph).toHaveBeenCalledTimes(1);
+  });
+  it("does not resend when the database loses the acknowledgement after Meta acceptance", async () => {
+    await ready();
+    await queueFixture();
+    graph.mockResolvedValue({ messages: [{ id: "wamid.accepted.before-db-failure" }] });
+    const failingDb: Database = {
+      query: db.query.bind(db),
+      connect: async () => {
+        const client = await db.connect();
+        return {
+          query: async (text, values) => {
+            if (text.includes("SET provider_id=$2,status='accepted'"))
+              throw new Error("Synthetic database failure after provider acceptance");
+            return client.query(text, values);
+          },
+          release: () => client.release(),
+        };
+      },
+    };
+    await expect(dispatchOne(failingDb, graph)).rejects.toThrow("Synthetic database failure");
+    expect((await pool.query("SELECT status,attempts,provider_id FROM notification_messages")).rows[0])
+      .toMatchObject({ status: "sending", attempts: 1, provider_id: null });
+    await pool.query("UPDATE notification_messages SET attempt_started_at=clock_timestamp()-interval '6 minutes'");
+    await dispatchOne(db, graph);
+    const row = (await pool.query("SELECT id,status,error_code,retryable FROM notification_messages")).rows[0];
+    expect(row).toMatchObject({ status: "unknown", error_code: "INTERRUPTED_OUTCOME_UNKNOWN", retryable: false });
+    expect((await request(`/api/notifications/messages/${row.id}/retry`, "POST", {})).status).toBe(409);
+    expect(graph).toHaveBeenCalledTimes(1);
   });
   it("rechecks consent at dispatch and supports cancellation without provider calls", async () => {
     await ready();
