@@ -3,7 +3,7 @@
   --theme-order-create-header-surface: #183f3a;
   --theme-order-create-header-text: #fbfcf8;
   --ink: #182a2c;
-  --muted: #647779;
+  --muted: #5d7173;
   --paper: #f4f7f4;
   --panel: #ffffff;
   --line: #d9e3df;
@@ -24,7 +24,7 @@
   --theme-customer-modal-customer-modal-alert-text: #785c2d;
   --theme-customer-product-modal-cp-backdrop-surface: rgba(12,39,37,.58);
   --theme-customer-product-modal-cp-modal-cp-ink: #183a38;
-  --theme-customer-product-modal-cp-modal-cp-muted: #718681;
+  --theme-customer-product-modal-cp-modal-cp-muted: #5b726c;
   --theme-customer-product-modal-cp-modal-cp-line: #dbe6df;
   --theme-customer-product-modal-cp-modal-cp-tint: #f2f7f2;
   --theme-customer-product-modal-cp-modal-surface: #fbfcf8;
@@ -792,7 +792,7 @@
   --theme-roll-labels-roll-label-error-surface: #fff1e9;
   --theme-roll-labels-roll-label-error-text: #8e442e;
   --theme-user-dashboard-self-page-self-ink: #182a2c;
-  --theme-user-dashboard-self-page-self-muted: #647779;
+  --theme-user-dashboard-self-page-self-muted: #5d7173;
   --theme-user-dashboard-self-page-self-line: #d9e3df;
   --theme-user-dashboard-self-page-self-paper: #f4f7f4;
   --theme-user-dashboard-self-page-self-teal: #0b7770;
