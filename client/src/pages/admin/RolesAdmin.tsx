@@ -6,6 +6,7 @@ import { api, can, list, type Row } from "../../lib/app-api";
 import { finishedGoodsPermissionGroup, finishedGoodsPermissionDescriptions } from "../../lib/finished-goods-permissions";
 import { createLatestRequestGate } from "../../lib/listing";
 import { useDialogReturnFocus } from "../../lib/use-dialog-return-focus";
+import "./RolesAdmin.css";
 
 const permissionGroups = [
   { label: "النظام والإدارة", items: [["admin","مدير النظام"],["manage_users","إدارة المستخدمين"],["manage_roles","إدارة الأدوار والصلاحيات"],["manage_sections","إدارة الأقسام"],["manage_settings","إدارة الإعدادات"],["manage_definitions","إدارة التعريفات"],["view_system_health","صحة النظام"],["view_system_monitoring","مراقبة النظام"]] },

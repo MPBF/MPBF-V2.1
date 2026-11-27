@@ -116,7 +116,7 @@
 }
 .customer-delivery-amount small {
   color: var(--theme-warehouse-cards-production-warehouse-order-card-header-small-text);
-  font: 600 8px sans-serif;
+  font: 600 11px var(--font-ui);
 }
 .customer-delivery-details {
   display: grid;

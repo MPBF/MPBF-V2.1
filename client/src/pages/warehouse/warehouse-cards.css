@@ -277,7 +277,7 @@
 }
 .production .warehouse-order-metrics strong small {
   color: var(--theme-warehouse-cards-production-warehouse-order-metrics-strong-small-text);
-  font: 600 9px sans-serif;
+  font: 600 11px var(--font-ui);
 }
 .production .warehouse-order-metrics .remaining strong {
   color: var(--theme-warehouse-cards-production-warehouse-order-metrics-remaining-strong-text);
@@ -336,7 +336,7 @@
 }
 .raw-ops .raw-stock-quantity span {
   color: var(--theme-warehouse-cards-production-warehouse-order-card-header-small-text);
-  font: 650 11px sans-serif;
+  font: 650 11px var(--font-ui);
 }
 .raw-ops .raw-stock-quantity.negative {
   color: var(--theme-warehouse-cards-raw-ops-raw-stock-quantity-negative-text);

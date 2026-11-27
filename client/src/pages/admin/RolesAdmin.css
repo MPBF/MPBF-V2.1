@@ -1,0 +1,21 @@
+/* Role-editor-only presentation stays out of the initial login stylesheet. */
+.role-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; }
+.role-card { background:var(--panel); border:1px solid var(--line); padding:16px; display:flex; gap:12px; align-items:flex-start; box-shadow:var(--shadow); }
+.role-icon { color:var(--teal); background:var(--theme-app-role-icon-surface); padding:10px; border-radius:7px; }
+.role-card-main { flex:1; min-width:0; }
+.role-count { display:inline-block; margin-top:9px; padding:4px 7px; background:var(--theme-app-role-count-surface); color:var(--muted); font-size:11px; }
+.permission-group { border:1px solid var(--line); background:var(--theme-app-search-surface); }
+.permission-group-head { padding:11px 13px; display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--line); }
+.permission-group-head span { color:var(--muted); font:11px "IBM Plex Mono",monospace; margin-inline-start:auto; direction:ltr; }
+.permission-group-description { margin:12px 13px 0; color:var(--muted); font-size:12px; line-height:1.7; }
+.permission small { display:block; margin-top:5px; color:var(--muted); font-size:11px; line-height:1.6; }
+.unknown-permissions { border-top:1px dashed var(--line); padding-top:12px; display:grid; gap:8px; color:var(--muted); font-size:12px; }
+.unknown-permissions div { display:flex; flex-wrap:wrap; gap:6px; }
+.permission-summary { margin:0 22px 16px; padding:12px 14px; background:var(--theme-app-admin-intro-surface); color:var(--teal-deep); display:flex; align-items:center; gap:7px; }
+.permission-summary span { color:var(--muted); font-size:11px; margin-inline-start:auto; }
+/* Repeat the original mobile overrides after lazy base rules, preserving the cascade. */
+@media(max-width:700px) {
+  .role-cards { grid-template-columns:1fr; }
+  .permission-summary { align-items:flex-start; flex-wrap:wrap; margin-inline:16px; }
+  .permission-summary span { width:100%; margin-inline-start:0; }
+}

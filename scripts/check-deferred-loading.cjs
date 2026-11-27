@@ -44,6 +44,11 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
     production_orders: [{ id: 8, quantity_kg: "100.00", final_quantity_kg: "105.00", product }],
     totals: { requested_kg: "100.00", planned_kg: "105.00", production_order_count: 1, by_status: {} },
     actual_production: { available: false, message: "" }, public_print_path: publicPath };
+  const serveInterface = process.argv.includes("--serve-interface");
+  const interfaceAudit = serveInterface || process.argv.includes("--arabic-interface") || process.argv.includes("--interface-flows");
+  const interfaceFixture = interfaceAudit
+    ? require("./lib/arabic-interface-fixture.cjs")({ customer, product, order, employee })
+    : null;
   const state = { orders: [], rolls: [], machines: [], queues: [], locations: [], inventory: [], movements: [], receipts: [] };
   let productionFailure = false;
   const mixingState = { materials: [], machines: [], latest_mixes: [], records: [], next_before: null, raw_vouchers: [] };
@@ -62,6 +67,12 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
   const server = http.createServer(async (request, response) => {
     try {
       const url = new URL(request.url, "http://fixture.test");
+      if (serveInterface && url.pathname === "/__fixture/actor") {
+        language = url.searchParams.get("language") === "en" ? "en" : "ar";
+        permissions = url.searchParams.has("permissions") ? url.searchParams.get("permissions").split(",") : ["admin"];
+        signedIn = url.searchParams.get("signedIn") !== "false";
+        response.writeHead(303, { Location: "/customers" }); response.end(); return;
+      }
       if (url.pathname === "/fixture-receipt") {
         response.writeHead(200, { "Content-Type": "text/html" });
         const lang = (url.searchParams.get("language") ?? url.searchParams.get("lang")) === "ar" ? "ar" : "en";
@@ -71,6 +82,15 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
       }
       if (url.pathname.startsWith("/api/")) {
         apiRequests.push(url.pathname);
+        if (interfaceFixture) {
+          let raw = "";
+          for await (const chunk of request) raw += chunk;
+          const result = interfaceFixture.respond(url, request.method, raw ? JSON.parse(raw) : null);
+          if (result) {
+            response.writeHead(result.status ?? 200, { "Content-Type": "application/json" });
+            response.end(JSON.stringify(result.data)); return;
+          }
+        }
         assert.equal(request.method, "GET", "No business writes permitted in this fixture");
         let data = [], status = 200;
         if (url.pathname === "/api/me") {
@@ -146,7 +166,7 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
         response.end(JSON.stringify(data));
         return;
       }
-      const file = url.pathname.startsWith("/assets/") ? path.join(root, url.pathname) : path.join(root, "index.html");
+      const file = /^\/(?:assets|fonts)\//.test(url.pathname) ? path.join(root, url.pathname) : path.join(root, "index.html");
       assert.ok(file.startsWith(root + path.sep));
       if (url.pathname.startsWith("/assets/")) {
         assets.push(url.pathname);
@@ -159,7 +179,7 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
         // Make the loading state observable on first navigation.
         if (/(?:HumanResources|UsersAdmin|RolesAdmin|SettingsAdmin)-.*\.js$/.test(url.pathname)) await new Promise(resolve => setTimeout(resolve, 350));
       }
-      const type = file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html";
+      const type = file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : file.endsWith(".woff2") ? "font/woff2" : "text/html";
       const body = await fs.readFile(file);
       response.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" });
       response.end(body);
@@ -174,6 +194,13 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
     assert.deepEqual(actual, expected, name); console.log(`PASS ${name}`); checks++;
   };
   try {
+    if (serveInterface) {
+      signedIn = true;
+      await new Promise(resolve => server.listen(6001, "0.0.0.0", resolve));
+      console.log("Isolated interface fixture ready on port 6001; no application database or providers connected.");
+      await new Promise(() => {});
+      return;
+    }
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
     chrome = spawn(process.env.CHROMIUM_PATH || execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(),
@@ -194,12 +221,14 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
       const id = ++serial; pending.set(id, { resolve, reject });
       ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
+    const nativeDialogs = [];
     ws.on("message", raw => {
       const event = JSON.parse(String(raw));
       if (event.id) {
         const entry = pending.get(event.id);
         if (entry) { pending.delete(event.id); event.error ? entry.reject(Error(event.error.message)) : entry.resolve(event.result); }
-      } else if (event.method === "Runtime.exceptionThrown") errors.push(event.params.exceptionDetails.exception?.description || event.params.exceptionDetails.text);
+      } else if (event.method === "Page.javascriptDialogOpening") nativeDialogs.push(event.params);
+      else if (event.method === "Runtime.exceptionThrown") errors.push(event.params.exceptionDetails.exception?.description || event.params.exceptionDetails.text);
     });
     const target = await send("Target.createTarget", { url: "about:blank" }, null);
     session = (await send("Target.attachToTarget", { targetId: target.targetId, flatten: true }, null)).sessionId;
@@ -229,6 +258,19 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
       return evaluate("window.__observedLoadingText");
     };
     const open = async route => { assets.length = 0; await send("Page.navigate", { url: origin + route }); };
+    if (interfaceAudit) {
+      signedIn = true;
+      await require("./lib/arabic-interface-browser.cjs")({
+        open, wait, evaluate, send, check, fixture: interfaceFixture, errors, apiRequests, nativeDialogs,
+        setActor: (actor = {}) => {
+          language = actor.language ?? "ar"; permissions = actor.permissions ?? ["admin"];
+          signedIn = actor.signedIn ?? true; productionBinding = actor.productionBinding;
+        },
+      });
+      check("No interface fixture runtime errors", errors, []);
+      console.log(`Verified ${checks} Arabic interface checks using isolated data only.`);
+      return;
+    }
     if (process.argv.includes("--theme-colors")) {
       signedIn = true;
       permissions = ["admin"];
