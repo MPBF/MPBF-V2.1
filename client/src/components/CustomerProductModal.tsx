@@ -1,8 +1,9 @@
 import { localizedName, translate, translateError } from "../i18n";
 import { AlertCircle, Check, ChevronDown, CircleHelp, FileImage, LoaderCircle, Package, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type SyntheticEvent, type KeyboardEvent } from "react";
+import { analyticsFailure, trackEvent } from "../lib/analytics";
 
-import { PRINTING_CYLINDERS, customerProductFacingNotice, deriveCustomerProductFields, isManualCuttingProduct, punchingOptions, type ProductInput } from "../../../shared/customer-product-fields";
+import { PRINTING_CYLINDERS, customerProductFacingNotice, defaultPunching, deriveCustomerProductFields, isManualCuttingProduct, punchingOptions, type ProductInput } from "../../../shared/customer-product-fields";
 
 import { buildCustomerProductDirtyPayload, buildCustomerProductPayload, customerProductSourcesChanged, initializeCustomerProductForm, validateCustomerProductForm } from "./customer-product-form";
 import { CustomerPicker, ProductValueSelect, PRODUCT_SELECT_VALUES, unitWeightLabel } from "./customer-product-controls";
@@ -87,6 +88,11 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
   const restoreCustomerFocus = useRef(false);
   const warningRef = useRef<HTMLDivElement>(null);
   const titleId = "customer-product-title";
+  const analyticsOpened = useRef(false);
+  useEffect(() => {
+    if (!analyticsOpened.current) trackEvent("customer_product", { stage: "opened", mode: row.id ? "edit" : "create" });
+    analyticsOpened.current = true;
+  }, [row.id]);
 
   useEffect(() => {
     live.current = true;
@@ -139,6 +145,8 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
 
   const category = options.categories.find((c) => String(c.id) === String(form.category_id));
   const categoryName = [category?.name_ar, category?.name].filter(Boolean).join(" ");
+  const availablePunching = punchingOptions(categoryName);
+  const excludedNoPunching = !availablePunching.includes("بدون") && (!form.punching || form.punching === "بدون");
   const computed = useMemo(() => deriveCustomerProductFields(form, categoryName, initialEditCut.current && !userCutChanged), [form, categoryName, userCutChanged]);
   const manualCut = isManualCuttingProduct(form, categoryName);
   const historicalPreview = Boolean(row.id) && !row.__clone_source_id;
@@ -182,23 +190,46 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
   };
   const changeCategory = (id: string) => {
     setUserCutChanged(true);
-    setForm((prev) => ({ ...prev, category_id: id, item_id: "", punching: "بدون" }));
+    const selectedCategory = options.categories.find((category) => String(category.id) === id);
+    setForm((prev) => ({ ...prev, category_id: id, item_id: "", punching: defaultPunching(selectedCategory ? name(selectedCategory) : "") }));
+  };
+  const changeFacing = (value: string) => {
+    setForm((prev) => ({ ...prev, right_facing: value, left_facing: value }));
   };
   const changeCylinder = (v: string) => { setUserCutChanged(true); set("printing_cylinder", v); };
   const onFile = (side: Side, event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
     const token = ++fileTokens.current[side];
+    const started = performance.now();
+    trackEvent("artwork_colors", { stage: "started", side });
     setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: "" } }));
-    if (!imageTypes.has(file.type)) { setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: translate("نوع الملف غير مدعوم. استخدم PNG أو JPEG أو GIF أو WebP أو BMP أو AVIF.") } })); event.target.value = ""; return; }
-    if (file.size > 5 * 1024 * 1024) { setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: translate("حجم الصورة يتجاوز 5 ميغابايت.") } })); event.target.value = ""; return; }
+    if (!imageTypes.has(file.type)) { trackEvent("artwork_colors", { stage: "result", side, outcome: "rejected", error_category: "validation" }); setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: translate("نوع الملف غير مدعوم. استخدم PNG أو JPEG أو GIF أو WebP أو BMP أو AVIF.") } })); event.target.value = ""; return; }
+    if (file.size > 5 * 1024 * 1024) { trackEvent("artwork_colors", { stage: "result", side, outcome: "rejected", error_category: "validation" }); setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: translate("حجم الصورة يتجاوز 5 ميغابايت.") } })); event.target.value = ""; return; }
     setImageStatus((prev) => ({ ...prev, [side]: { loading: true, error: "" } }));
     const reader = new FileReader();
-    reader.onerror = () => { if (live.current && fileTokens.current[side] === token) setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: translate("تعذر قراءة الملف. أعد المحاولة.") } })); };
-    reader.onload = () => {
+    reader.onerror = () => { if (live.current && fileTokens.current[side] === token) { trackEvent("artwork_colors", { stage: "result", side, outcome: "not_confirmed", error_category: "unknown", duration_ms: performance.now() - started }); setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: translate("تعذر قراءة الملف. أعد المحاولة.") } })); } };
+    reader.onload = async () => {
       if (!live.current || fileTokens.current[side] !== token || typeof reader.result !== "string") return;
-      set(idField(side), reader.result);
-      setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: "" } }));
+      const source = reader.result;
+      try {
+        const { preparePrintArtwork } = await import("../lib/print-color-extraction");
+        const { image, colors } = await preparePrintArtwork(source);
+        if (!live.current || fileTokens.current[side] !== token) return;
+        trackEvent("artwork_colors", { stage: "result", side, outcome: colors.length ? "succeeded" : "no_colors", color_count: colors.length, duration_ms: performance.now() - started });
+        const key = side === "front" ? "front_print_colors" : "back_print_colors";
+        setForm((prev) => ({ ...prev, [idField(side)]: image, [key]: colors }));
+        setImageStatus((prev) => ({ ...prev, [side]: {
+          loading: false,
+          error: colors.length ? "" : translate("لم تُكتشف ألوان طباعة واضحة. أضف الألوان يدويًا."),
+        } }));
+      } catch {
+        if (!live.current || fileTokens.current[side] !== token) return;
+        trackEvent("artwork_colors", { stage: "result", side, outcome: "not_confirmed", error_category: "unknown", duration_ms: performance.now() - started });
+        // Keep the old palette and artwork together on failure; don't silently
+        // attach a new image to unrelated ink colors.
+        setImageStatus((prev) => ({ ...prev, [side]: { loading: false, error: translate("تعذر تحليل ألوان الصورة. أعد المحاولة بصورة صالحة.") } }));
+      }
     };
     reader.readAsDataURL(file);
   };
@@ -221,24 +252,29 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
   const save = async (event: SyntheticEvent, confirmUnequalSides = false) => {
     event.preventDefault();
     if (saveLock.current) return;
+    const started = performance.now();
+    const context = { mode: row.id ? "edit" as const : "create" as const };
+    trackEvent("customer_product", { stage: "started", ...context });
+    const invalid = () => trackEvent("customer_product", { stage: "result", ...context, outcome: "rejected", error_category: "validation", duration_ms: performance.now() - started });
     setError("");
     setFacingWarning("");
-    if (loading || optionError) { setError(translate("حمّل خيارات النموذج بنجاح قبل الحفظ.")); return; }
+    if (loading || optionError) { invalid(); setError(translate("حمّل خيارات النموذج بنجاح قبل الحفظ.")); return; }
     const validation = validateCustomerProductForm(form, {
       customers: options.customers,
       items: options.items,
       categoryId: form.category_id,
       validateCuttingLength: manualCut || (initialEditCut.current && !userCutChanged),
     });
-    if (validation) { setError(translateError(validation)); return; }
-    if (!selectedCustomerValid) { setError(translate("اختر عميلاً صالحاً من القائمة.")); return; }
-    if (!itemValid) { setError(translate("الصنف المحفوظ لا يتبع التصنيف المحدد. اختر صنفاً متوافقاً أو امسح الصنف.")); return; }
-    if (imageStatus.front.loading || imageStatus.back.loading) { setError(translate("انتظر اكتمال قراءة الصور قبل الحفظ.")); return; }
+    if (validation) { invalid(); setError(translateError(validation)); return; }
+    if (!selectedCustomerValid) { invalid(); setError(translate("اختر عميلاً صالحاً من القائمة.")); return; }
+    if (!itemValid) { invalid(); setError(translate("الصنف المحفوظ لا يتبع التصنيف المحدد. اختر صنفاً متوافقاً أو امسح الصنف.")); return; }
+    if (imageStatus.front.loading || imageStatus.back.loading) { invalid(); setError(translate("انتظر اكتمال قراءة الصور قبل الحفظ.")); return; }
       const payload = buildCustomerProductPayload(form, {
       categoryName,
       preserveCuttingLength: initialEditCut.current && !userCutChanged,
     });
     if (payload.cutting_length_cm != null && (!Number.isInteger(payload.cutting_length_cm) || payload.cutting_length_cm <= 0)) {
+      invalid();
       setError(translate("طول القطع يجب أن يكون عدداً صحيحاً موجباً.")); return;
     }
     const facingNotice = customerProductFacingNotice(form);
@@ -247,6 +283,7 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
       return;
     }
     saveLock.current = true; setSaving(true);
+    let savedSuccessfully = false;
     try {
       const response = await fetch(`/api/customer-products${row.id ? `/${encodeURIComponent(String(row.id))}` : ""}`, {
         method: row.id ? "PUT" : "POST", credentials: "include",
@@ -256,7 +293,9 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
           : { ...payload, ...(row.__clone_source_id ? { clone_source_id: row.__clone_source_id } : {}) }),
       });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(translateError(body.message || "تعذر حفظ المنتج. تحقق من البيانات وحاول مجدداً."));
+      if (!response.ok) throw Object.assign(new Error(translateError(body.message || "تعذر حفظ المنتج. تحقق من البيانات وحاول مجدداً.")), { status: response.status });
+      savedSuccessfully = true;
+      trackEvent("customer_product", { stage: "result", ...context, outcome: "succeeded", duration_ms: performance.now() - started });
       if (onAddedToOrder) {
         const saved = body?.data ?? body;
         if (!saved || !Number.isInteger(Number(saved.id)) || Number(saved.id) <= 0 ||
@@ -267,7 +306,10 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
         return;
       }
       onSaved();
-    } catch (e) { setError((e as Error).message || "تعذر حفظ المنتج."); }
+    } catch (e) {
+      if (!savedSuccessfully) trackEvent("customer_product", { stage: "result", ...context, ...analyticsFailure(e), duration_ms: performance.now() - started });
+      setError((e as Error).message || "تعذر حفظ المنتج.");
+    }
     finally { saveLock.current = false; if (live.current) setSaving(false); }
   };
 
@@ -276,10 +318,10 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
     const colors = normalizeColors(form[key]);
     return <div className="cp-colors">
       <span className="cp-color-label">{side === "front" ? translate("ألوان طباعة الوجه الأمامي") : translate("ألوان طباعة الوجه الخلفي")}</span>
-      <div className="cp-color-add"><input aria-label={`${translate("اختيار لون")} ${translate(side === "front" ? "الوجه الأمامي" : "الوجه الخلفي")}`} type="color" value={side === "front" ? newFrontColor : newBackColor} onChange={(e) => side === "front" ? setNewFrontColor(e.target.value) : setNewBackColor(e.target.value)} /><button type="button" className="btn btn-muted" onClick={() => addPrintColor(side)}><Plus size={14} />{" "}{translate("أضف اللون")}</button></div>
+      <div className="cp-color-add"><input disabled={imageStatus[side].loading} aria-label={`${translate("اختيار لون")} ${translate(side === "front" ? "الوجه الأمامي" : "الوجه الخلفي")}`} type="color" value={side === "front" ? newFrontColor : newBackColor} onChange={(e) => side === "front" ? setNewFrontColor(e.target.value) : setNewBackColor(e.target.value)} /><button disabled={imageStatus[side].loading} type="button" className="btn btn-muted" onClick={() => addPrintColor(side)}><Plus size={14} />{" "}{translate("أضف اللون")}</button></div>
       <div className="cp-color-pills" aria-live="polite">{colors.map((color, index) => {
         const swatch = safeColor(color);
-        return <span className="cp-color-pill" key={`${color}-${index}`}><i style={swatch ? { background: swatch } : undefined} aria-hidden="true" /><span>{color}</span><button type="button" aria-label={`${translate("إزالة اللون")} ${color}`} onClick={() => removePrintColor(side, index)}><X size={13} /></button></span>;
+        return <span className="cp-color-pill" key={index}>{swatch && /^#[0-9a-f]{6}$/i.test(swatch) ? <input className="cp-ink-edit" type="color" value={swatch} disabled={imageStatus[side].loading} aria-label={`${translate("تعديل لون الطباعة")} ${index + 1} ${translate(side === "front" ? "الوجه الأمامي" : "الوجه الخلفي")}`} onChange={(event) => set(key, colors.map((current, i) => i === index ? event.target.value : current))} /> : <i style={swatch ? { background: swatch } : undefined} aria-hidden="true" />}<span>{color}</span><button disabled={imageStatus[side].loading} type="button" aria-label={`${translate("إزالة اللون")} ${color}`} onClick={() => removePrintColor(side, index)}><X size={13} /></button></span>;
       })}{colors.length === 0 && <span className="cp-hint">{translate("لم تُحدد ألوان للطباعة بعد.")}</span>}</div>
     </div>;
   };
@@ -309,15 +351,15 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
           </section>
           <section className="cp-section"><h3 className="cp-section-title"><span>02</span>{translate("المواصفات والأبعاد")}</h3>
             <div className="cp-grid cp-dimensions">
-              <ProductValueSelect label="الجانب الأيمن" labelDirection="right" id="cp-right" value={form.right_facing} values={PRODUCT_SELECT_VALUES.facing} onChange={(v) => set("right_facing", v)} />
+              <ProductValueSelect label="الجانب الأيمن" labelDirection="right" id="cp-right" value={form.right_facing} values={PRODUCT_SELECT_VALUES.facing} onChange={changeFacing} />
               <ProductValueSelect label="العرض (سم)" id="cp-width" value={form.width} values={PRODUCT_SELECT_VALUES.width} onChange={(v) => set("width", v)} />
-              <ProductValueSelect label="الجانب الأيسر" labelDirection="left" id="cp-left" value={form.left_facing} values={PRODUCT_SELECT_VALUES.facing} onChange={(v) => set("left_facing", v)} />
+              <ProductValueSelect label="الجانب الأيسر" labelDirection="left" id="cp-left" value={form.left_facing} values={PRODUCT_SELECT_VALUES.facing} onChange={changeFacing} />
               <div className="cp-field"><label>{translate("وصف المقاس المحسوب")}</label><div className="cp-readonly">{preview.size_caption || "—"}</div></div>
             </div>
             <div className="cp-grid cp-specifications">
               <ProductValueSelect label={translate("السماكة")} id="cp-thickness" value={form.thickness} values={PRODUCT_SELECT_VALUES.thickness} onChange={(v) => set("thickness", v)} />
               <ProductValueSelect label="الكثافة" id="cp-density" value={form.density} values={PRODUCT_SELECT_VALUES.density} onChange={(v) => set("density", v)} />
-              <div className="cp-field"><label htmlFor="cp-punching">{translate("التخريم")}</label><select id="cp-punching" value={String(form.punching || "بدون")} onChange={(e) => set("punching", e.target.value)}>{(punchingOptions(categoryName) || []).map((p) => <option key={p} value={p}>{p}</option>)}{form.punching && !(punchingOptions(categoryName) || []).includes(String(form.punching)) && <option value={String(form.punching)}>{translate("القيمة الحالية:")}{" "}{String(form.punching)}</option>}</select></div>
+              <div className="cp-field"><label htmlFor="cp-punching">{translate("التخريم")}</label><select id="cp-punching" value={excludedNoPunching ? "" : String(form.punching || "بدون")} onChange={(e) => set("punching", e.target.value)}>{excludedNoPunching && <option value="" disabled>{translate("اختر التخريم")}</option>}{availablePunching.map((p) => <option key={p} value={p}>{p}</option>)}{form.punching && !excludedNoPunching && !availablePunching.includes(String(form.punching)) && <option value={String(form.punching)}>{translate("القيمة الحالية:")}{" "}{String(form.punching)}</option>}</select></div>
                <div className="cp-field"><label>{translate("وزن الكيس (جرام)")}</label><div className="cp-readonly ltr">{preview.bag_weight_grams || "—"}</div></div>
                <div className="cp-field"><label>{translate("عدد الأكياس في الكيلو")}</label><div className="cp-readonly ltr">{preview.bags_per_kilo || "—"}</div></div>
             </div>
@@ -369,7 +411,7 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
                 <input className="cp-file" ref={(el) => { fileRefs.current[side] = el; }} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/avif" aria-label={`${translate("رفع تصميم")} ${translate(side === "front" ? "الوجه الأمامي" : "الوجه الخلفي")}`} onChange={(e) => onFile(side, e)} disabled={saving || imageStatus[side].loading} />
                 <span className="cp-hint">{translate("PNG · JPEG · GIF · WebP · BMP · AVIF — حتى 5 ميغابايت. اسم الملف محلي ولا يُحفظ.")}</span>
                 {imageStatus[side].error && <span className="cp-invalid" role="alert">{imageStatus[side].error}</span>}
-                {imageStatus[side].loading && <span className="cp-hint" role="status">{translate("جارٍ قراءة الصورة…")}</span>}
+                {imageStatus[side].loading && <span className="cp-hint" role="status">{translate("جارٍ إزالة الخلفية واستخراج ألوان الطباعة…")}</span>}
                 <div className="cp-preview">{form[idField(side)] ? <><img src={String(form[idField(side)])} alt={`${translate("معاينة تصميم")} ${translate(side === "front" ? "الوجه الأمامي" : "الوجه الخلفي")}`} /><button type="button" className="cp-remove" aria-label={`${translate("إزالة تصميم")} ${translate(side === "front" ? "الوجه الأمامي" : "الوجه الخلفي")}`} onClick={() => removeImage(side)}><Trash2 size={15} /></button></> : <span className="cp-preview-empty">{translate("لا يوجد تصميم محفوظ")}</span>}</div>
                 {renderPrintColors(side)}
               </div>)}

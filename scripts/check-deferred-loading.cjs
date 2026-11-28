@@ -8,12 +8,16 @@ const os = require("node:os");
 const path = require("node:path");
 const WebSocket = require("ws");
 const { Workbook } = require("exceljs");
+const { PNG } = require("pngjs");
 const { collectInitialAssets, assertLoginAssets } = require("./lib/initial-load-budget.cjs");
 const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pagination.cjs");
 
 (async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "deferred-loading-"));
   const root = path.resolve("dist/public");
+  const fixtureLogo = new PNG({ width: 16, height: 16 });
+  fixtureLogo.data.fill(120);
+  const logoSrc = `data:image/png;base64,${PNG.sync.write(fixtureLogo).toString("base64")}`;
   const initialAssets = collectInitialAssets(root);
   const initialCss = (await Promise.all(initialAssets.filter(file => file.endsWith(".css"))
     .map(file => fs.readFile(path.join(root, file), "utf8")))).join("\n");
@@ -40,6 +44,13 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
     production_orders: [{ id: 8, quantity_kg: "100.00", final_quantity_kg: "105.00", product }],
     totals: { requested_kg: "100.00", planned_kg: "105.00", production_order_count: 1, by_status: {} },
     actual_production: { available: false, message: "" }, public_print_path: publicPath };
+  const serveInterface = process.argv.includes("--serve-interface");
+  const liveLanguageAudit = process.argv.includes("--live-language");
+  const forbiddenWrites = [], languageWrites = [];
+  const interfaceAudit = serveInterface || process.argv.includes("--arabic-interface") || process.argv.includes("--interface-flows");
+  const interfaceFixture = interfaceAudit
+    ? require("./lib/arabic-interface-fixture.cjs")({ customer, product, order, employee })
+    : null;
   const state = { orders: [], rolls: [], machines: [], queues: [], locations: [], inventory: [], movements: [], receipts: [] };
   let productionFailure = false;
   const mixingState = { materials: [], machines: [], latest_mixes: [], records: [], next_before: null, raw_vouchers: [] };
@@ -58,6 +69,12 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
   const server = http.createServer(async (request, response) => {
     try {
       const url = new URL(request.url, "http://fixture.test");
+      if (serveInterface && url.pathname === "/__fixture/actor") {
+        language = url.searchParams.get("language") === "en" ? "en" : "ar";
+        permissions = url.searchParams.has("permissions") ? url.searchParams.get("permissions").split(",") : ["admin"];
+        signedIn = url.searchParams.get("signedIn") !== "false";
+        response.writeHead(303, { Location: "/customers" }); response.end(); return;
+      }
       if (url.pathname === "/fixture-receipt") {
         response.writeHead(200, { "Content-Type": "text/html" });
         const lang = (url.searchParams.get("language") ?? url.searchParams.get("lang")) === "ar" ? "ar" : "en";
@@ -67,14 +84,46 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
       }
       if (url.pathname.startsWith("/api/")) {
         apiRequests.push(url.pathname);
+        if (liveLanguageAudit) {
+          if (url.pathname === "/api/me/language" && request.method === "PUT") {
+            let raw = "";
+            for await (const chunk of request) raw += chunk;
+            language = JSON.parse(raw).preferred_language;
+            assert.ok(["ar", "en"].includes(language));
+            languageWrites.push(language);
+            response.writeHead(200, { "Content-Type": "application/json" });
+            response.end(JSON.stringify({ preferred_language: language })); return;
+          }
+          // Reject before any other fixture handler can simulate a business write.
+          if (request.method !== "GET") {
+            forbiddenWrites.push(`${request.method} ${url.pathname}`);
+            response.writeHead(405, { "Content-Type": "application/json" });
+            response.end(JSON.stringify({ message: "Business writes forbidden" })); return;
+          }
+          const result = require("./lib/live-language-fixture.cjs")({ url, customer, product, employee, order });
+          if (result !== undefined) {
+            response.writeHead(200, { "Content-Type": "application/json" });
+            response.end(JSON.stringify(result)); return;
+          }
+        }
+        if (interfaceFixture) {
+          let raw = "";
+          for await (const chunk of request) raw += chunk;
+          const result = interfaceFixture.respond(url, request.method, raw ? JSON.parse(raw) : null);
+          if (result) {
+            response.writeHead(result.status ?? 200, { "Content-Type": "application/json" });
+            response.end(JSON.stringify(result.data)); return;
+          }
+        }
         assert.equal(request.method, "GET", "No business writes permitted in this fixture");
         let data = [], status = 200;
         if (url.pathname === "/api/me") {
           status = signedIn ? 200 : 401;
           data = signedIn ? { user: { ...employee, preferred_language: language, permissions,
             role_name: roleName, production_role_binding: productionBinding } } : { message: "Sign in required" };
-        } else if (url.pathname === "/api/public-branding") data = { companyNameAr: "مصنع تجريبي", companyNameEn: "Fixture Factory", defaultLanguage: language };
+        } else if (url.pathname === "/api/public-branding") data = { companyNameAr: "مصنع تجريبي", companyNameEn: "Fixture Factory", logoSrc, defaultLanguage: language };
         else if (url.pathname === "/api/dashboard") data = {};
+        else if (url.pathname === "/api/notifications/internal/unread-count") data = { count: 0 };
         else if (url.pathname === "/api/users") data = [employee];
         else if (url.pathname === "/api/company-profile") data = { name: "Fixture Factory", name_ar: "مصنع تجريبي", default_language: language, working_hours_per_day: 8 };
         else if (url.pathname === "/api/system-settings") data = [{ id: 1, setting_key: "factory_timezone", setting_value: "Asia/Riyadh" }];
@@ -141,7 +190,7 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
         response.end(JSON.stringify(data));
         return;
       }
-      const file = url.pathname.startsWith("/assets/") ? path.join(root, url.pathname) : path.join(root, "index.html");
+      const file = /^\/(?:assets|fonts)\//.test(url.pathname) ? path.join(root, url.pathname) : path.join(root, "index.html");
       assert.ok(file.startsWith(root + path.sep));
       if (url.pathname.startsWith("/assets/")) {
         assets.push(url.pathname);
@@ -154,7 +203,7 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
         // Make the loading state observable on first navigation.
         if (/(?:HumanResources|UsersAdmin|RolesAdmin|SettingsAdmin)-.*\.js$/.test(url.pathname)) await new Promise(resolve => setTimeout(resolve, 350));
       }
-      const type = file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html";
+      const type = file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : file.endsWith(".woff2") ? "font/woff2" : "text/html";
       const body = await fs.readFile(file);
       response.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" });
       response.end(body);
@@ -169,6 +218,13 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
     assert.deepEqual(actual, expected, name); console.log(`PASS ${name}`); checks++;
   };
   try {
+    if (serveInterface) {
+      signedIn = true;
+      await new Promise(resolve => server.listen(6001, "0.0.0.0", resolve));
+      console.log("Isolated interface fixture ready on port 6001; no application database or providers connected.");
+      await new Promise(() => {});
+      return;
+    }
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
     chrome = spawn(process.env.CHROMIUM_PATH || execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(),
@@ -189,12 +245,14 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
       const id = ++serial; pending.set(id, { resolve, reject });
       ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
+    const nativeDialogs = [];
     ws.on("message", raw => {
       const event = JSON.parse(String(raw));
       if (event.id) {
         const entry = pending.get(event.id);
         if (entry) { pending.delete(event.id); event.error ? entry.reject(Error(event.error.message)) : entry.resolve(event.result); }
-      } else if (event.method === "Runtime.exceptionThrown") errors.push(event.params.exceptionDetails.exception?.description || event.params.exceptionDetails.text);
+      } else if (event.method === "Page.javascriptDialogOpening") nativeDialogs.push(event.params);
+      else if (event.method === "Runtime.exceptionThrown") errors.push(event.params.exceptionDetails.exception?.description || event.params.exceptionDetails.text);
     });
     const target = await send("Target.createTarget", { url: "about:blank" }, null);
     session = (await send("Target.attachToTarget", { targetId: target.targetId, flatten: true }, null)).sessionId;
@@ -224,6 +282,31 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
       return evaluate("window.__observedLoadingText");
     };
     const open = async route => { assets.length = 0; await send("Page.navigate", { url: origin + route }); };
+    if (liveLanguageAudit) {
+      signedIn = true;
+      await require("./lib/live-language-browser.cjs")({
+        open, wait, evaluate, send, check,
+        setLanguage: value => { language = value; },
+      });
+      check("Live language: no business submissions", forbiddenWrites, []);
+      check("Live language: both switch directions exercised", [...new Set(languageWrites)].sort(), ["ar", "en"]);
+      check("Live language: no fixture or browser errors", errors, []);
+      console.log(`Verified ${checks} live-language checks using isolated data only.`);
+      return;
+    }
+    if (interfaceAudit) {
+      signedIn = true;
+      await require("./lib/arabic-interface-browser.cjs")({
+        open, wait, evaluate, send, check, fixture: interfaceFixture, errors, apiRequests, nativeDialogs,
+        setActor: (actor = {}) => {
+          language = actor.language ?? "ar"; permissions = actor.permissions ?? ["admin"];
+          signedIn = actor.signedIn ?? true; productionBinding = actor.productionBinding;
+        },
+      });
+      check("No interface fixture runtime errors", errors, []);
+      console.log(`Verified ${checks} Arabic interface checks using isolated data only.`);
+      return;
+    }
     if (process.argv.includes("--theme-colors")) {
       signedIn = true;
       permissions = ["admin"];
@@ -245,7 +328,10 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
         if (file) return path.join(temp, file);
         await new Promise(resolve => setTimeout(resolve, 75));
       }
-      throw Error(`Missing ${extension} download`);
+      throw Error(`Missing ${extension} download\n${JSON.stringify({
+        errors, pageErrors: await evaluate("[...document.querySelectorAll('.error')].map(e=>e.textContent)"),
+        assets: assets.slice(-12), files: await fs.readdir(temp),
+      })}`);
     };
     for (const lang of ["ar", "en"]) {
       language = lang; signedIn = false;
@@ -270,7 +356,10 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
       const excel = await download(".xlsx");
       const workbook = new Workbook();
       await workbook.xlsx.readFile(excel);
-      const rows = workbook.worksheets[0].getSheetValues().slice(1).map(row => row.slice(1));
+      const sheet = workbook.worksheets[0];
+      const rows = [sheet.getRow(6).values.slice(1), sheet.getRow(7).values.slice(1)];
+      check(`${lang} Excel retains factory names and logo`, [sheet.getCell("B1").value, sheet.getCell("B2").value, sheet.getImages().length],
+        ["مصنع تجريبي", "Fixture Factory", 1]);
       check(`${lang} Excel has all seven columns`, rows[0].length, 7);
       check(`${lang} Excel names and attendance values`, rows[1], [
         "موظف تجريبي\nFixture Employee", "Fixture Section", lang === "ar" ? "8 س 00 د" : "8 h 00 min", 1, 2, 3, lang === "ar" ? "0 س 30 د" : "0 h 30 min",
@@ -286,9 +375,16 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
       check(`${lang} PDF uses landscape A4`, /841\.89 x 595\.28/.test(info));
       await fs.unlink(pdf);
       check(`${lang} PDF engines requested`, ["jspdf", "html2canvas"].every(name => assets.some(value => value.includes(name))));
-      // Replace only the browser popup during testing, not application code.
-      await evaluate(`window.printFixture=null;window.open=()=>{let html="";return{
-        document:{write:s=>html+=s,close:()=>window.printFixture=html},focus:()=>{},print:()=>window.fixturePrinted=true}}`);
+      // Observe the current iframe-based print handoff, not the retired popup.
+      // Override only native printing in this disposable fixture browser.
+      await evaluate(`window.printFixture=null;window.fixturePrinted=false;
+        window.printObserver=new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes){
+          if(node instanceof HTMLIFrameElement)node.addEventListener('load',()=>{
+            node.contentWindow.focus=()=>{};
+            node.contentWindow.print=()=>{window.printFixture=node.contentDocument.documentElement.outerHTML;
+              window.fixturePrinted=true;window.printObserver.disconnect();};
+          },{once:true});
+        }});window.printObserver.observe(document.body,{childList:true});`);
       await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===" + JSON.stringify(lang === "ar" ? "طباعة الكل" : "Print all") + ").click()");
       await wait("!!window.printFixture && !!window.fixturePrinted");
       check(`${lang} attendance print contains employee and direction`, await evaluate(`window.printFixture.includes("Fixture Employee") && window.printFixture.includes('dir="${lang === "ar" ? "rtl" : "ltr"}"')`));
@@ -450,6 +546,8 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
         permissions = ["admin"]; productionBinding = undefined;
         const body = () => evaluate("document.body.innerText");
         await open("/production/mixing");
+        await wait("!!document.querySelector('.raw-mix-history > summary')");
+        await click(".raw-mix-history > summary");
         await wait("document.body.innerText.includes('لا توجد خلطات مسجلة بعد.')");
         check("Arabic mixing title and empty materials", (await body()).includes("خلط مواد الخام") && (await body()).includes("لا توجد مواد خام في الدليل."));
         await open("/warehouse/raw-materials");
@@ -478,9 +576,12 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
         const body = () => evaluate("document.body.innerText");
         const englishOnly = async name => check(name, !/[\u0600-\u06ff]/.test(await body()));
         await open("/production/mixing");
+        await wait("!!document.querySelector('.raw-mix-history > summary')");
+        await click(".raw-mix-history > summary");
         await wait("document.body.innerText.includes('No mixes have been recorded yet.') && document.body.innerText.includes('There are no raw materials in the catalog.')");
         check("English mixing empty materials", (await body()).includes("There are no raw materials in the catalog."));
         check("English mixing empty machines", (await body()).includes("No film machines are available."));
+        check("English mixing preserves the local Save action", await evaluate("[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='Save')"));
         await englishOnly("English mixing empty state has no Arabic");
         productionFailure = true;
         await open("/production/mixing");
@@ -514,6 +615,8 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
         await click("[data-receipt-launcher]");
         await wait("!!document.querySelector('[role=dialog]')");
         check("English receipt dialog quantity label", (await body()).includes("Quantity to receive (kg)"));
+        check("English receipt uses the current local Save copy", await evaluate("document.querySelector('[data-receipt-voucher] button[type=submit]').textContent.trim()"), "Save");
+        check("English receipt local receiver heading does not become Received", (await body()).includes("Receiver"));
         check("English receipt accepts kg without unit or factor controls",await evaluate("!!document.querySelector('[data-receipt-quantity]')&&!document.querySelector('[data-receipt-unit],[data-receipt-factor],[data-receipt-method]')"));
         await englishOnly("English receipt dialog has no Arabic");
         await evaluate("document.querySelector('[role=dialog] form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");

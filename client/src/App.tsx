@@ -1,6 +1,8 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, Boxes, Copy, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound } from "lucide-react";
+import { NOTIFICATION_PERMISSIONS } from "../../shared/notifications";
+import { NotificationUnread, useNotificationUnread } from "./components/NotificationUnread";
 import { Link, Redirect, Route, Switch, useLocation, useRoute, useSearchParams } from "wouter";
 import { availableOrderTabs, selectedOrderTab, type OrderPageTab } from "./lib/order-tabs";
 import { productionPermissions } from "../../shared/production";
@@ -34,6 +36,7 @@ const ProductionPage = lazy(() => import("./pages/production/ProductionPage"));
 const RawMixingPage = lazy(() => import("./pages/production/RawMixingPage"));
 const ProductionMonitoringPage = lazy(() => import("./pages/production/ProductionMonitoringPage"));
 const RawInventoryPage = lazy(() => import("./pages/warehouse/RawInventoryPage"));
+const CustomerDeliveriesPage = lazy(() => import("./pages/warehouse/CustomerDeliveriesPage"));
 const WarehousePage = lazy(() => import("./pages/warehouse/WarehousePage"));
 const OrderCreateModal = lazy(() => import("./components/OrderCreateModal"));
 const CustomerProductModal = lazy(() => import("./components/CustomerProductModal"));
@@ -54,6 +57,8 @@ const UsersAdmin = lazy(() => import("./pages/admin/UsersAdmin"));
 const RolesAdmin = lazy(() => import("./pages/admin/RolesAdmin"));
 const SettingsAdmin = lazy(() => import("./pages/admin/SettingsAdmin"));
 const DataTransferAdmin = lazy(() => import("./pages/admin/DataTransferAdmin"));
+const NotificationsPage = lazy(() => import("./pages/NotificationsPage"));
+const ApiIntegrationsAdmin = lazy(() => import("./pages/admin/ApiIntegrationsAdmin"));
 const OrderWorkflowPage = lazy(() => import("./pages/OrderWorkflowPage"));
 
 type OrderProductionSummary = {
@@ -179,6 +184,7 @@ const nav = [
   ["/planning", "التخطيط والمراقبة", Gauge, ["admin", "view_production", "manage_production"]],
   ["/warehouse", "المستودع", Boxes, ["view_production_hall", "view_finished_inventory", "receive_production", "manage_finished_warehouse", "view_raw_inventory", "manage_raw_materials"]],
   ["/hr", "الموارد البشرية", UsersRound, ["manage_hr", "manage_attendance", "admin"]],
+  ["/notifications", "مركز الإشعارات", FileText, NOTIFICATION_PERMISSIONS],
   ["/admin", "الإدارة", Shield, ["manage_users", "manage_roles", "manage_sections", "manage_settings", "manage_machines", "manage_maintenance", "manage_categories", "manage_items", "manage_master_batch", "manage_definitions", "view_orders", "manage_customers", "manage_orders", "admin"]],
 ] as const;
 
@@ -308,12 +314,13 @@ function Layout({ children, user, setUser, branding }: { children: ReactNode; us
   const [loc, setLoc] = useLocation();
   const visibleNav = nav.filter(([href, , , permissions]) => canOpenMainNavigation(user, href, permissions));
   const mobileAuthorizationKey = `${user.id}:${user.role_id ?? ""}:${JSON.stringify(user.role_preview ?? null)}:${JSON.stringify(user.permissions ?? [])}:${JSON.stringify(user.production_role_binding ?? null)}`;
+  const unreadCount = useNotificationUnread(mobileAuthorizationKey, visibleNav.some(([href]) => href === "/notifications"));
   const title = loc === "/" && !can(user, ["admin"]) ? "لوحة المستخدم" : nav.find(([href]) => mainNavActive(href, loc))?.[1] || "الإدارة التشغيلية";
   const logout = async () => { try { await api("/logout", { method: "POST" }); } finally { setUser(null); setLoc("/"); } };
   return <div className="shell">
     <aside className="sidebar">
       <BrandIdentity branding={branding} />
-      <nav className="nav">{visibleNav.map(([href, label, Icon]) => <Link key={href} href={href} className={mainNavActive(href, loc) ? "active" : ""}><Icon /><span>{translate(label)}</span></Link>)}</nav>
+      <nav className="nav">{visibleNav.map(([href, label, Icon]) => <Link key={href} href={href} className={mainNavActive(href, loc) ? "active" : ""}><Icon /><span>{translate(label)}</span>{href === "/notifications" && <NotificationUnread count={unreadCount} />}</Link>)}</nav>
       <div className="side-foot">
         {user.role_preview && <DeferredContent><RoleSwitcher user={roleSwitcherUser} placement="sidebar" /></DeferredContent>}
         {translate("نظام تشغيل المصنع")}<br /><span className="mono">MPBF / CORE 01</span>
@@ -330,7 +337,7 @@ function Layout({ children, user, setUser, branding }: { children: ReactNode; us
       </header>
       {user.role_preview && <DeferredContent><RoleSwitcher user={roleSwitcherUser} placement="mobile" /></DeferredContent>}
       <div className="content">{children}</div>
-      <DeferredContent><MobileNavigation visibleNav={visibleNav} location={loc} isActive={mainNavActive} authorizationKey={mobileAuthorizationKey} /></DeferredContent>
+      <DeferredContent><MobileNavigation visibleNav={visibleNav} location={loc} isActive={mainNavActive} authorizationKey={mobileAuthorizationKey} unreadCount={unreadCount} /></DeferredContent>
     </main>
   </div>;
 }
@@ -448,7 +455,7 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
   if (!readable) return <div className="empty"><strong>{translate("لا تملك صلاحية العرض")}</strong>{translate("تواصل مع مدير النظام.")}</div>;
   const remove = async (id: any) => {
     const warning = cfg.path === "/orders"
-      ? "تأكيد حذف الطلب نهائيًا؟ سيتم حذف جميع أوامر الإنتاج والرولات والاستلامات وحركات وأرصدة المخزون المرتبطة به. الاستلامات المشتركة ستحتفظ ببنود الطلبات الأخرى. لا يمكن التراجع عن هذا الحذف."
+      ? "تأكيد حذف الطلب نهائيًا؟ سيتم حذف أوامر الإنتاج والرولات وسجلات الإنتاج وبنود الاستلام والتسليم وحركات وأرصدة المخزون وروابط استهلاك الخلطات التابعة له. ستبقى الخلطات وصرف خاماتها وبنود الطلبات الأخرى في السندات المشتركة. لا يمكن التراجع عن هذا الحذف."
       : "تأكيد حذف السجل؟";
     if (!deletable || !confirm(translate(warning))) return;
     try { await api(`${cfg.path}/${id}`, { method: "DELETE" }); latestLoad.current(); } catch (e) { setError((e as Error).message); }
@@ -789,7 +796,7 @@ function EntityFormModal({ cfg, row, onClose, onSaved }: { cfg: Config; row: Row
 }
 
 function Admin({ user }: { user: Row }) {
-  const tabs = [["users", "المستخدمون", Users, ["manage_users", "admin"]], ["roles", "الأدوار والصلاحيات", KeyRound, ["manage_roles", "admin"]], ["sections", "الأقسام", Boxes, ["manage_sections", "admin"]], ["machines", "الماكينات", Cog, ["manage_machines", "admin"]], ["components", "مكونات الصيانة", Wrench, ["manage_maintenance", "admin"]], ["categories", "التصنيفات", Boxes, configs.categories.read], ["items", "الأصناف", Package, configs.items.read], ["colors", "ألوان الماستر باتش", Cog, configs.colors.read], ["settings", "إعدادات المصنع", Settings2, ["manage_settings", "admin"]], ["data-transfer", "إدارة بيانات القاعدة", Boxes, ["admin"]]] as const;
+  const tabs = [["users", "المستخدمون", Users, ["manage_users", "admin"]], ["roles", "الأدوار والصلاحيات", KeyRound, ["manage_roles", "admin"]], ["sections", "الأقسام", Boxes, ["manage_sections", "admin"]], ["machines", "الماكينات", Cog, ["manage_machines", "admin"]], ["components", "مكونات الصيانة", Wrench, ["manage_maintenance", "admin"]], ["categories", "التصنيفات", Boxes, configs.categories.read], ["items", "الأصناف", Package, configs.items.read], ["colors", "ألوان الماستر باتش", Cog, configs.colors.read], ["settings", "إعدادات المصنع", Settings2, ["manage_settings", "admin"]], ["api-integrations", "مفاتيح الربط API", KeyRound, ["admin"]], ["data-transfer", "إدارة بيانات القاعدة", Boxes, ["admin"]]] as const;
   const visibleTabs = tabs.filter(([key, , , permissions]) => key === "data-transfer" ? user.permissions?.includes("admin") : can(user, permissions));
   const [requestedTab, setTab] = useState(visibleTabs[0]?.[0] || "users");
   const tab = visibleTabs.some(([key])=>key===requestedTab) ? requestedTab : visibleTabs[0]?.[0] || "users";
@@ -797,7 +804,7 @@ function Admin({ user }: { user: Row }) {
   // Each tab starts with page 0 and an empty search; EntityPage clears categoryId outside items.
   return <><PageHero kicker="مركز الإدارة · صلاحياتك مفعلة" title={translate("الإدارة")} description="إدارة الهوية والأصول والتعريفات من مساحة واحدة منظمة." onRefresh={() => setRefreshToken((token) => token + 1)} actions={<span className="tag"><Shield size={16} /> ADMIN / CORE</span>} /><div className="admin-tabs" role="tablist">{visibleTabs.map(([key, label, Icon]) => <button id={`admin-tab-${key}`} aria-controls={`admin-panel-${key}`} role="tab" aria-selected={tab === key} key={key} className={tab === key ? "active" : ""} onClick={() => setTab(key)}><Icon size={17} />{translate(label)}</button>)}</div><div id={`admin-panel-${tab}`} role="tabpanel" aria-labelledby={`admin-tab-${tab}`} style={{ marginTop: 24 }}>
     <DeferredContent key={tab}>
-      {tab === "users" ? <UsersAdmin user={user} refreshToken={refreshToken} /> : tab === "roles" ? <RolesAdmin user={user} refreshToken={refreshToken} writable={can(user, configs.roles.write)} deletable={can(user, configs.roles.del || ["admin"])} /> : tab === "settings" ? <SettingsAdmin refreshToken={refreshToken} /> : tab === "data-transfer" ? <DataTransferAdmin refreshToken={refreshToken} /> : <EntityPage key={tab} kind={tab} user={user} refreshToken={refreshToken} showHero={false} />}
+      {tab === "users" ? <UsersAdmin user={user} refreshToken={refreshToken} /> : tab === "roles" ? <RolesAdmin user={user} refreshToken={refreshToken} writable={can(user, configs.roles.write)} deletable={can(user, configs.roles.del || ["admin"])} /> : tab === "settings" ? <SettingsAdmin refreshToken={refreshToken} /> : tab === "api-integrations" ? <ApiIntegrationsAdmin user={user} refreshToken={refreshToken} /> : tab === "data-transfer" ? <DataTransferAdmin refreshToken={refreshToken} /> : <EntityPage key={tab} kind={tab} user={user} refreshToken={refreshToken} showHero={false} />}
     </DeferredContent>
   </div></>;
 }
@@ -968,6 +975,7 @@ function App() {
     <Route path="/">{isAdmin ? <Dashboard user={auth.user} /> : <UserDashboard user={auth.user} />}</Route>
     <Route path="/my-dashboard"><UserDashboard user={auth.user} /></Route>
     <Route path="/hr"><HumanResources canReviewRequests={can(auth.user, ["admin"])} /></Route>
+    <Route path="/notifications">{can(auth.user, NOTIFICATION_PERMISSIONS) ? <NotificationsPage key={`${auth.user.id}:${JSON.stringify(auth.user.permissions)}`} user={auth.user} /> : <div className="empty" role="alert"><strong>{translate("لا تملك صلاحية تنفيذ هذا الإجراء")}</strong><Link className="btn btn-muted" href="/">{translate("العودة للرئيسية")}</Link></div>}</Route>
     <Route path="/customers/:id"><CustomerDetail user={auth.user} /></Route>
     <Route path="/customers"><CustomersPage user={auth.user} /></Route>
     <Route path="/products"><Redirect to="/customers?tab=products" replace /></Route>
@@ -981,6 +989,7 @@ function App() {
     <Route path="/production/monitoring"><Redirect to="/planning/monitoring" replace /></Route>
     <Route path="/planning/monitoring"><ProductionMonitoringPage user={productionUser} /></Route>
     <Route path="/warehouse/raw-materials"><RawInventoryPage user={productionUser} /></Route>
+    <Route path="/warehouse/customer-deliveries"><CustomerDeliveriesPage user={productionUser} /></Route>
     <Route path="/production/hall"><Redirect to="/warehouse/hall" replace /></Route>
     <Route path="/production/warehouse"><Redirect to="/warehouse/finished-inventory" replace /></Route>
     <Route path="/warehouse/rolls/:id">{params => <WarehousePage user={productionUser} view="roll" rollId={params.id} />}</Route>

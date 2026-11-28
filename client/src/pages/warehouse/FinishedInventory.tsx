@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Printer, RefreshCw, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, Printer, RefreshCw, Search, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MutableRefObject } from "react";
 import { createPortal } from "react-dom";
 
@@ -8,6 +8,7 @@ import {
   type ProductionState, type ProductionUser,
 } from "../../../../shared/production";
 import { printDelivery } from "../../lib/delivery-print";
+import { analyticsFailure, trackEvent } from "../../lib/analytics";
 import { confirmedProductionRejection, ProductionRequestError, productionRequest } from "../../lib/production-api";
 import "./warehouse-cards.css";
 import "./finished-inventory.css";
@@ -353,6 +354,7 @@ export default function FinishedInventory({ user, language, refresh, reload }: P
     setSelectedCustomerName(customerOfStock(first, language));
     setRows(selectedStock.slice(0, 100).map(item => ({ inventoryId: String(item.id), quantity: "" })));
     setNotes(""); setFormError(""); setPending(null); setSaved(null); setModalOpen(true);
+    trackEvent("warehouse_delivery", { stage: "opened", record_count: selected.length });
   };
   const closeModal = useCallback(() => {
     if (savingRef.current || pending) return;
@@ -363,25 +365,29 @@ export default function FinishedInventory({ user, language, refresh, reload }: P
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (savingRef.current || pending || saved) return;
-    if (rows.length > 100) { setFormError(t.maxLines); return; }
-    if (selectedCustomerId === "") { setFormError(t.selectLine); return; }
-    if (!rows.length || rows.some(row => !row.inventoryId)) { setFormError(t.selectLine); return; }
+    const invalid = (message: string) => {
+      trackEvent("warehouse_delivery", { stage: "result", outcome: "rejected", error_category: "validation", record_count: rows.length });
+      setFormError(message);
+    };
+    if (rows.length > 100) { invalid(t.maxLines); return; }
+    if (selectedCustomerId === "") { invalid(t.selectLine); return; }
+    if (!rows.length || rows.some(row => !row.inventoryId)) { invalid(t.selectLine); return; }
     const totals = new Map<number, bigint>();
     for (const row of rows) {
       let amount: bigint;
-      try { amount = kgHundredths(row.quantity); } catch { setFormError(t.quantityError); return; }
-      if (amount <= 0n) { setFormError(t.quantityError); return; }
+      try { amount = kgHundredths(row.quantity); } catch { invalid(t.quantityError); return; }
+      if (amount <= 0n) { invalid(t.quantityError); return; }
       const stockItem = stock.find(item => String(item.id) === row.inventoryId);
-      if (!stockItem || stockItem.customer_id !== selectedCustomerId) { setFormError(t.customerOnly); return; }
+      if (!stockItem || stockItem.customer_id !== selectedCustomerId) { invalid(t.customerOnly); return; }
       totals.set(stockItem.id, (totals.get(stockItem.id) ?? 0n) + amount);
     }
     for (const [inventoryId, amount] of totals) {
       const balance = stock.find(item => item.id === inventoryId);
       let available = 0n;
       try { available = balance ? kgHundredths(balance.quantity_kg) : 0n; } catch { /* invalid live balance fails closed */ }
-      if (amount > available) { setFormError(t.overBalance); return; }
+      if (amount > available) { invalid(t.overBalance); return; }
     }
-    if (!totals.size) { setFormError(t.selectLine); return; }
+    if (!totals.size) { invalid(t.selectLine); return; }
     const draftAtSubmit = draftSnapshot.current;
     const items = [...totals].map(([inventory_id, quantity]) => ({ inventory_id, quantity_kg: kgString(quantity) }));
     try {
@@ -389,19 +395,28 @@ export default function FinishedInventory({ user, language, refresh, reload }: P
       setPending(input);
       setFormError("");
       void performDelivery(input, draftAtSubmit);
-    } catch { setFormError(t.secureError); }
+    } catch {
+      trackEvent("warehouse_delivery", { stage: "result", outcome: "rejected", error_category: "unknown" });
+      setFormError(t.secureError);
+    }
   };
 
   async function performDelivery(input: DeliveryInput, submittedDraft = draftSnapshot.current) {
     if (savingRef.current) return;
+    const started = performance.now();
+    trackEvent("warehouse_delivery", { stage: "started", record_count: input.items.length });
+    let savedSuccessfully = false;
     savingRef.current = true; setSaving(true); setFormError("");
     try {
       const result = await productionRequest<FinishedDelivery>("/deliveries", input);
+      savedSuccessfully = true;
+      trackEvent("warehouse_delivery", { stage: "result", outcome: "succeeded", record_count: input.items.length, duration_ms: performance.now() - started });
       setSaved(result); setPending(null);
       if (draftSnapshot.current === submittedDraft) { setRows([]); setNotes(""); setSelected([]); }
       window.dispatchEvent(new Event("production-data-changed"));
       await Promise.all([reload(), loadStock(stockQuery), loadHistory(historyQuery)]);
     } catch (cause) {
+      if (!savedSuccessfully) trackEvent("warehouse_delivery", { stage: "result", ...analyticsFailure(cause), record_count: input.items.length, duration_ms: performance.now() - started });
       setFormError(cause instanceof ProductionRequestError && cause.status === 503 ? t.migrationShort : cause instanceof Error ? cause.message : t.saveError);
       if (confirmedProductionRejection(cause)) setPending(null);
     } finally {
@@ -462,8 +477,11 @@ export default function FinishedInventory({ user, language, refresh, reload }: P
       {!canWrite && <p className="finished-inventory-readonly">{t.permission}</p>}
     </section>
 
-    <section className="warehouse-receipt-history finished-delivery-history">
-      <div className="warehouse-section-heading"><div><span className="warehouse-section-kicker">DELIVERY / AUDIT TRAIL</span><h3>{t.history}</h3></div></div>
+    <details className="warehouse-receipt-history finished-delivery-history">
+      <summary className="warehouse-section-heading finished-delivery-history-toggle">
+        <span><span className="warehouse-section-kicker">DELIVERY / AUDIT TRAIL</span><strong>{t.history}</strong></span>
+        <ChevronDown aria-hidden="true" />
+      </summary>
       <form className="finished-inventory-search" onSubmit={event => { event.preventDefault(); setHistoryQuery(historySearch.trim()); }}>
         <label><Search /><span className="sr-only">{t.searchHistory}</span><input value={historySearch} onChange={event => setHistorySearch(event.target.value)} placeholder={t.searchHistory} /></label>
         <button className="prod-btn secondary" type="submit">{t.search}</button>
@@ -487,7 +505,7 @@ export default function FinishedInventory({ user, language, refresh, reload }: P
           </article>)}
         </div> : !historyError ? <div className="prod-empty"><strong>{t.noHistory}</strong><span>{t.noHistoryDetail}</span></div> : null}
       {historyMore !== null && <div className="finished-inventory-more"><button className="prod-btn secondary" type="button" disabled={historyMoreLoading} onClick={() => void loadHistory(historyQuery, historyMore, true)}>{historyMoreLoading ? "…" : t.more}</button></div>}
-    </section>
+    </details>
     {modalOpen && <VoucherDialog language={language} rows={rows} stock={stock} customerId={selectedCustomerId} customerName={selectedCustomerName}
       onRows={setRows} notes={notes} onNotes={setNotes} pending={saving || Boolean(pending)} error={formError} saved={saved}
       onSubmit={submit} onRetry={retry} onClose={closeModal} openerRef={openerRef} />}

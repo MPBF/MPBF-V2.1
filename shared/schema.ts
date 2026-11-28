@@ -627,3 +627,5 @@ export type InsertProductionOrder = z.infer<typeof insertProductionOrderSchema>;
 export type InsertMaintenanceComponentCatalog = z.infer<typeof insertMaintenanceComponentCatalogSchema>;
 export type InsertCompanyProfile = z.infer<typeof insertCompanyProfileSchema>;
 export type InsertSystemSetting = z.infer<typeof insertSystemSettingSchema>;
+export * from "./integration-schema";
+export * from "./whatsapp-archive-schema";

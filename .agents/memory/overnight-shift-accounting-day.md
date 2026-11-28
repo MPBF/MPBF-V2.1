@@ -11,6 +11,50 @@ timestamps when presenting an overnight session under its start day.
 **How to apply:** keep all recorded operations visible; grouping the display
 must not change attendance calculations or infer missing checkout events.
 
+The HR audit tab has a distinct approved grouping: one row per employee per
+shift session, not one row per employee-day when multiple shifts exist.
+Show the current month by default in descending accounting-date order and retain
+every repeated break.
+
+**Why:** the user explicitly approved the per-employee/per-shift organization
+for the HR audit table.
+**How to apply:** preserve separate shift sessions in this management audit
+view; do not treat the employee dashboard's daily grouping as a universal rule.
+
+In the HR audit tab, incomplete shifts belong in the audit table itself, marked
+red with an inline correction action, not in a separate incomplete-shifts section.
+Only overdue unclosed sessions are incomplete; ongoing shifts are not errors.
+
+**Why:** the user requested removing the separate section and correcting the
+red-marked rows within the audit log.
+**How to apply:** retain the real break-end/checkout correction flow without
+restoring a second table or changing attendance accounting.
+
+The audit row's action is a clickable "مكتمل" / "غير مكتمل" status, not a
+movement-details button. Correction includes all four movement types: check-in,
+break start, break return, and checkout, including edits to completed records.
+
+**Why:** the user explicitly requested four-movement correction and replacing
+movement details with the record status.
+**How to apply:** do not revert to checkout-only correction or restore the details
+button. Apply the single-break correction rule below without deleting historical
+events.
+
+The owner clarified: "لايمكن ان يحتوي على اكثر من استراحة وغير ممسموح الا اخذ
+استراحة مره واحد فيه اليوم". Only one break is allowed per accounting day,
+including across separate shift sessions on that day. Correction displays employee
+name, date and shift name above four time-only movement fields: check-in /
+checkout, then break / break end. Each field has a separate hours dropdown and
+minutes dropdown, as explicitly requested after the owner approved the form.
+No date inputs or add-break action.
+
+**Why:** the user explicitly corrected the previous repeated-break assumption.
+**How to apply:** reject a second break in employee recording and HR correction
+under the same employee lock. Keep historical repeated events visible without
+silently dropping them; duplicate-action records require explicit review rather
+than saving a four-field subset. Resolve overnight time selections into actual
+dates while preserving the original shift accounting day.
+
 The user also requested a full-width biometric panel: remove its adjacent
 attendance-days card, but retain the top monthly summary. Hide the generic
 location-permission paragraph, shift-accounting-date paragraph, and prior

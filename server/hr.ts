@@ -1,4 +1,4 @@
-import { attendance_events, attendance_sessions, sections, shift_definitions, user_shift_assignments, user_violations, users } from "@shared/schema";
+import { administrative_requests, attendance_events, attendance_sessions, sections, shift_definitions, user_shift_assignments, user_violations, users } from "@shared/schema";
 import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
@@ -6,6 +6,7 @@ import { z } from "zod";
 import { requireAnyPermission } from "./auth";
 import { db } from "./db";
 import { dayRange, monthRange, summarizeAttendance } from "./hr-report";
+import { correctAttendance, correctionInput, correctAttendanceBulk, bulkCorrectionInput } from "./hr-correction";
 
 const router = Router();
 const hrAdmin = requireAnyPermission("manage_hr", "manage_attendance", "admin");
@@ -85,6 +86,8 @@ router.get("/data", handle(async (_req, res) => {
       display_name_ar: users.display_name_ar,
       section_id: users.section_id,
       section_name: sql<string | null>`COALESCE(${sections.name_ar}, ${sections.name})`,
+      section_name_ar: sections.name_ar,
+      section_name_en: sections.name,
       assignment_id: user_shift_assignments.id,
       shift_id: user_shift_assignments.shift_id,
       assigned_at: user_shift_assignments.assigned_at,
@@ -124,13 +127,20 @@ router.get("/data", handle(async (_req, res) => {
 }));
 
 router.get("/attendance-events", handle(async (req, res) => {
+  const month = textFilter(req.query.month);
   const day = textFilter(req.query.day, 10) || new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const { start, end } = dayRange(day);
+  const { start, end } = month ? monthRange(month) : dayRange(day);
+  const sessionDateFilter = month
+    ? and(
+      gte(attendance_sessions.shift_date, `${month}-01`),
+      lt(attendance_sessions.shift_date, new Date(end.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10)),
+    )
+    : eq(attendance_sessions.shift_date, day);
   const userId = positiveId(req.query.user_id, "الموظف");
   const sectionId = textFilter(req.query.section_id, 20);
   const conditions: SQL[] = [or(
     and(isNull(attendance_events.session_id), gte(attendance_events.occurred_at, start), lt(attendance_events.occurred_at, end)),
-    eq(attendance_sessions.shift_date, day),
+    sessionDateFilter,
   )!];
   if (userId) conditions.push(eq(attendance_events.user_id, userId));
   if (sectionId) conditions.push(eq(users.section_id, sectionId));
@@ -146,6 +156,10 @@ router.get("/attendance-events", handle(async (req, res) => {
     occurred_at: attendance_events.occurred_at,
     shift_date: attendance_sessions.shift_date,
     session_id: attendance_events.session_id,
+    shift_id: attendance_sessions.shift_id,
+    shift_name_ar: shift_definitions.name_ar,
+    shift_name_en: shift_definitions.name_en,
+    expected_minutes: attendance_sessions.expected_minutes,
     source: attendance_events.source,
     created_by: attendance_events.created_by,
     updated_by: attendance_events.updated_by,
@@ -154,6 +168,7 @@ router.get("/attendance-events", handle(async (req, res) => {
     .innerJoin(users, eq(attendance_events.user_id, users.id))
     .leftJoin(sections, eq(users.section_id, sections.id))
     .leftJoin(attendance_sessions, eq(attendance_events.session_id, attendance_sessions.id))
+    .leftJoin(shift_definitions, eq(attendance_sessions.shift_id, shift_definitions.id))
     .where(and(...conditions))
     .orderBy(desc(attendance_events.occurred_at), desc(attendance_events.id));
   res.json(rows);
@@ -269,13 +284,49 @@ router.delete("/attendance-events/:id", handle(async (req, res) => {
   res.json({ success: true, id: removed.id });
 }));
 
+router.get("/attendance-calendar", handle(async (req, res) => {
+  const month = textFilter(req.query.month, 20);
+  const range = monthRange(month);
+  const userId = positiveId(req.query.user_id, "الموظف");
+  const sectionId = textFilter(req.query.section_id, 20);
+  const start = `${month}-01`;
+  const end = new Date(range.end.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const conditions: SQL[] = [
+    eq(administrative_requests.type, "leave"),
+    eq(administrative_requests.status, "approved"),
+    or(
+      isNull(administrative_requests.leave_start_date),
+      isNull(administrative_requests.leave_end_date),
+      and(lt(administrative_requests.leave_start_date, end), gte(administrative_requests.leave_end_date, start)),
+    )!,
+  ];
+  if (userId) conditions.push(eq(administrative_requests.user_id, userId));
+  if (sectionId) conditions.push(eq(users.section_id, sectionId));
+  const leaves = await db.select({
+    user_id: administrative_requests.user_id,
+    start: administrative_requests.leave_start_date,
+    end: administrative_requests.leave_end_date,
+  }).from(administrative_requests).innerJoin(users, eq(administrative_requests.user_id, users.id))
+    .where(and(...conditions));
+  res.set("Cache-Control", "private, no-store");
+  res.json({ leaves });
+}));
+
 router.get("/attendance-sessions/open", handle(async (req, res) => {
+  const month = textFilter(req.query.month);
   const userId = positiveId(req.query.user_id, "الموظف");
   const sectionId = textFilter(req.query.section_id, 20);
   const conditions: SQL[] = [isNull(attendance_sessions.check_out_at), lt(attendance_sessions.window_end_at, new Date())];
+  if (month) {
+    const { end } = monthRange(month);
+    conditions.push(
+      gte(attendance_sessions.shift_date, `${month}-01`),
+      lt(attendance_sessions.shift_date, new Date(end.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10)),
+    );
+  }
   if (userId) conditions.push(eq(attendance_sessions.user_id, userId));
   if (sectionId) conditions.push(eq(users.section_id, sectionId));
-  const rows = await db.select({
+  const sessionQuery = db.select({
     id: attendance_sessions.id,
     user_id: attendance_sessions.user_id,
     shift_date: attendance_sessions.shift_date,
@@ -286,7 +337,8 @@ router.get("/attendance-sessions/open", handle(async (req, res) => {
     display_name: users.display_name,
     display_name_ar: users.display_name_ar,
   }).from(attendance_sessions).innerJoin(users, eq(attendance_sessions.user_id, users.id))
-    .where(and(...conditions)).orderBy(desc(attendance_sessions.shift_start_at)).limit(100);
+    .where(and(...conditions)).orderBy(desc(attendance_sessions.shift_start_at));
+  const rows = await (month ? sessionQuery : sessionQuery.limit(100));
   const actions = rows.length ? await db.select({
     sessionId: attendance_events.session_id,
     action: attendance_events.action,
@@ -297,6 +349,14 @@ router.get("/attendance-sessions/open", handle(async (req, res) => {
     if (event.sessionId != null && !latest.has(event.sessionId)) latest.set(event.sessionId, event.action);
   }
   res.json(rows.map((row) => ({ ...row, last_action: latest.get(row.id) ?? null })));
+}));
+
+router.post("/attendance-corrections", handle(async (req, res) => {
+  res.json(await correctAttendance(correctionInput.parse(req.body), req.user!.id));
+}));
+
+router.post("/attendance-corrections/bulk", handle(async (req, res) => {
+  res.json(await correctAttendanceBulk(bulkCorrectionInput.parse(req.body), req.user!.id));
 }));
 
 router.post("/attendance-sessions/:id/checkout", handle(async (req, res) => {

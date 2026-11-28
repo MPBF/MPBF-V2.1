@@ -15,7 +15,7 @@ run = ["npm", "run", "start"]
 PORT = "5000"
 
 [workflows]
-runButton = "Project"
+runButton = "Start application"
 
 [[workflows.workflow]]
 name = "Start application"
@@ -83,11 +83,15 @@ defaultBucketID = "replit-objstore-f051a8bd-4d25-4be5-96f2-cace19458c51"
 [userenv]
 
 [userenv.shared]
-META_PHONE_NUMBER_ID = "707125052493951"
-META_BUSINESS_ACCOUNT_ID = "1179138877371660"
 TAQNYAT_SENDER_NAME = "MPBF"
 ADOBE_CLIENT_ID = "8aa5634f5c82489a944a48f93ef723da"
 ADOBE_ORGANIZATION_ID = "530624B567F2CE210A495EAC@AdobeOrg"
+META_APP_SECRET = "de0d7fb8b59e21fdc7716ad1dd45c3b1"
+BWA_Access_Token_MPBF_V2 = "EAAp2ZBXotLGQBS2P3JY1ZAIdf4Ca1tw8ZAnZBELzXxZCz5MEz732vyKZCWUNR5qWNz8eKYN9Goy3XsZAgUEiW2RrGCAiG7vHLiV47FawU7CQ3BLGRPqZAhFnjqN6J2ZAlnZAg2sJbL6zidPfFLbqZC5F3LBnfMGJWxDvz3wT0quIOd4CyWfoeHuDRgYjBXrHI546fjgeQLj4zjGRZAr5O34looBSGPFgJnGIGv4psrrCa9I3LH2Xlpbc9JyLiY2ZC7rcsyN6HWVLmg6i0KZAUpwgw2kkdJwCUpGgZDZD"
+MPBF_V2_META_PHONE_NUMBER_ID = "707125052493951"
+MPBF_V2_META_BUSINESS_ACCOUNT_ID = "1179138877371660"
+MPBF_V2_META_BUSINESS_Application_ID = "2945563635821668 "
+MPBF_V2_META_BUSINESS_USER_ID = "122273361236264861 "
 
 [userenv.development]
 PUBLIC_BASE_URL = "https://m.modplastic.com"
@@ -97,12 +101,10 @@ TWILIO_ALLOWED_NUMBERS = "+966550609050,+966539911985"
 PUBLIC_BASE_URL = "https://m.modplastic.com"
 TWILIO_ALLOWED_NUMBERS = "+966550609050,+966539911985"
 
-[[ports]]
-localPort = 5000
-
-[[ports]]
-localPort = 24678
-
 [postMerge]
 path = "scripts/post-merge.sh"
 timeoutMs = 300000
+
+[[ports]]
+localPort = 5000
+externalPort = 80

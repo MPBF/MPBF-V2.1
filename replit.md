@@ -74,6 +74,20 @@ If a credential still can't be decrypted (e.g. the previous secret was lost), co
 - **HR & Admin**: Manages HR functions (attendance, leaves, performance), machine maintenance, and system administration.
 - **AI-Powered Assistance**: Features an AI agent for chat, knowledge base access, document generation, and database queries.
 - **Multi-channel Notifications**: Integrates with Meta WhatsApp Business API, Taqnyat SMS, and Twilio WhatsApp for alerts and customer communication.
+
+### Internal notification inbox
+WhatsApp archive and same-number development/production replication are documented
+in `docs/whatsapp-archive-and-sync.md`. Apply the reviewed additive notification
+installer in development only; never use startup DDL or broad schema pushes.
+Signed webhook reception is independent of the outbound enabled switch.
+
+- `/notifications` includes a private inbox independent of self-service employee messages. `view_notifications` grants personal inbox access, not global WhatsApp logs or recipient phone lists. Internal sending/target lookup requires `manage_alerts`, `send_notifications` or `admin`; WhatsApp access requires `view_alerts`, `manage_whatsapp`, `send_notifications` or `admin`.
+- Internal deliveries target active eligible users and/or sections, deduplicate overlapping recipients, and save one delivery per user. Read operations are always scoped to the authenticated recipient, including administrator requests. The existing warehouse-only two-page policy remains unchanged; those accounts are excluded from internal targeting.
+- Deep links are exact allowlisted module paths with recipient permission checks, never arbitrary URLs or record IDs. No schedules, SMS activation, permission grants or real test sends are authorized by this channel.
+- Apply additive `migrations/0025_internal_notifications.sql` after the existing notification migration; `npx tsx scripts/apply-internal-notifications-migration.ts` is development-only. Published database changes require separate approval. No startup DDL or destructive backfill.
+- `bash scripts/test-notifications-isolated.sh` tests APIs in disposable PostgreSQL. After `npm run build`, `node scripts/check-notifications-ui.cjs` tests personal inboxes, persisted reading, minimum permissions, safe links, targeting and mobile unread navigation using synthetic HTTP fixtures only.
+- Manual WhatsApp template variable defaults are saved explicitly per template/language by `manage_whatsapp` or `admin`, with transactional audit. The three-field `/binding` compatibility endpoint only accepts employee name, username and phone, and shares those choices with the existing Templates editor when its variable schema is installed. The editor retains its existing approved catalog and preview-confirmation safeguards. Changed Meta structure, identity, approval status or sender account disables saved defaults until explicitly reviewed and saved; this never enables automation.
+- Apply additive `migrations/0028_notification_template_bindings.sql` using `npx tsx scripts/apply-notification-template-bindings-migration.ts` in development only. Production migration needs separate approval. Before migration, ordinary manual selection, preview, queueing and Meta sync remain available; saved defaults report unavailable.
 - **PWA & Mobile Apps**: Offers a Progressive Web App (PWA) and a native Expo mobile application for enhanced accessibility and offline capabilities.
 
 ## Development-stage data policy

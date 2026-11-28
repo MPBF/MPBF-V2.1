@@ -153,22 +153,22 @@ export default function CustomerModal({ row, onClose, onSaved }: { row: Row; onC
     setSaveError("");
     const name = form.name.trim();
     const nameAr = form.name_ar.trim();
-    if (!name) { setSaveError(translate("اسم العميل بالإنجليزية مطلوب.")); return; }
+    if (!name) { setSaveError("اسم العميل بالإنجليزية مطلوب."); return; }
     if (Boolean(form.drawer_letter) !== Boolean(form.drawer_number)) {
-      setSaveError(translate("اختر حرف الدرج ورقمه معًا."));
+      setSaveError("اختر حرف الدرج ورقمه معًا.");
       return;
     }
     const limits: Record<(typeof editableTextKeys)[number], number> = { name: 200, name_ar: 200, tax_number: 20, phone: 20, city: 50 };
     const invalidLength = editableTextKeys.some((key) =>
       (!editing || form[key] !== toText(row[key])) && form[key].trim().length > limits[key],
     );
-    if (invalidLength) { setSaveError(translate("تجاوز أحد الحقول الحد الأقصى المسموح به.")); return; }
+    if (invalidLength) { setSaveError("تجاوز أحد الحقول الحد الأقصى المسموح به."); return; }
 
     const currentRep = form.sales_rep_id === "" ? null : Number(form.sales_rep_id);
     const originalRep = row.sales_rep_id == null ? null : Number(row.sales_rep_id);
     const unchangedAssignedRep = editing && currentRep === originalRep;
     if (currentRep !== null && (!Number.isInteger(currentRep) || (!unchangedAssignedRep && !representatives.some((rep) => rep.id === currentRep)))) {
-      setSaveError(translate("اختر مندوب مبيعات من القائمة المتاحة."));
+      setSaveError("اختر مندوب مبيعات من القائمة المتاحة.");
       return;
     }
 
@@ -249,7 +249,7 @@ export default function CustomerModal({ row, onClose, onSaved }: { row: Row; onC
         <span>{repsError}</span>
         <button type="button" className="customer-modal-retry" onClick={() => setRetry((value) => value + 1)}>{translate("إعادة المحاولة")}</button>
       </div>}
-      {saveError && <div className="error customer-modal-save-error" role="alert" aria-live="assertive">{saveError}</div>}
+      {saveError && <div className="error customer-modal-save-error" role="alert" aria-live="assertive">{translateError(saveError)}</div>}
 
       <form onSubmit={submit} noValidate>
         <div className="customer-modal-fields">

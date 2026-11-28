@@ -29,7 +29,8 @@ export const api = async (path: string, options: RequestInit = {}) => {
       429: "عدد المحاولات كبير. حاول مرة أخرى لاحقاً",
       500: "حدث خطأ داخلي في الخادم",
     };
-    throw new Error(translateError((i18n.language === "en" ? body.message_en : body.message) || body.message || fallbackByStatus[response.status] || "تعذر تنفيذ الطلب"));
+    throw Object.assign(new Error(translateError((i18n.language === "en" ? body.message_en : body.message) || body.message || fallbackByStatus[response.status] || "تعذر تنفيذ الطلب")),
+      { code: body.code, status: response.status });
   }
   return normalizePayload(body);
 };

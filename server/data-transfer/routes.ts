@@ -29,6 +29,23 @@ router.get("/operations/:id", asyncRoute("report", async (req, res) => {
   const id = uuid.parse(req.params.id);
   res.attachment(`MPBF-report-${id}.json`).json(await service.report(req.user!.id, id));
 }));
+router.get("/operations/:id/rejected", asyncRoute("rejected-report", async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  res.type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    .attachment(`MPBF-not-imported-${id}.xlsx`).send(await service.rejectedReport(req.user!.id, id, true));
+}));
+router.get("/previews/:id/rejected", asyncRoute("rejected-report", async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  res.type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    .attachment(`MPBF-not-imported-${id}.xlsx`).send(await service.rejectedReport(req.user!.id, id));
+}));
+router.post("/previews/:id/correct", asyncRoute("correct", async (req, res) => {
+  const input = z.object({ index: z.number().int().min(0).max(1999),
+    values: z.record(z.string().max(100), z.string().max(10000).nullable())
+      .refine(values => Object.keys(values).length > 0 && Object.keys(values).length <= 150),
+  }).strict().parse(req.body);
+  res.json(await service.correct(req.user!.id, uuid.parse(req.params.id), input));
+}));
 router.get("/backups/:id", asyncRoute("backup-download", async (req, res) => {
   const id = uuid.parse(req.params.id);
   res.attachment(`MPBF-backup-${id}.json`).json(await service.backup(req.user!.id, id));
@@ -56,11 +73,11 @@ const mapping = z.object({
   nullColumns: z.array(z.string().max(100)).max(150),
 }).strict();
 router.post("/preview", asyncRoute("preview", async (req, res) => {
-  const input = z.object({ version, file: z.object({
+  const input = z.object({ version, file: z.union([z.object({ receipt: uuid }).strict(), z.object({
     receipt: uuid, source: z.enum(["external", "same-database"]), schemaVersion: z.string().optional(),
     tables: z.array(z.object({ name: z.string().max(100), headers: z.array(z.string().max(200)).max(150),
       rows: z.array(z.record(z.string().max(200), z.string().max(10000).nullable())).max(2000) }).strict()).max(10),
-  }).strict(), mappings: z.array(mapping).min(1).max(10), confirmLocalIds: z.boolean().optional() }).strict().parse(req.body);
+  }).strict()]), mappings: z.array(mapping).min(1).max(10), confirmLocalIds: z.boolean().optional() }).strict().parse(req.body);
   res.json(await service.preview(req.user!.id, input.version, input.file, input.mappings, input.confirmLocalIds));
 }));
 router.post("/apply", asyncRoute("apply", async (req, res) => {

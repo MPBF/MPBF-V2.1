@@ -17,6 +17,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         import { createRoot } from "react-dom/client";
         import Modal from "./client/src/components/CustomerProductModal";
         const row = JSON.parse(new URLSearchParams(location.search).get("row") || "{}");
+        window.analytics=[];window.umami={track:(name,data)=>window.analytics.push({name,data})};
         createRoot(document.getElementById("root")).render(<Modal row={row}
           onSaved={() => { window.saved = true; }}
           onClose={() => { window.closed = true; }} />);
@@ -66,6 +67,10 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         await page.getByRole("button", { name: "الاستمرار في الحفظ" }).click();
       }
       await page.waitForFunction(() => window.saved === true);
+      const analytics = await page.evaluate(() => window.analytics);
+      assert.ok(analytics.some(e => e.name === "customer_product" && e.data.stage === "opened"));
+      assert.ok(analytics.some(e => e.name === "customer_product" && e.data.stage === "result" && e.data.outcome === "succeeded"));
+      assert.ok(analytics.every(e => !("customer_id" in e.data) && !("name" in e.data)));
     };
     for (const width of [390, 768, 1024]) {
       await open(width);
@@ -141,14 +146,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
         await page.screenshot({ path: "/tmp/customer-product-dropdowns-desktop.png" });
       }
       await page.locator("#cp-left").selectOption("4");
-      const writesBeforeWarning = writes.length;
-      await page.locator(".cp-save").click();
-      const warning = page.getByRole("alert", { name: "تنبيه اختلاف الجانبين" });
-      await warning.waitFor();
-      assert.equal(writes.length, writesBeforeWarning);
-      assert(await warning.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
-      if (width === 1024) await page.screenshot({ path: "/tmp/customer-product-facing-warning-desktop.png" });
-      await page.getByRole("button", { name: "العودة للتعديل" }).click();
+      assert.equal(await page.locator("#cp-right").inputValue(), "4");
+      assert.equal(await page.locator(".cp-facing-warning").count(), 0);
       await page.locator("#cp-left").selectOption("5");
       await save();
       assert.equal(writes.at(-1).body.customer_id, "1");
@@ -164,10 +163,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
     await page.locator("#cp-cut-length").selectOption("0");
     await save();
     assert.equal(writes.at(-1).body.cutting_length_cm, null);
-    await open(1024, { customer_id: 1 });
-    await page.locator("#cp-width").selectOption("30");
-    await page.locator("#cp-right").selectOption("5");
-    await page.locator("#cp-left").selectOption("4");
+    // Unequal historical/imported values remain untouched until a side is chosen.
+    await open(1024, { customer_id: 1, width: "30", right_facing: "5", left_facing: "4" });
     const beforeWarning = writes.length;
     await page.locator(".cp-save").click();
     await page.getByRole("alert", { name: "تنبيه اختلاف الجانبين" }).waitFor();

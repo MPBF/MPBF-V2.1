@@ -13,12 +13,24 @@ export function isManualCuttingCategory(name: string): boolean {
 export function punchingOptions(name: string): string[] {
   const normalized = name.toLocaleLowerCase();
   if (normalized.includes("علاقي") || normalized.includes("hanger") || normalized.includes("t-shirt")) {
-    return ["بدون", "علاقي", "علاقي هوك"];
+    return ["علاقي", "علاقي هوك"];
   }
   if (normalized.includes("بنانة") || normalized.includes("banana")) {
-    return ["بدون", "بنانة", "بنانة 6سم"];
+    return ["بنانة", "بنانة 6سم"];
+  }
+  if (normalized.includes("فحم") || normalized.includes("charcoal") || normalized.includes("coal")) {
+    return ["بدون", "بنانة"];
   }
   return ["بدون"];
+}
+
+/** Defaults apply when the user explicitly selects a category, never on load. */
+export function defaultPunching(name: string): string {
+  const options = punchingOptions(name);
+  if (options.includes("علاقي")) return "علاقي";
+  const normalized = name.toLocaleLowerCase();
+  if (normalized.includes("بنانة") || normalized.includes("banana")) return "بنانة";
+  return "بدون";
 }
 
 export function printingCylinderLength(value: unknown): number | null {

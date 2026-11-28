@@ -154,3 +154,31 @@ mtime_ms = 1791962153751
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:387ffb13-d9dd-4ad4-b62d-111597ce2ce4/586cd165-00ec-4bae-9793-9a677443ea8c/1f3cd904-688f-4ae4-a666-90b678142461"
 storage_version_token = "1791962189660829"
 content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+[[outputs]]
+id = "JnOuiU6gO7iAKx0-XlgrE"
+uri = "file://generated-artifacts/arabic-interface/arabic-interface-review.html"
+type = "html"
+title = "تقرير مراجعة الواجهة العربية"
+description = "النتائج واللقطات وتغطية 260 حالة عرض، مع توضيح حدود الاختبارات والملاحظات القائمة. يعمل دون اتصال."
+logical_id = "2a32edf2-439c-4ce5-811d-aab6b7b132a0"
+content_hash = "sha256:8693c04f78e58b8bd7ae45403ee919dc6d55fa3568ab903ac9d3fafbb9684efe"
+size = 2119843
+mtime_ms = 1795759477204
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:387ffb13-d9dd-4ad4-b62d-111597ce2ce4/2a32edf2-439c-4ce5-811d-aab6b7b132a0/096e99fb-c2c6-4cc7-acf9-03389067b1a8"
+storage_version_token = "1795759507408579"
+content_type = "text/html"
+
+[[outputs]]
+id = "Lwjz9k5HfCTMji5Bkw4gl"
+uri = "file://generated-artifacts/notifications-whatsapp-audit-ar.html"
+type = "html"
+title = "تقرير مراجعة الإشعارات واتصال واتساب"
+description = "تقرير عربي بالأدلة: جاهزية Meta وقاعدتي البيانات، عطل Webhook الإنتاج، نتائج 305 اختبارات، وحدود أي تجربة حية لاحقة."
+logical_id = "e7ce9143-ef25-4ffb-b229-e3fe66a6ae1d"
+content_hash = "sha256:15ed222246bdef4d98a2cb6d6672ca8f2a244a3d406f4d33a29f61d56404294c"
+size = 1627839
+mtime_ms = 1795773171865
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:387ffb13-d9dd-4ad4-b62d-111597ce2ce4/e7ce9143-ef25-4ffb-b229-e3fe66a6ae1d/fddaacf3-6202-468a-83d2-0c9caa6532d1"
+storage_version_token = "1795773216047977"
+content_type = "text/html"

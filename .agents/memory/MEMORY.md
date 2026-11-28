@@ -1,3 +1,4 @@
+- [Workflow listener state](workflow-listener-state.md) — a failed workflow may leave its server alive; HTTP 200 alone does not confirm managed startup recovery.
 - [Unused-import detection](unused-import-detection.md) — tsc --noUnusedLocals sweeps must catch TS6192/6196/6198 too, not just TS6133, or whole unused import blocks slip through.
 - [Mechanical file split](mechanical-file-split.md) — storage/routes/pages split conventions: IStorage sigs must match textually, routes ctx mutable-state rules, page move import fixes.
 - [Security & authz patterns](security-fixes.md) — durable route/webhook/AI-tool authz patterns, private-knowledge leak control, doc owner-binding, order-number concurrency, type-safety gotchas.
@@ -26,6 +27,8 @@
 - [Vite @/ alias fragility](vite-at-alias-resolution.md) — `@/` imports can break dev server during Vite dep re-optimization after lockfile churn; use relative imports in client code.
 - [Approved leave and absence](approved-requests-attendance.md) — show absence only after assigned shifts end; exempt dated approved leave, never infer legacy leave dates or change attendance/pay.
 - [Incomplete attendance and pay](wage-computation.md) — treat shifts with no verified checkout as non-payable pending correction; do not assume a payroll engine currently exists.
+- [HR audit hours](hr-audit-hours.md) — approved net work and overtime columns in hours:minutes; incomplete records show unknown, not estimated work.
+- [HR bulk correction](hr-bulk-correction.md) — user chose replacement of all selected times, not missing-only; confirm and save the whole group atomically.
 - [Number display formatting](number-formatting.md) — displayed numbers group thousands via central helpers (formatNumber / formatNumberAr); never group GPS coords/CSS/payloads/percentages, and never re-parse grouped output.
 - [Attendance engine aggregation](attendance-engine-aggregation.md) — self check-in writes many rows per shift-day; coalesce stamps to one record, MAX cumulative withdrawn, compute break once (never per-row sum).
 - [Legacy→new product prefill guard](legacy-map-prefill.md) — prefilling the reactive customer-product form needs a ref that preserves cutting_length through category select, releases on cylinder/length edit, resets on dialog close.
@@ -45,7 +48,7 @@
 - [users.id FK columns are integer](users-fk-column-types.md) — every column referencing users.id must be declared integer (live DB is ground truth); varchar decls are latent bugs that let String(id) casts compile; check `any`-typed objects too.
 - [PDF template path traversal](security-fixes.md) — /api/pdf/generate & generatePDFFromTemplate must resolve template paths and reject anything escaping the templates dir (was arbitrary file read for any authed user).
 - [Punching hook/banana detection](punching-hook-detection.md) — overrun % from substring match on punching (hook/علاقي/t-shirt=20%, banana/بنانة=10%, else 5%); new علاقي* variants auto-inherit, no enum.
-- [Dominant color extraction](color-extraction-clustering.md) — extractColors uses LAB weighted k-means + shade-merge → area-share %; ignoreWhite default true (bag substrate), % intentionally may not sum to 100.
+- [Printing artwork colors](color-extraction-clustering.md) — remove backgrounds before reading inks; merge shades; reuploads replace only that face’s palette, with manual editing retained.
 - [Encrypted restore safety](backup-restore-generated-columns.md) — full-copy scope includes accounts; require external safety copy and atomic rollback, not legacy partial salvage.
 - [pdfkit Arabic rendering](pdfkit-arabic-rendering.md) — pass raw Unicode + features:["rtla"]; never reshape+bidi first (garbles text); pre-reverse digit runs & mirror brackets.
 - [Route tests under ts-jest](route-tests-jest-cjs.md) — mock routes/shared, notification-manager & storage or jest crashes (multer TDZ) or hangs; x-test-user header auth pattern.
@@ -113,3 +116,15 @@
 - [Raw-mixing operator presentation](raw-mixing-mobile-actions.md) — three actions share one phone row; film operators keep mix history but not saved composition.
 - [Archive search approval](production-history-search-approval.md) — synthetic local measurements only; separate approval before any index/schema change or published DB change; no search/customer logging.
 - [Shared CSS cascade](shared-css-cascade.md) — identical rules can change behavior when moved; keep reduced-motion overrides after local animation shorthands in lazy components.
+- [Table width verification](table-column-width-verification.md) — compare rendered before/after widths in both languages; auto-layout widths can exceed declared CSS widths.
+- [Factory report branding](report-branding-policy.md) — every future report design in this project must include the factory logo and factory name.
+- [Workflow analytics privacy](workflow-analytics-privacy.md) — approved aggregate-only tracking; no identities, business content or raw errors; distinguish unconfirmed saves and print handoffs.
+- [Notification center scope](notification-center-scope.md) — WhatsApp first; both API-key directions; schedules and live test sending require separate approval.
+- [Late browser replies](browser-late-response-verification.md) — wait for browser completion and rendering before asserting stale replies were ignored.
+- [WhatsApp media retention](whatsapp-media-retention.md) — permanent private retention, 25 MiB/file and 10 GiB total; primary-only capture and separately approved live activation.
+- [Notification test isolation](notification-test-environment.md) — inherited provider settings can override synthetic webhook credentials even with a disposable database.
+- [Manual message confirmation](manual-message-confirmation.md) — preview expiry must not prevent recovery of an already committed batch after a lost response.
+- [Arabic interface typography](arabic-interface-typography.md) — user approved Noto Sans Arabic to improve Arabic UI readability and consistency.
+- [Mobile layout viewport](mobile-layout-viewport.md) — emulated mobile innerWidth may expand around overflow and falsely pass width checks; compare the layout viewport too.
+- [Live-language validation](live-language-validation.md) — resolve existing validation messages at render time; language switches preserve draft values and selected IDs, not old localized labels.
+- [Legacy WhatsApp callback](whatsapp-legacy-callback.md) — user identified m.modplastic.com as the previous system; moving its receiver requires an approved handover.

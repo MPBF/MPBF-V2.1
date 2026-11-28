@@ -5,6 +5,28 @@ description: Avoid false failures when checking focus-dependent controls in mult
 
 Run focus-dependent interaction checks sequentially across responsive iframe viewports, not concurrently.
 
+Bring the application target to the foreground before testing browser PDF
+exports after opening a separate print target.
+
+**Why:** Chromium can delay image decoding and canvas-clone work in background
+targets, making a working foreground export appear permanently busy. A loaded
+off-screen iframe image can also have a pending `decode()` despite valid
+`complete` and `naturalWidth`.
+
+**How to apply:** activate the correct CDP page before export interactions.
+For already-loaded embedded PNGs in print iframes, verify load completion and
+nonzero natural dimensions rather than requiring an additional decode/paint.
+
+For native `<details>`, verify the `open` state and descendant `checkVisibility()`,
+not the presence of layout rectangles, when asserting that collapsed content is hidden.
+
+**Why:** Chromium may retain descendant layout rectangles while the closed
+disclosure suppresses their rendering through content visibility.
+
+**How to apply:** assert collapsed visibility first, activate the summary, and
+assert visibility again; keep focusability and actual keyboard activation as
+separate checks rather than claiming one establishes the other.
+
 **Why:** Iframes share the browser's active focus. Focusing a combobox in one frame can blur and close a dropdown in another, producing false failures even though each viewport works on its own.
 
 **How to apply:** Finish one frame's search, keyboard, selection, and blur checks before starting the next. Hidden or transparent frames still compete for focus.
@@ -127,6 +149,14 @@ cancel checks alone does not establish focus recovery through those transitions.
 Keep physical rotation dimensions consistent with the chosen phone, and test
 breakpoint-crossing focus separately rather than treating it as ordinary
 low-height keyboard coverage.
+
+For native Enter activation through Chromium's protocol, distinguish a key
+notification from the character/default action; use the complete Enter payload,
+including carriage-return text, with the intended page focused.
+
+**Why:** a focused native button received protocol key events without activating
+until the character payload was supplied. That was a harness issue, not a broken
+React click handler or a reason to replace keyboard testing with DOM clicks.
 
 Distinguish native browser confirmations from application dialogs in isolated
 headless tests. Never replace `window.confirm` just to exercise nested dialogs.

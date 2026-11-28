@@ -57,6 +57,7 @@ const messages: Record<string, [string, string]> = {
   planning: ["التخطيط والمراقبة", "Planning and monitoring"],
   mixing: ["خلط مواد الخام", "Raw material mixing"],
   raw: ["صالة الخام", "Raw materials hall"],
+  deliveries: ["تسليم العملاء", "Customer deliveries"],
   title: ["تشغيل الإنتاج", "Production operations"], intro: ["كل رول يسير في مساره؛ والدفعات تصل للمخزون عند استلامها.", "Each roll moves on its own; batches enter stock when received."],
   management: ["إدارة الإنتاج", "Production management"], film: ["تشغيل الفيلم", "Film operations"], printing: ["تشغيل الطباعة", "Printing operations"], cutting: ["تشغيل القص", "Cutting operations"], hall: ["صالة الإنتاج", "Production hall"], warehouse: ["المنتجات التامة", "Finished products"], roll: ["سجل الرول", "Roll record"],
   reload: ["تحديث البيانات", "Refresh data"], retry: ["إعادة المحاولة", "Retry"], failedLoad: ["تعذر تحميل بيانات الإنتاج.", "Production data could not be loaded."], loading: ["جارٍ تحميل بيانات الإنتاج", "Loading production data"], noRows: ["لا توجد سجلات لعرضها الآن", "There are no records to show right now"], unrecorded: ["غير مسجل", "Unrecorded"], ready: ["جاهز", "Ready"], running: ["قيد التشغيل", "In progress"], started: ["بدأ الإنتاج", "Production started"], start: ["بدء الإنتاج", "Start production"], noEligible: ["لا توجد أوامر مؤهلة لهذه المرحلة.", "No orders are eligible for this stage."],
@@ -439,7 +440,7 @@ const kgHundredths=(value:string|number|null|undefined):bigint=>{
 function Hall({state,user,language,reload}:{state:ProductionState;user:ProductionUser;language:string;reload:()=>Promise<void>}) {
   const canReceive=hasProductionPermission(user,"receive_production"), write=useWrite(reload,language);
   const [drafts,setDrafts]=useState<ReceiptDraft[]>([emptyDraft()]),[notes,setNotes]=useState(""),[selected,setSelected]=useState<number[]>([]);
-  const [receiptOpen,setReceiptOpen]=useState(false),[savedReceipt,setSavedReceipt]=useState<ProductionReceipt|null>(null),[formError,setFormError]=useState("");
+  const [receiptOpen,setReceiptOpen]=useState(false),[savedReceipt,setSavedReceipt]=useState<ProductionReceipt|null>(null),[formError,setFormError]=useState<"" | { ar: string; en: string }>("");
   const receiptOpener=useRef<HTMLButtonElement|null>(null);
   const closeReceipt=useCallback(()=>setReceiptOpen(false),[]);
   const receiptDraft=useRef("");
@@ -448,26 +449,26 @@ function Hall({state,user,language,reload}:{state:ProductionState;user:Productio
   const addLine=()=>{setSavedReceipt(null);setDrafts(rows=>rows.length<100?[...rows,emptyDraft()]:rows);};
   const submit=(event:FormEvent)=>{
     event.preventDefault();
-    if(drafts.length>100){setFormError(language==="en"?"A voucher can contain at most 100 lines.":"يمكن أن يحتوي السند على 100 سطر كحد أقصى.");return;}
+    if(drafts.length>100){setFormError({en:"A voucher can contain at most 100 lines.",ar:"يمكن أن يحتوي السند على 100 سطر كحد أقصى."});return;}
     const normalized: { orderId: string; quantity: string }[] = [];
     for (let index = 0; index < drafts.length; index++) {
       const row = drafts[index];
       if (!row.orderId) {
-        setFormError(language==="en"?`Choose a production order in line ${index+1}.`:`اختر أمر الإنتاج في السطر ${index+1}.`);
+        setFormError({en:`Choose a production order in line ${index+1}.`,ar:`اختر أمر الإنتاج في السطر ${index+1}.`});
         return;
       }
       try {
         normalized.push({ orderId: row.orderId, quantity: normalizeReceiptQuantity(row.quantity) });
       } catch (cause) {
         const reason = cause as Error & { message_ar?: string; message_en?: string };
-        setFormError(language==="en"?(reason.message_en||"Enter a valid positive quantity in kg."):(reason.message_ar||"أدخل كمية صحيحة وموجبة بالكيلوجرام."));
+        setFormError({en:reason.message_en||"Enter a valid positive quantity in kg.",ar:reason.message_ar||"أدخل كمية صحيحة وموجبة بالكيلوجرام."});
         return;
       }
     }
     const totalsByOrder=new Map<string,bigint>();
     normalized.forEach(row=>totalsByOrder.set(row.orderId,(totalsByOrder.get(row.orderId)??0n)+kgHundredths(row.quantity)));
     const exceeded=[...totalsByOrder].find(([orderId,total])=>total>kgHundredths(eligible.find(order=>String(order.id)===orderId)?.remaining_kg));
-    if(exceeded){const order=eligible.find(item=>String(item.id)===exceeded[0]);setFormError(language==="en"?`Receipt quantity exceeds the available ${order?.production_order_number??"order"} balance.`:`كمية الاستلام تتجاوز المتاح للأمر ${order?.production_order_number??""}.`);return;}
+    if(exceeded){const order=eligible.find(item=>String(item.id)===exceeded[0]);setFormError({en:`Receipt quantity exceeds the available ${order?.production_order_number??"order"} balance.`,ar:`كمية الاستلام تتجاوز المتاح للأمر ${order?.production_order_number??""}.`});return;}
     setFormError("");
     const items=normalized.map(row=>({
       production_order_id:Number(row.orderId),
@@ -528,7 +529,7 @@ function Hall({state,user,language,reload}:{state:ProductionState;user:Productio
       notes={notes}
       saving={write.saving}
       locked={lockReceipt}
-      error={formError||write.error}
+      error={formError ? (language === "en" ? formError.en : formError.ar) : write.error}
       savedReceipt={savedReceipt}
       openerRef={receiptOpener}
       onDraftChange={setRow}
