@@ -190,6 +190,12 @@ deliberately resetting/deleting the ledger.
 
 ## Verification
 
+The read-only production recheck and staged approval/rollback plan are recorded in
+`docs/whatsapp-production-recovery-approval-2026-11-27.md`. Missing singleton
+settings rows do not by themselves justify rerunning schema migrations. That
+plan is not authorization to write production data, transfer archived content,
+change Meta configuration, or publish.
+
 `bash scripts/test-notifications-isolated.sh` uses disposable local PostgreSQL
 only and strips real Meta/sync secrets from its test process. Tests cover
 inbound/outbound archive, duplicate webhooks, account isolation, signature

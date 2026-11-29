@@ -28,8 +28,24 @@ export const sendInput = z.object({
 export const messageProjection = `id,batch_id,user_id,recipient_name,phone,template_name,language,body,category,
   status,error_code,retryable,attempts,created_at,updated_at`;
 export async function readSettings(db: Queryable, lock = false) {
-  const { rows } = await db.query(`SELECT * FROM notification_settings WHERE id=1${lock ? " FOR UPDATE" : ""}`);
-  if (!rows[0]) throw httpError(503, "إعدادات الإشعارات غير جاهزة؛ يلزم تطبيق الترحيل", "Notification schema is not ready; apply the migration");
+  let result: Awaited<ReturnType<Queryable["query"]>>;
+  try {
+    result = await db.query(`SELECT * FROM notification_settings WHERE id=1${lock ? " FOR UPDATE" : ""}`);
+  } catch (error) {
+    // PostgreSQL undefined table/column: do not expose driver details or repair
+    // the schema here. Other failures must not be misdiagnosed as migrations.
+    const code = (error as { code?: string } | null)?.code;
+    if (code === "42P01" || code === "42703") {
+      throw httpError(503,
+        "مخطط إعدادات الإشعارات غير مكتمل؛ على مسؤول مخول التحقق من قاعدة البيانات المستهدفة ومراجعة الترحيل المعتمد قبل تطبيقه. لم تتغير حالة الإرسال",
+        "Notification settings schema is incomplete; an authorized administrator must verify the target database and review the approved migration before applying it. Sending state is unchanged");
+    }
+    throw error;
+  }
+  const { rows } = result;
+  if (!rows[0]) throw httpError(503,
+    "صف تهيئة إعدادات الإشعارات مفقود؛ على مسؤول مخول التحقق من قاعدة البيانات المستهدفة ومراجعة خطة تهيئة بيانات معتمدة. لا يُنشأ الصف تلقائيًا ولم تتغير حالة الإرسال",
+    "Notification settings initialization row is missing; an authorized administrator must verify the target database and review an approved data-initialization plan. The row is not created automatically and sending state is unchanged");
   return rows[0];
 }
 export function settingsView(s: any) {
