@@ -17,4 +17,10 @@ Absence is assessed only on workdays according to the employee's assigned shift.
 
 **Why:** The user explicitly selected «أيام العمل حسب وردية الموظف».
 
-**How to apply:** Preserve those confirmed parameters. Treatment of paid/unpaid leave and food allowance proration still needs confirmation; do not infer financial deductions from every empty calendar day.
+**How to apply:** Preserve those confirmed parameters; do not infer financial deductions from every empty calendar day.
+
+The user approved a fixed monthly food allowance without automatic proration. Approved leave is excluded from automatic absence deductions and presented for paid/unpaid review. Payroll has separate permissions from attendance access. Attendance retrieval, manual daily entries and monthly Excel import operate on separate payroll records; refreshing attendance must not overwrite manual edits without confirmation.
+
+**Why:** The user explicitly approved the proposed payroll design including these safeguards.
+
+**How to apply:** Show daily detail and import previews, flag incomplete attendance rather than inventing hours, and preserve original attendance records.
