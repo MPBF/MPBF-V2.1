@@ -102,7 +102,7 @@ export async function correctAttendanceBulk(input: z.infer<typeof bulkCorrection
   });
 }
 
-async function correctAttendanceInTransaction(tx: CorrectionTransaction, input: Correction, actorId: number) {
+export async function correctAttendanceInTransaction(tx: CorrectionTransaction, input: Correction, actorId: number, validateOnly = false) {
   const range = dayRange(input.shift_date);
     // Same per-employee lock as self-attendance and the existing checkout correction.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${18497}, ${input.user_id})`);
@@ -128,6 +128,7 @@ async function correctAttendanceInTransaction(tx: CorrectionTransaction, input: 
     const checkIn = new Date(timeline[0].occurred_at);
     const checkOut = new Date(timeline[timeline.length - 1].occurred_at);
     const creatingDay = input.session_id == null && input.expected_events.length === 0;
+    let assignedCreation = false;
     if (creatingDay) {
       if (checkIn < range.start || checkIn >= range.end) conflict("وقت الحضور لا يطابق تاريخ السجل");
       // An empty calendar row is an optimistic snapshot too. Check all sessions,
@@ -157,6 +158,7 @@ async function correctAttendanceInTransaction(tx: CorrectionTransaction, input: 
           or(isNull(user_shift_assignments.unassigned_at), gt(user_shift_assignments.unassigned_at, checkIn)),
         )).orderBy(desc(user_shift_assignments.assigned_at)).limit(1);
       if (assignment) {
+        assignedCreation = true;
         const shift = assignment.shift;
         const occurrence = currentShiftOccurrence({
           id: shift.id, startTime: shift.start_time, endTime: shift.end_time,
@@ -165,7 +167,7 @@ async function correctAttendanceInTransaction(tx: CorrectionTransaction, input: 
         }, checkIn);
         if (!occurrence || occurrence.shiftDate !== input.shift_date) return conflict("وقت الحضور خارج نافذة الوردية المحددة");
         if (checkOut.getTime() > occurrence.shiftStartAt.getTime() + 86400000) conflict("تجاوزت الجلسة مهلة التصحيح البالغة 24 ساعة من بداية الوردية");
-        [session] = await tx.insert(attendance_sessions).values({
+        if (!validateOnly) [session] = await tx.insert(attendance_sessions).values({
           user_id: input.user_id, shift_assignment_id: assignment.id, shift_id: shift.id,
           shift_date: input.shift_date, shift_start_at: occurrence.shiftStartAt, shift_end_at: occurrence.shiftEndAt,
           window_start_at: occurrence.start, window_end_at: occurrence.end,
@@ -183,7 +185,7 @@ async function correctAttendanceInTransaction(tx: CorrectionTransaction, input: 
       const overlapping = await tx.select({ id: attendance_sessions.id }).from(attendance_sessions)
         .where(correctionSessionOverlap(input.user_id, checkIn, checkOut, session.id)).limit(1);
       if (overlapping.length) conflict("أوقات التصحيح تتداخل مع وردية أخرى");
-    } else if (timeline.some((event) => {
+    } else if (!assignedCreation && timeline.some((event) => {
       const time = new Date(event.occurred_at);
       return time < range.start || time >= range.end;
     })) {
@@ -198,6 +200,7 @@ async function correctAttendanceInTransaction(tx: CorrectionTransaction, input: 
         )).limit(1);
       if (otherBreaks.length) conflict("يسمح باستراحة واحدة فقط في اليوم");
     }
+    if (validateOnly) return { success: true };
     const now = new Date();
     for (const event of timeline) {
       if (event.id != null) {
