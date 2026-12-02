@@ -1,0 +1,263 @@
+// Built, signed-in UI with synthetic API fixtures only; never contacts factory data.
+require("tsx/cjs");
+const assert = require("node:assert/strict");
+const { spawn, execFileSync } = require("node:child_process");
+const fs = require("node:fs/promises");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const WebSocket = require("ws");
+const { randomUUID } = require("node:crypto");
+const { monthDays, payrollTotals, payrollChanges, validateEntries, markManualChanges } = require("../server/payroll-engine.ts");
+const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payroll-excel.ts");
+
+(async () => {
+  const root = path.resolve("dist/public");
+  await fs.access(path.join(root, "index.html"));
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(), "payroll-ui-"));
+  let lang = "ar", permissions = ["manage_payroll"], revision = 0, entries = [];
+  const employees = [{ id: 41, nameAr: "موظف تجريبي", nameEn: "Synthetic employee", username: "payroll-fixture" }];
+  const previews = new Map(), errors = [], requests = [];
+  let loseResponse = false, allowDialog = false, dialogs = 0, commitCalls = 0;
+  const current = month => ({ month, revision, entries, employees, totals: payrollTotals(entries, month) });
+  const json = (res, value, status = 200) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, "http://fixture.invalid");
+    try {
+      if (!url.pathname.startsWith("/api/")) {
+        const file = /^\/(?:assets|fonts)\//.test(url.pathname) ? path.resolve(root, `.${url.pathname}`) : path.join(root, "index.html");
+        assert.ok(file.startsWith(`${root}/`));
+        const ext = path.extname(file);
+        res.writeHead(200, { "Content-Type": ext === ".js" ? "text/javascript" : ext === ".css" ? "text/css" : ext === ".woff2" ? "font/woff2" : "text/html" });
+        res.end(await fs.readFile(file)); return;
+      }
+      requests.push(`${req.method} ${url.pathname}`);
+      if (url.pathname === "/api/me") return json(res, { user: { id: 999, username: "synthetic", preferred_language: lang, permissions } });
+      if (url.pathname === "/api/me/language") {
+        const body = JSON.parse(await bodyText(req)); lang = body.preferred_language || body.language || lang;
+        return json(res, { preferred_language: lang });
+      }
+      if (url.pathname === "/api/public-branding") return json(res, { companyNameAr: "مصنع تجريبي", companyNameEn: "Synthetic factory", defaultLanguage: lang });
+      if (url.pathname === "/api/notifications/internal/unread-count") return json(res, { count: 0 });
+      const match = /^\/api\/hr\/payroll\/(\d{4}-\d{2})(\/.*)?$/.exec(url.pathname);
+      if (!match) throw Error(`Unexpected API request: ${req.method} ${url.pathname}`);
+      const month = match[1], action = match[2] || "";
+      if (req.method === "GET" && !action) return json(res, current(month));
+      if (action === "/template") {
+        res.writeHead(200, { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+        return res.end(await createPayrollTemplate(month, employees, entries));
+      }
+      if (action === "/import-preview") {
+        const { buffer, base } = await multipart(req);
+        assert.equal(Number(base), revision);
+        const next = await parsePayrollWorkbook(buffer, month, new Set([41]), entries);
+        const preview = { id: randomUUID(), month, revision, entries: next, totals: payrollTotals(next, month),
+          changes: payrollChanges(entries, next), expiresAt: new Date(Date.now() + 900000).toISOString() };
+        previews.set(preview.id, preview);
+        return json(res, preview);
+      }
+      if (action === "/preview") {
+        assert.equal(req.headers["content-type"], "application/json");
+        const input = JSON.parse(await bodyText(req));
+        assert.equal(input.revision, revision);
+        let next;
+        if (input.kind === "manual") {
+          next = validateEntries(month, input.entries, new Set([41])); markManualChanges(entries, next);
+        } else {
+          next = [{ userId: 41, salary: "2400.00", food: "200.00", days: monthDays(month).map((date, i) => ({
+            date, status: "worked", minutes: i === 0 ? 600 : i === 1 ? 360 : 480,
+            source: "attendance", note: "Verified net attendance",
+          })) }];
+        }
+        const preview = { id: randomUUID(), month, revision, entries: next, totals: payrollTotals(next, month),
+          changes: payrollChanges(entries, next), expiresAt: new Date(Date.now() + 900000).toISOString() };
+        previews.set(preview.id, preview);
+        return json(res, preview);
+      }
+      if (action === "/commit") {
+        commitCalls++;
+        const { previewId } = JSON.parse(await bodyText(req)), preview = previews.get(previewId);
+        assert.ok(preview);
+        if (!preview.committed) { entries = preview.entries; revision++; preview.committed = true; }
+        if (loseResponse) { loseResponse = false; return json(res, { message: "Synthetic unavailable response after a committed save." }, 503); }
+        return json(res, current(month));
+      }
+      throw Error(`Unexpected payroll request: ${action}`);
+    } catch (error) { errors.push(error.message); if (!res.headersSent) json(res, { message: error.message }, 500); }
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const chrome = spawn(process.env.CHROMIUM_PATH || execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(),
+    ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"],
+    { stdio: ["ignore", "ignore", "pipe"] });
+  let ws, session, serial = 0, checks = 0;
+  const pending = new Map();
+  const send = (method, params = {}, browser = false) => new Promise((resolve, reject) => {
+    const id = ++serial;
+    const timer = setTimeout(() => { pending.delete(id); reject(Error(`CDP timeout ${method}`)); }, 15000);
+    pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
+    ws.send(JSON.stringify({ id, method, params, ...(!browser && session ? { sessionId: session } : {}) }));
+  });
+  const check = (text, actual, expected = true) => { assert.deepEqual(actual, expected, text); checks++; console.log(`PASS ${text}`); };
+  try {
+    const address = await new Promise((resolve, reject) => {
+      let output = "";
+      const timer = setTimeout(() => reject(Error("Chromium startup timeout")), 20000);
+      chrome.stderr.on("data", chunk => {
+        output += chunk; const match = output.match(/DevTools listening on (ws:\/\/\S+)/);
+        if (match) { clearTimeout(timer); resolve(match[1]); }
+      });
+      chrome.once("error", reject);
+    });
+    ws = new WebSocket(address);
+    await new Promise(resolve => ws.once("open", resolve));
+    ws.on("message", raw => {
+      const event = JSON.parse(String(raw));
+      if (event.id) {
+        const handler = pending.get(event.id); if (!handler) return; pending.delete(event.id);
+        if (event.error) handler.reject(Error(event.error.message)); else handler.resolve(event.result);
+      } else if (event.method === "Runtime.exceptionThrown") errors.push(event.params.exceptionDetails.exception?.description || event.params.exceptionDetails.text);
+      else if (event.method === "Page.javascriptDialogOpening") {
+        dialogs++; void send("Page.handleJavaScriptDialog", { accept: allowDialog });
+      }
+    });
+    const { targetId } = await send("Target.createTarget", { url: "about:blank" }, true);
+    session = (await send("Target.attachToTarget", { targetId, flatten: true }, true)).sessionId;
+    await send("Page.enable"); await send("Runtime.enable");
+    const evaluate = async expression => {
+      const result = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+      if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description || expression);
+      return result.result.value;
+    };
+    const wait = async expression => {
+      for (let i = 0; i < 120; i++) {
+        if (await evaluate(expression)) return;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      throw Error(`Timeout ${expression}; ${JSON.stringify(errors)}; recent requests ${JSON.stringify(requests.slice(-8))}`);
+    };
+    const click = async selector => evaluate(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+    const value = async (selector, input) => evaluate(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});if(!el)throw Error("Missing input");Object.getOwnPropertyDescriptor(el.tagName==="SELECT"?HTMLSelectElement.prototype:HTMLInputElement.prototype,"value").set.call(el,${JSON.stringify(input)});el.dispatchEvent(new Event(el.tagName==="SELECT"?"change":"input",{bubbles:true}));})()`);
+    const button = async text => evaluate(`[...document.querySelectorAll('.monthly-payroll button')].find(b=>b.textContent.trim()===${JSON.stringify(text)})?.click()`);
+    const pointer = async selector => {
+      const point = await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:"center"});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 });
+    };
+    const open = async () => {
+      await evaluate("window.__oldPayrollDocument=true");
+      await send("Page.navigate", { url: `${origin}/hr` });
+      await wait("!window.__oldPayrollDocument&&!!document.querySelector('.monthly-payroll .mp-month')&&!document.querySelector('.mp-skeleton')");
+    };
+    const snapshot = async name => {
+      await fs.mkdir("generated-artifacts/payroll", { recursive: true });
+      const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 75, captureBeyondViewport: false });
+      await fs.writeFile(`generated-artifacts/payroll/${name}.jpg`, Buffer.from(shot.data, "base64"));
+    };
+    await open();
+    check("payroll-only role has no attendance/shifts access", await evaluate("document.querySelector('#hr-tab-shifts')===null"));
+    check("no unauthorized HR data request", requests.includes("GET /api/hr/data"), false);
+    await value(".mp-add-row select", "41"); await button("إضافة للمسودة");
+    await wait("!!document.querySelector('.mp-employee-fields input')");
+    await value(".mp-employee-fields input", "2400");
+    await value(".mp-employee-fields label:nth-child(2) input", "200");
+    const date = await evaluate("document.querySelector('.mp-month').value+'-01'");
+    await value(`[aria-label="حالة اليوم ${date}"]`, "worked");
+    await value(`[aria-label="وقت العمل أو الدقائق ${date}"]`, "10:00");
+    await evaluate(`document.querySelector(${JSON.stringify(`[aria-label="وقت العمل أو الدقائق ${date}"]`)}).dispatchEvent(new FocusEvent('focusout',{bubbles:true}))`);
+    await value(`[aria-label="ملاحظة ${date}"]`, "Synthetic reviewed work");
+    await button("معاينة الإدخال اليدوي");
+    await wait("!!document.querySelector('.mp-preview')");
+    check("manual preview did not commit", revision, 0);
+    check("manual preview uses daily overtime30", await evaluate("document.querySelector('.mp-preview').textContent.includes('30')"));
+    loseResponse = true;
+    await click(".mp-preview .mp-btn.primary");
+    await wait("!!document.querySelector('.mp-alert.error')&&!document.querySelector('.mp-preview .mp-btn.primary').disabled");
+    check("lost response retained confirmation preview", await evaluate("!!document.querySelector('.mp-preview')"));
+    check("lost response committed only once", revision, 1);
+    await click(".mp-preview .mp-btn.primary");
+    await wait("!!document.querySelector('.mp-alert.success')");
+    check("retry did not duplicate committed snapshot", revision, 1);
+    check("same commit retried twice", commitCalls, 2);
+    await button("مراجعة الأيام");
+    await wait("!!document.querySelector('.mp-employee-fields input')");
+    check("saved salary reopened", await evaluate("document.querySelector('.mp-employee-fields input').value"), "2400.00");
+    await value(".mp-employee-fields input", "2500");
+    const beforeDialogs = dialogs;
+    await value(".mp-month", "2026-10");
+    check("declining month change preserves draft", await evaluate("document.querySelector('.mp-employee-fields input').value"), "2500");
+    check("unsaved navigation asked confirmation", dialogs > beforeDialogs);
+    await pointer(".flag-language-selector__trigger");
+    await wait("!!document.querySelector('[role=menuitemradio]')");
+    await click('[role=menuitemradio][data-language=en]');
+    await wait("document.documentElement.lang==='en'");
+    check("language switch preserves salary draft and selected employee", await evaluate("document.querySelector('.mp-employee-fields input').value"), "2500");
+    await pointer(".flag-language-selector__trigger");
+    await wait("!!document.querySelector('[role=menuitemradio]')");
+    await click('[role=menuitemradio][data-language=ar]');
+    await wait("document.documentElement.lang==='ar'");
+    for (const width of [390, 768, 1440]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      check(`Arabic layout stays within ${width}px`, await evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1"));
+      await snapshot(`ar-${width}`);
+    }
+    allowDialog = true;
+    lang = "en"; permissions = ["view_payroll"];
+    await open(); allowDialog = false;
+    check("readonly English has no mutation actions", await evaluate("![...document.querySelectorAll('.monthly-payroll button')].some(b=>/Preview actual|Preview manual|Preview import|Add to draft/.test(b.textContent))"));
+    check("English payroll copy stays English", await evaluate("!/[\\u0600-\\u06ff]/.test(document.querySelector('.monthly-payroll').innerText)"));
+    await button("Review days"); await wait("!!document.querySelector('.mp-employee-fields input')");
+    check("readonly salary cannot be changed", await evaluate("document.querySelector('.mp-employee-fields input').disabled"));
+    for (const width of [390, 768, 1440]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      check(`English layout stays within ${width}px`, await evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1"));
+      await snapshot(`en-${width}`);
+    }
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    check("keyboard can focus an interactive control", await evaluate("document.activeElement!==document.body"));
+    allowDialog = true; permissions = ["manage_payroll"]; await open(); allowDialog = false;
+    await button("Preview actual attendance"); await wait("!!document.querySelector('.mp-preview')");
+    check("actual-attendance preview does not save early", revision, 1);
+    await click(".mp-preview .mp-btn.primary"); await wait("!!document.querySelector('.mp-alert.success')");
+    check("actual attendance includes separate overtime30/deduction20", payrollTotals(entries, date.slice(0, 7))["41"].net, "2610.00");
+    const ExcelJS = require("exceljs");
+    const book = new ExcelJS.Workbook(); await book.xlsx.load(await createPayrollTemplate(date.slice(0, 7), employees, entries));
+    book.getWorksheet("Employees").getCell("D2").value = "300.00";
+    await fs.mkdir("generated-artifacts/payroll", { recursive: true });
+    const importFile = path.resolve("generated-artifacts/payroll/import.xlsx");
+    await fs.writeFile(importFile, Buffer.from(await book.xlsx.writeBuffer()));
+    const { root: documentRoot } = await send("DOM.getDocument");
+    const { nodeId } = await send("DOM.querySelector", { nodeId: documentRoot.nodeId, selector: ".mp-add-row input[type=file]" });
+    await send("DOM.setFileInputFiles", { nodeId, files: [importFile] });
+    await button("Preview import"); await wait("!!document.querySelector('.mp-preview')");
+    check("Excel preview keeps saved food unchanged", entries[0].food, "200.00");
+    await click(".mp-preview .mp-btn.primary"); await wait("!!document.querySelector('.mp-alert.success')");
+    check("confirmed Excel import saved edited food", entries[0].food, "300.00");
+    await open();
+    check("Excel result survived reloading", await evaluate("document.querySelector('.mp-table tbody tr').textContent.includes('300')"));
+    check("no browser or unhandled API errors", errors, []);
+    console.log(`${checks} payroll UI checks passed using synthetic fixtures.`);
+  } finally {
+    ws?.close();
+    const closed = new Promise(resolve => chrome.once("exit", resolve));
+    chrome.kill("SIGTERM");
+    await closed;
+    await new Promise(resolve => server.close(resolve));
+    await fs.rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function bodyText(req) {
+  let body = ""; for await (const chunk of req) body += chunk; return body;
+}
+function multipart(req) {
+  return new Promise((resolve, reject) => {
+    const parser = require("busboy")({ headers: req.headers });
+    const chunks = []; let base = "";
+    parser.on("field", (name, value) => { if (name === "revision") base = value; });
+    parser.on("file", (_name, file) => file.on("data", chunk => chunks.push(chunk)));
+    parser.on("close", () => resolve({ buffer: Buffer.concat(chunks), base }));
+    parser.on("error", reject); req.pipe(parser);
+  });
+}

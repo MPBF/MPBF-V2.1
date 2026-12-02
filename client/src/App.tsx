@@ -183,7 +183,7 @@ const nav = [
   ["/production", "الإنتاج والتشغيل", Factory, ["admin", ...productionPermissions, "view_mixing", "manage_mixing"]],
   ["/planning", "التخطيط والمراقبة", Gauge, ["admin", "view_production", "manage_production"]],
   ["/warehouse", "المستودع", Boxes, ["view_production_hall", "view_finished_inventory", "receive_production", "manage_finished_warehouse", "view_raw_inventory", "manage_raw_materials"]],
-  ["/hr", "الموارد البشرية", UsersRound, ["manage_hr", "manage_attendance", "admin"]],
+  ["/hr", "الموارد البشرية", UsersRound, ["manage_hr", "manage_attendance", "view_payroll", "manage_payroll", "admin"]],
   ["/notifications", "مركز الإشعارات", FileText, NOTIFICATION_PERMISSIONS],
   ["/admin", "الإدارة", Shield, ["manage_users", "manage_roles", "manage_sections", "manage_settings", "manage_machines", "manage_maintenance", "manage_categories", "manage_items", "manage_master_batch", "manage_definitions", "view_orders", "manage_customers", "manage_orders", "admin"]],
 ] as const;
@@ -974,7 +974,7 @@ function App() {
   return <Layout user={auth.user} setUser={auth.setUser} branding={branding}><DeferredContent><Switch>
     <Route path="/">{isAdmin ? <Dashboard user={auth.user} /> : <UserDashboard user={auth.user} />}</Route>
     <Route path="/my-dashboard"><UserDashboard user={auth.user} /></Route>
-    <Route path="/hr"><HumanResources canReviewRequests={can(auth.user, ["admin"])} /></Route>
+    <Route path="/hr">{can(auth.user, ["manage_hr", "manage_attendance", "view_payroll", "manage_payroll", "admin"]) ? <HumanResources key={`${auth.user.id}:${JSON.stringify(auth.user.permissions)}`} canReviewRequests={can(auth.user, ["admin"])} canManageHr={can(auth.user, ["manage_hr", "manage_attendance", "admin"])} canViewPayroll={can(auth.user, ["view_payroll", "manage_payroll", "admin"])} canManagePayroll={can(auth.user, ["manage_payroll", "admin"])} /> : <div role="alert">{translate("لا تملك صلاحية تنفيذ هذا الإجراء")}</div>}</Route>
     <Route path="/notifications">{can(auth.user, NOTIFICATION_PERMISSIONS) ? <NotificationsPage key={`${auth.user.id}:${JSON.stringify(auth.user.permissions)}`} user={auth.user} /> : <div className="empty" role="alert"><strong>{translate("لا تملك صلاحية تنفيذ هذا الإجراء")}</strong><Link className="btn btn-muted" href="/">{translate("العودة للرئيسية")}</Link></div>}</Route>
     <Route path="/customers/:id"><CustomerDetail user={auth.user} /></Route>
     <Route path="/customers"><CustomersPage user={auth.user} /></Route>

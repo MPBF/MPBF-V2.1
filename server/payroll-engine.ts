@@ -1,0 +1,145 @@
+import { z } from "zod";
+import type { PayrollChange, PayrollDay, PayrollEntry, PayrollTotals } from "@shared/payroll";
+
+export function payrollError(message: string, status = 400): never {
+  throw Object.assign(new Error(message), { status });
+}
+export function monthDays(month: string): string[] {
+  if (!/^(20\d{2})-(0[1-9]|1[0-2])$/.test(month)) payrollError("Invalid payroll month (2000–2099).");
+  const [year, part] = month.split("-").map(Number);
+  return Array.from({ length: new Date(Date.UTC(year, part, 0)).getUTCDate() },
+    (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`);
+}
+const money = z.string().regex(/^(0|[1-9]\d{0,8})(\.\d{1,2})?$/);
+const daySchema = z.object({
+  date: z.string(),
+  status: z.enum(["worked", "absent", "paid_leave", "unpaid_leave", "rest", "pending"]),
+  minutes: z.number().int().min(0).max(1440).nullable(),
+  source: z.enum(["attendance", "manual", "import"]),
+  note: z.string().trim().max(1000),
+  scheduled: z.boolean().optional(),
+}).strict().superRefine((day, ctx) => {
+  if ((day.status === "pending" && day.minutes !== null) ||
+      (day.status !== "pending" && day.minutes === null) ||
+      (day.status !== "worked" && day.status !== "pending" && day.minutes !== 0)) {
+    ctx.addIssue({ code: "custom", message: "Minutes do not match the day status." });
+  }
+});
+export const entriesSchema = z.array(z.object({
+  userId: z.number().int().positive(),
+  salary: money,
+  food: money,
+  days: z.array(daySchema).max(31),
+}).strict()).max(1000);
+
+export function validateEntries(month: string, value: unknown, allowed: Set<number>): PayrollEntry[] {
+  const validDays = new Set(monthDays(month));
+  const parsed = entriesSchema.safeParse(value);
+  if (!parsed.success) payrollError(`Invalid payroll data: ${parsed.error.issues[0]?.message}`);
+  const seen = new Set<number>();
+  for (const entry of parsed.data) {
+    if (!allowed.has(entry.userId)) payrollError(`Unknown employee ID: ${entry.userId}`);
+    if (seen.has(entry.userId)) payrollError(`Duplicate employee ID: ${entry.userId}`);
+    seen.add(entry.userId);
+    const dates = new Set<string>();
+    for (const day of entry.days) {
+      if (!validDays.has(day.date)) payrollError(`Invalid or out-of-month date: ${day.date}`);
+      if (dates.has(day.date)) payrollError(`Duplicate employee/date: ${entry.userId} / ${day.date}`);
+      dates.add(day.date);
+    }
+    entry.days.sort((a, b) => a.date.localeCompare(b.date));
+    entry.salary = formatCents(cents(entry.salary));
+    entry.food = formatCents(cents(entry.food));
+  }
+  return parsed.data.sort((a, b) => a.userId - b.userId);
+}
+const cents = (value: string) => {
+  const [whole, frac = ""] = value.split(".");
+  return BigInt(whole) * 100n + BigInt(frac.padEnd(2, "0"));
+};
+function formatCents(value: bigint) {
+  const sign = value < 0n ? "-" : "";
+  const absolute = value < 0n ? -value : value;
+  return `${sign}${absolute / 100n}.${String(absolute % 100n).padStart(2, "0")}`;
+}
+const roundRatio = (numerator: bigint, denominator: bigint) => (numerator + denominator / 2n) / denominator;
+export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTotals {
+  let overtimeMinutes = 0, deductionMinutes = 0;
+  const days = new Map(entry.days.map(day => [day.date, day]));
+  let pending = 0;
+  for (const date of monthDays(month)) {
+    const day = days.get(date);
+    if (!day || day.status === "pending") { pending++; continue; }
+    if (day.status === "worked") {
+      overtimeMinutes += Math.max(0, day.minutes! - 480);
+      if (day.scheduled !== false) deductionMinutes += Math.max(0, 480 - day.minutes!);
+    }
+    if (day.status === "absent" || day.status === "unpaid_leave") deductionMinutes += 480;
+  }
+  // Exact integer cents × rational rate. Round only monthly components, not hours.
+  const basic = cents(entry.salary), food = cents(entry.food);
+  const overtime = roundRatio(basic * BigInt(overtimeMinutes) * 3n, 28800n);
+  const deduction = roundRatio(basic * BigInt(deductionMinutes), 14400n);
+  return {
+    overtimeMinutes, deductionMinutes, pending, ready: pending === 0 && basic > 0n,
+    overtime: formatCents(overtime), deduction: formatCents(deduction),
+    net: formatCents(basic + food + overtime - deduction),
+  };
+}
+export const payrollTotals = (entries: PayrollEntry[], month: string) =>
+  Object.fromEntries(entries.map(entry => [entry.userId, calculatePayroll(entry, month)]));
+
+export function payrollChanges(before: PayrollEntry[], after: PayrollEntry[]): PayrollChange[] {
+  const changes: PayrollChange[] = [];
+  const old = new Map(before.map(entry => [entry.userId, entry]));
+  for (const entry of after) {
+    const previous = old.get(entry.userId);
+    if (previous?.salary !== entry.salary || previous?.food !== entry.food) changes.push({
+      userId: entry.userId, date: null,
+      before: JSON.stringify(previous ? { salary: previous.salary, food: previous.food } : null),
+      after: JSON.stringify({ salary: entry.salary, food: entry.food }),
+    });
+    const oldDays = new Map(previous?.days.map(day => [day.date, day]) ?? []);
+    const newDays = new Map(entry.days.map(day => [day.date, day]));
+    for (const date of new Set([...oldDays.keys(), ...newDays.keys()])) {
+      const a = oldDays.get(date), b = newDays.get(date);
+      if (JSON.stringify(a) !== JSON.stringify(b)) changes.push({
+        userId: entry.userId, date, before: JSON.stringify(a ?? null), after: JSON.stringify(b ?? null),
+      });
+    }
+  }
+  for (const entry of before) if (!after.some(next => next.userId === entry.userId)) {
+    changes.push({ userId: entry.userId, date: null, before: JSON.stringify(entry), after: "null" });
+  }
+  return changes;
+}
+
+/** Browser edits cannot forge an attendance source or silently resolve unknown hours. */
+export function markManualChanges(before: PayrollEntry[], after: PayrollEntry[]) {
+  const original = new Map(before.flatMap(entry => entry.days.map(day => [`${entry.userId}:${day.date}`, day] as const)));
+  for (const entry of after) for (const day of entry.days) {
+    const prev = original.get(`${entry.userId}:${day.date}`);
+    if (JSON.stringify(prev) === JSON.stringify(day)) continue;
+    if (!day.note && day.status !== "pending") payrollError(`A review note is required: ${entry.userId} / ${day.date}`);
+    day.source = "manual";
+    // Editing hours/notes does not change the stored assignment designation.
+    // A newly entered worked/absent day explicitly designates a workday.
+    day.scheduled = day.status === "worked" && prev?.status === "worked" && typeof prev.scheduled === "boolean"
+      ? prev.scheduled : day.status === "worked" || day.status === "absent" || day.status === "unpaid_leave";
+  }
+}
+
+export function mergeAttendance(before: PayrollEntry[], actual: PayrollEntry[], replaceManual: boolean) {
+  const old = new Map(before.map(entry => [entry.userId, entry]));
+  return actual.map(entry => {
+    const previous = old.get(entry.userId);
+    const oldDays = new Map(previous?.days.map(day => [day.date, day]) ?? []);
+    return { ...entry, days: entry.days.map(day => {
+      const prev = oldDays.get(day.date);
+      return !replaceManual && prev && prev.source !== "attendance" ? prev : day;
+    }) };
+  }).concat(before.filter(entry => !actual.some(next => next.userId === entry.userId)));
+}
+export const emptyDay = (date: string, status: PayrollDay["status"], note: string): PayrollDay => ({
+  date, status, minutes: status === "pending" ? null : 0, source: "attendance", note,
+});

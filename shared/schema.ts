@@ -183,6 +183,25 @@ export const attendance_events = pgTable(
   ],
 );
 
+export const payroll_months = pgTable("payroll_months", {
+  month: varchar("month", { length: 7 }).primaryKey(),
+  revision: integer("revision").notNull().default(0),
+  entries: jsonb("entries").$type<import("./payroll").PayrollEntry[]>().notNull().default([]),
+  last_commit_id: varchar("last_commit_id", { length: 36 }),
+  updated_by: integer("updated_by").references(() => users.id),
+  updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const payroll_previews = pgTable("payroll_previews", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  month: varchar("month", { length: 7 }).notNull(),
+  revision: integer("revision").notNull(),
+  actor_id: integer("actor_id").notNull().references(() => users.id),
+  entries: jsonb("entries").$type<import("./payroll").PayrollEntry[]>().notNull(),
+  expires_at: timestamp("expires_at", { withTimezone: true }).notNull(),
+  committed_revision: integer("committed_revision"),
+}, table => [index("idx_payroll_previews_expiry").on(table.expires_at)]);
+
 export const internal_messages = pgTable(
   "internal_messages",
   {

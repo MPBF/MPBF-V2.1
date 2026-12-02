@@ -1,0 +1,25 @@
+/** Keep payroll error text usable without exposing raw database/provider errors. */
+export function arabicPayrollError(message: string) {
+  const at = message.match(/(\d{4}-\d{2}-\d{2})/)?.[1];
+  const employee = message.match(/(?:ID: |required: |date: )(\d+)/)?.[1];
+  const row = message.match(/row (\d+)/)?.[1];
+  const suffix = [employee ? `الموظف ${employee}` : "", at, row ? `الصف ${row}` : ""].filter(Boolean).join(" · ");
+  const rules: [RegExp, string][] = [
+    [/changed/i, "تغير المسير منذ تحميله. حدّث الشهر ثم راجع التغييرات مجددًا."],
+    [/expired/i, "انتهت صلاحية المعاينة. أنشئ معاينة جديدة قبل الحفظ."],
+    [/Preview was not found/i, "المعاينة غير موجودة أو لا تخص المستخدم الحالي."],
+    [/note is required/i, "أضف ملاحظة توضح مراجعة بيانات اليوم."],
+    [/unknown employee|missing from Employees/i, "معرف الموظف غير معروف أو غير مدرج في ورقة الموظفين."],
+    [/duplicate/i, "يوجد تكرار للموظف أو التاريخ. أصلح التكرار قبل الاستيراد."],
+    [/out-of-month|Invalid payroll month/i, "الشهر أو تاريخ السجل غير صالح أو خارج الشهر المختار."],
+    [/headers|Missing worksheet/i, "أسماء أوراق Excel أو أعمدتها غير صحيحة. استخدم النموذج الجاهز."],
+    [/minutes|net hours|HH:mm/i, "ساعات العمل غير صالحة. استخدم ساعة:دقيقة وفق حالة اليوم."],
+    [/formula|hyperlink|rich cell/i, "لا يسمح بصيغ Excel أو الروابط أو الخلايا المركبة. استخدم قيمًا مباشرة."],
+    [/too large|exceeds|too many|3 MiB/i, "حجم ملف Excel أو عدد صفوفه يتجاوز الحد المسموح؛ الحد الأقصى للرفع 3 ميجابايت."],
+    [/timed out/i, "استغرق فحص Excel وقتًا طويلًا. جرّب ملفًا أصغر."],
+    [/empty/i, "ورقة الموظفين فارغة. أضف بيانات الموظفين أولًا."],
+    [/XLSX|archive|directory|Excel parser/i, "ملف Excel غير صالح. ارفع ملف XLSX مطابقًا للنموذج."],
+    [/Invalid payroll data/i, "بيانات المسير غير صالحة. تحقق من الراتب وبدل الطعام وحالة اليوم ودقائق العمل."],
+  ];
+  return `${rules.find(([pattern]) => pattern.test(message))?.[1] ?? "تعذر تنفيذ الطلب. راجع البيانات ثم أعد المحاولة."}${suffix ? ` (${suffix})` : ""}`;
+}

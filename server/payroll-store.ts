@@ -1,0 +1,68 @@
+import { and, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
+import {
+  administrative_requests, attendance_events, attendance_sessions, payroll_months,
+  shift_definitions, user_shift_assignments, users,
+} from "@shared/schema";
+import type { PayrollEntry, PayrollMonth } from "@shared/payroll";
+import { db } from "./db";
+import { attendancePayroll } from "./payroll-attendance";
+import { monthDays, payrollTotals } from "./payroll-engine";
+
+export async function readPayrollMonth(month: string): Promise<PayrollMonth> {
+  monthDays(month);
+  const [snapshot] = await db.select().from(payroll_months).where(eq(payroll_months.month, month));
+  const entries = snapshot?.entries ?? [];
+  const roster = await db.select({
+    id: users.id, nameAr: users.display_name_ar, nameEn: users.display_name, username: users.username,
+  }).from(users).where(or(
+    and(eq(users.status, "active"), eq(users.include_in_attendance, true)),
+    // Saved historic employees remain visible even if they are now inactive.
+    entries.length ? sql`${users.id} IN (${sql.join(entries.map(entry => sql`${entry.userId}`), sql`, `)})` : sql`false`,
+  )).orderBy(users.id);
+  return { month, revision: snapshot?.revision ?? 0, employees: roster, entries, totals: payrollTotals(entries, month) };
+}
+
+export async function actualPayrollMonth(month: string, previous: PayrollEntry[]) {
+  const dates = monthDays(month), first = dates[0], last = dates[dates.length - 1];
+  const start = new Date(`${first}T00:00:00+03:00`);
+  const end = new Date(+new Date(`${last}T00:00:00+03:00`) + 86400000);
+  const roster = await readPayrollMonth(month);
+  if (!roster.employees.length) return [];
+  const scope = sql`${users.id} IN (${sql.join(roster.employees.map(employee => sql`${employee.id}`), sql`, `)})`;
+  const [employees, assignments, sessions, events, leaves] = await Promise.all([
+    db.select({ id: users.id, serviceStart: users.service_start_date, createdAt: users.created_at })
+      .from(users).where(scope),
+    db.select({
+      userId: user_shift_assignments.user_id, start: shift_definitions.start_time, end: shift_definitions.end_time,
+      assignedAt: user_shift_assignments.assigned_at, unassignedAt: user_shift_assignments.unassigned_at,
+      grace: shift_definitions.late_checkout_minutes,
+    }).from(user_shift_assignments).innerJoin(users, eq(users.id, user_shift_assignments.user_id))
+      .innerJoin(shift_definitions, eq(shift_definitions.id, user_shift_assignments.shift_id))
+      .where(and(scope, lt(user_shift_assignments.assigned_at, end),
+        or(isNull(user_shift_assignments.unassigned_at), gte(user_shift_assignments.unassigned_at, start)))),
+    db.select({
+      id: attendance_sessions.id, userId: attendance_sessions.user_id, date: attendance_sessions.shift_date,
+      checkIn: attendance_sessions.check_in_at, checkOut: attendance_sessions.check_out_at,
+      windowEnd: attendance_sessions.window_end_at,
+    }).from(attendance_sessions).innerJoin(users, eq(users.id, attendance_sessions.user_id))
+      .where(and(scope, gte(attendance_sessions.shift_date, first), sql`${attendance_sessions.shift_date} <= ${last}`)),
+    db.select({
+      id: attendance_events.id, userId: attendance_events.user_id, sessionId: attendance_events.session_id,
+      action: attendance_events.action, at: attendance_events.occurred_at,
+    }).from(attendance_events).innerJoin(users, eq(users.id, attendance_events.user_id))
+      .leftJoin(attendance_sessions, eq(attendance_sessions.id, attendance_events.session_id))
+      .where(and(scope, or(
+        and(gte(attendance_sessions.shift_date, first), sql`${attendance_sessions.shift_date} <= ${last}`),
+        and(isNull(attendance_events.session_id), gte(attendance_events.occurred_at, new Date(+start - 86400000)),
+          lt(attendance_events.occurred_at, new Date(+end + 86400000))),
+      ))),
+    db.select({
+      userId: administrative_requests.user_id,
+      start: administrative_requests.leave_start_date, end: administrative_requests.leave_end_date,
+    }).from(administrative_requests).innerJoin(users, eq(users.id, administrative_requests.user_id))
+      .where(and(scope, eq(administrative_requests.type, "leave"), eq(administrative_requests.status, "approved"),
+        or(isNull(administrative_requests.leave_start_date), isNull(administrative_requests.leave_end_date),
+          and(sql`${administrative_requests.leave_start_date} <= ${last}`, gte(administrative_requests.leave_end_date, first))))),
+  ]);
+  return attendancePayroll(month, employees, assignments, sessions, events, leaves, previous);
+}
