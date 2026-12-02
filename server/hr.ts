@@ -7,6 +7,7 @@ import { requireAnyPermission } from "./auth";
 import { db } from "./db";
 import { dayRange, monthRange, summarizeAttendance } from "./hr-report";
 import { correctAttendance, correctionInput, correctAttendanceBulk, bulkCorrectionInput } from "./hr-correction";
+import attendanceWorkbookRouter from "./attendance-workbook";
 
 const router = Router();
 const hrAdmin = requireAnyPermission("manage_hr", "manage_attendance", "admin");
@@ -75,6 +76,7 @@ function handle(fn: (req: Request, res: Response) => Promise<unknown>) {
 }
 
 router.use(hrAdmin);
+router.use("/attendance-workbook", attendanceWorkbookRouter);
 
 router.get("/data", handle(async (_req, res) => {
   const [shifts, employeeRows, history] = await Promise.all([
