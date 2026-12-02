@@ -13,7 +13,7 @@ const path = require("node:path");
   const outputRoot = path.resolve("generated-artifacts/payroll-report");
   await fs.mkdir(outputRoot, { recursive: true });
   const output = await fs.mkdtemp(path.join(outputRoot, "run-"));
-  const checkPayslipDownload = async (filename, language, preliminary) => {
+  const checkPayslipDownload = async (filename, language, preliminary, expectedNet = "2,735.27", expectedOther = "125.25") => {
     let info;
     for (let retry = 0; retry < 100; retry++) {
       try { info = execFileSync("pdfinfo", [filename], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); break; }
@@ -24,7 +24,7 @@ const path = require("node:path");
     const size = info.match(/Page size:\s+([\d.]+) x ([\d.]+)/);
     assert.ok(Math.abs(+size[1] - 595.28) < 1 && Math.abs(+size[2] - 841.89) < 1, "downloaded payslip A4 portrait");
     const text = execFileSync("pdftotext", ["-layout", filename, "-"], { encoding: "utf8" }).replace(/[\u200e\u200f\u202a-\u202e]/g, "").normalize("NFKC");
-    assert.ok(text.includes("Modern Plastic Bag Factory") && text.includes("Employee 001") && text.includes("2,735.27 SAR") && text.includes("125.25 SAR"), "payslip names and all allowances are searchable");
+    assert.ok(text.includes("Modern Plastic Bag Factory") && text.includes("Employee 001") && text.includes(`${expectedNet} SAR`) && text.includes(`${expectedOther} SAR`), "payslip names and all allowances are searchable");
     if (language === "ar") assert.ok(text.includes("الموظف التجريبي"), "payslip Arabic name is copyable");
     assert.equal(text.includes(language === "en" ? "PRELIMINARY" : "قسيمة أولية"), preliminary);
     assert.ok(!text.includes("Employee 002") && !text.includes("PRIVATE_NOTE_MUST_NOT_EXPORT"), "payslip excludes colleagues and private notes");
@@ -37,7 +37,7 @@ const path = require("node:path");
     try {
       const content = await (await parsed.getPage(1)).getTextContent();
       const copied = content.items.map(item => item.str || "").join(" ").normalize("NFKC");
-      assert.ok(copied.includes("Employee 001") && copied.includes("2,735.27 SAR") && copied.includes("125.25 SAR"), "PDF.js copies payslip names and all allowances");
+      assert.ok(copied.includes("Employee 001") && copied.includes(`${expectedNet} SAR`) && copied.includes(`${expectedOther} SAR`), "PDF.js copies payslip names and all allowances");
       if (language === "ar") assert.ok(copied.includes("الموظف التجريبي"), "PDF.js searches Arabic payslip");
     } finally { await parsed.destroy(); }
   };
@@ -139,7 +139,7 @@ const path = require("node:path");
       await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
       const ui = await send("Page.captureScreenshot", { format: "jpeg", quality: 80 });
       await fs.writeFile(path.join(output, `ui-${language}.jpg`), Buffer.from(ui.data, "base64"));
-      for (const count of [1, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 32, 80]) {
+      for (const count of (process.argv.includes("--documents-only") ? [] : [1, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 32, 80])) {
         const result = await evaluate(`(async()=>{
           const prepared=await report.preparePayrollReport(fixture(${count},true),branding,lang);
           const pages=prepared.pages.map(p=>({rows:p.querySelectorAll('tbody tr').length,
@@ -238,13 +238,22 @@ const path = require("node:path");
         try{await report.preparePayrollReport(valid,{...branding,companyNameEn:''},lang)}catch{rejects++}
         const approved=report.payrollReportHtml({...valid,status:'approved'},branding,lang);
         const inconsistent=report.payrollReportHtml({...missing,status:'approved'},branding,lang);
-        return {reviewed,incomplete,imageCount,englishName,rejects,approved,inconsistent};
+        const monthly=fixture(1,true);
+        monthly.entries[0].monthlySummary={overtimeHours:10.25,absenceDays:1.5};
+        monthly.entries[0].calculationVersion=2;
+        monthly.entries[0].days=[];
+        monthly.totals[1].pending=0;monthly.totals[1].ready=true;
+        const summaryReport=report.payrollReportHtml(monthly,branding,lang);
+        const summarySlip=report.payrollPayslipHtml({...slip(),entry:monthly.entries[0],totals:monthly.totals[1]},branding,lang);
+        return {reviewed,incomplete,imageCount,englishName,rejects,approved,inconsistent,summaryReport,summarySlip};
       })()`);
       assert.ok(!semantics.reviewed.includes('payroll-warning" role'));
       assert.ok(semantics.incomplete.includes('payroll-warning" role'));
       assert.ok(semantics.approved.includes(language==='en'?'Approved / locked':'معتمد / مقفل'));
       assert.ok(semantics.inconsistent.includes(language==='en'?'Preliminary / unapproved':'أولي / غير معتمد'));
       assert.equal(semantics.imageCount, 1); assert.equal(semantics.englishName, "Employee 1"); assert.equal(semantics.rejects, 3);
+      assert.ok(!semantics.summaryReport.includes('payroll-warning" role') && !semantics.summarySlip.includes('class="payroll-warning"'), "monthly summary is ready without fabricated daily records");
+      assert.ok(semantics.summarySlip.includes("10.25") && semantics.summarySlip.includes("1.5"), "monthly quantities appear in payslip");
       // Individual documents contain one employee, preserve financial state and fit one real portrait page.
       const payslip = await evaluate(`(async()=>{
         const s=slip(true);s.employee.nameEn='<img src=x onerror=alert(1)>';
@@ -260,7 +269,8 @@ const path = require("node:path");
       assert.equal(payslip.images, 1, "employee text cannot inject HTML");
       assert.equal(payslip.rejects, 2);
       assert.ok(!payslip.text.includes("Employee 002"), "no colleague");
-      assert.ok(payslip.text.includes("2,735.27") && payslip.text.includes("125.25") && payslip.text.includes("2:00"));
+      assert.ok(payslip.text.includes("2,735.27") && payslip.text.includes("125.25") &&
+        payslip.text.includes(language === "en" ? "2 hours" : "2 ساعة"));
       assert.ok(payslip.text.includes(language === "en" ? "PRELIMINARY" : "قسيمة أولية"));
       assert.ok(payslip.approved.includes(language === "en" ? "Payroll approved / locked" : "المسير معتمد / مقفل"));
       const slipTree = await send("Page.getFrameTree", {}, printSession);
@@ -299,6 +309,13 @@ const path = require("node:path");
       await evaluate("report.downloadPayrollPayslipPdf({...slip(true),revision:9},lang)");
       const pendingSlip = path.join(output, `payslip-2026-11-1-r9-${language}.pdf`);
       await checkPayslipDownload(pendingSlip, language, true);
+      await evaluate(`(async()=>{
+        const s=slip();s.revision=10;
+        s.entry={...s.entry,salary:'3000.00',food:'400.00',other:'200.00',days:[],calculationVersion:2,monthlySummary:{overtimeHours:10.25,absenceDays:1.5}};
+        s.totals={overtimeMinutes:615,deductionMinutes:720,overtime:'192.19',deduction:'180.00',net:'3612.19',pending:0,ready:true};
+        await report.downloadPayrollPayslipPdf(s,lang);
+      })()`);
+      await checkPayslipDownload(path.join(output, `payslip-2026-11-1-r10-${language}.pdf`), language, false, "3,612.19", "200.00");
       await fs.rename(pendingSlip, path.join(output, `verified-pending-payslip-${language}.pdf`));
       // A failed local asset must not produce a partial or image-only fallback.
       const failedFont = await evaluate(`(async()=>{
@@ -328,11 +345,12 @@ const path = require("node:path");
       }
     }
     const downloads = (await fs.readdir(output)).filter(name => /^(payroll|مسير-الرواتب|payslip)-/.test(name) && name.endsWith(".pdf"));
-    assert.equal(downloads.filter(name => name.startsWith("payslip-")).length, 2, "Arabic/English individual PDFs downloaded");
+    assert.equal(downloads.filter(name => name.startsWith("payslip-")).length, 4, "Arabic/English daily and monthly-summary individual PDFs downloaded");
     assert.equal(downloads.filter(name => !name.startsWith("payslip-")).length, 2, "Arabic/English report PDF downloads");
     for (const file of downloads) {
       assert.ok((await fs.stat(path.join(output, file))).size > 2000);
-      if (file.startsWith("payslip-")) await checkPayslipDownload(path.join(output, file), file.endsWith("-ar.pdf") ? "ar" : "en", false);
+      if (file.startsWith("payslip-")) await checkPayslipDownload(path.join(output, file), file.endsWith("-ar.pdf") ? "ar" : "en", false,
+        file.includes("-r10-") ? "3,612.19" : "2,735.27", file.includes("-r10-") ? "200.00" : "125.25");
     }
     assert.ok(await evaluate("requests.every(url=>url.startsWith('/fonts/payroll/')||url==='/api/public-branding'||url.startsWith('/api/hr/'))"), "no external conversion or payroll uploads");
     assert.equal(await evaluate("document.querySelectorAll('iframe[data-hr-payroll-report],iframe[data-hr-payroll-payslip]').length"), 0, "sensitive export frames removed");

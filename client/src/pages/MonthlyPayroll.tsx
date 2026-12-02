@@ -342,13 +342,16 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     try { parsed = JSON.parse(raw); } catch { return raw || "—"; }
     const labels: Record<string, string> = {
       userId: tx("معرّف الموظف", "Employee ID"), salary: tx("الراتب الأساسي", "Base salary"),
-      food: tx("بدل الطعام", "Food allowance"), other: tx("البدل الشهري الآخر", "Other monthly allowance"), days: tx("الأيام", "Days"),
+      food: tx("بدل الطعام", "Food allowance"), other: tx("البدل الشهري الآخر", "Other monthly allowance"), days: tx("الأيام التاريخية المحتفظ بها", "Retained historical days"),
+      monthlySummary: tx("ملخص الشهر", "Monthly summary"), overtimeHours: tx("ساعات الإضافي", "Overtime hours"), absenceDays: tx("أيام الغياب", "Absence days"),
+      calculationVersion: tx("قاعدة خصم الغياب", "Absence deduction basis"),
       date: tx("التاريخ", "Date"), status: tx("الحالة", "Status"),
       minutes: tx("الدقائق", "Minutes"), source: tx("المصدر", "Source"),
       note: tx("الملاحظة", "Note"),
       scheduled: tx("يوم عمل مكلف به", "Assigned workday"),
     };
     const renderValue = (value: unknown, key?: string): string => {
+      if (key === "calculationVersion") return value === 2 ? tx("الأساسي وجميع البدلات", "Base and all allowances") : tx("الأساسي فقط (تاريخي)", "Base only (historical)");
       if (key === "status" && typeof value === "string" && statuses.includes(value as PayrollDayStatus)) return statusLabel(value as PayrollDayStatus, ar);
       if (key === "source" && typeof value === "string") return value === "attendance" ? tx("حضور", "Attendance") : value === "import" ? tx("استيراد", "Import") : tx("يدوي", "Manual");
       if (key === "note" && typeof value === "string") return attendanceNote(value, ar);
@@ -360,11 +363,14 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       if (Array.isArray(value)) return value.map((item) => renderValue(item)).join("\n");
       if (value && typeof value === "object") {
         return Object.entries(value as Record<string, unknown>)
+          .filter(([field]) => !(field === "days" && "monthlySummary" in (value as Record<string, unknown>)))
           .map(([field, fieldValue]) => `${labels[field] || tx("بيانات", "Data")}: ${renderValue(fieldValue, field)}`)
           .join("\n");
       }
       if (value === null || value === undefined || value === "") return "—";
       if (key === "salary" || key === "food" || key === "other") return money(String(value));
+      if (key === "overtimeHours") return `${number.format(Number(value))} ${tx("ساعة", "hours")}`;
+      if (key === "absenceDays") return `${number.format(Number(value))} ${tx("يوم", "days")}`;
       if (typeof value === "boolean") return value ? tx("نعم", "Yes") : tx("لا", "No");
       return String(value);
     };
@@ -402,7 +408,18 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   };
   const validateAndPreviewManual = () => {
     if (!draft) return;
-    const invalidInput = draft.some(entry => entry.days.some(day => {
+    const invalidSummary = draft.some(entry => {
+      const summary = entry.monthlySummary;
+      return !!summary && (!Number.isFinite(summary.overtimeHours) || summary.overtimeHours < 0 || summary.overtimeHours > 744 ||
+        Math.abs(summary.overtimeHours * 100 - Math.round(summary.overtimeHours * 100)) > 1e-8 ||
+        !Number.isFinite(summary.absenceDays) || summary.absenceDays < 0 || summary.absenceDays > 30 ||
+        Math.abs(summary.absenceDays * 100 - Math.round(summary.absenceDays * 100)) > 1e-8);
+    });
+    if (invalidSummary) {
+      setError(tx("يجب أن تكون ساعات الإضافي بين 0 و744 وأيام الغياب بين 0 و30، وبحد أقصى منزلتين عشريتين لكليهما.", "Overtime must be 0–744 hours and absence 0–30 days, with at most two decimal places for both."));
+      return;
+    }
+    const invalidInput = draft.some(entry => !entry.monthlySummary && entry.days.some(day => {
       const raw = dayInputs[`${month}-${entry.userId}-${day.date}`];
       return day.status === "worked" && raw !== undefined && (parseMinutes(raw) === null || parseMinutes(raw) === undefined);
     }));
@@ -411,6 +428,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       return;
     }
     for (const entry of draft) {
+      if (entry.monthlySummary) continue;
       for (const day of entry.days) {
         if (day.status === "worked" && (day.minutes === null || day.minutes < 0 || day.minutes > 1440)) {
           setSelectedId(entry.userId);
@@ -450,10 +468,10 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     <div className="mp-policy" aria-label={tx("قواعد الاحتساب", "Calculation rules")}>
       <ShieldCheck size={17} />
       <strong>{tx("قواعد الاحتساب", "Calculation basis")}</strong>
-      <span>{tx("اليوم = الأساسي ÷ 30", "Day = base ÷ 30")}</span>
-      <span>{tx("الساعة = الأساسي ÷ 240", "Hour = base ÷ 240")}</span>
-      <span>{tx("الإضافي × 1.5 بعد 8 ساعات", "Overtime × 1.5 after 8h")}</span>
-      <span>{tx("البدلات الشهرية ثابتة · قيد المراجعة ليس نهائيًا", "Monthly allowances are fixed · pending is not final")}</span>
+      <span>{tx("خصم الغياب v2 = (الأساسي + البدلات) ÷ 30 × أيام الغياب", "Absence deduction v2 = (base + allowances) ÷ 30 × absence days")}</span>
+      <span>{tx("خصم v1 التاريخي = الأساسي ÷ 30 × أيام الغياب", "Historical v1 deduction = base ÷ 30 × absence days")}</span>
+      <span>{tx("الإضافي = الأساسي ÷ 30 ÷ 8 × الساعات × 1.5", "Overtime = base ÷ 30 ÷ 8 × hours × 1.5")}</span>
+      <span>{tx("المعاينة الصريحة وحدها تعيد الحساب · قيد المراجعة ليس نهائيًا", "Only an explicit preview recalculates · pending is not final")}</span>
     </div>
     {error && <div className="mp-alert error" role="alert">{error}</div>}
     {notice && <div className="mp-alert success" role="status">{notice}</div>}
@@ -465,7 +483,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
         <button type="button" className="mp-btn primary" disabled={!!busy || loading} onClick={() => void createPreview("attendance")}><RefreshCw size={15} />{busy === "preview" ? tx("جارٍ إعداد المعاينة…", "Preparing preview…") : tx("معاينة الحضور الفعلي", "Preview actual attendance")}</button>
         <label className="mp-field" style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 40 }}><input type="checkbox" checked={replaceManual} onChange={(event) => setReplaceManual(event.target.checked)} />{tx("استبدال الأيام اليدوية/المستوردة", "Replace manual/import days")}</label>
         <button type="button" className="mp-btn" disabled={!draft || !!busy || loading} onClick={validateAndPreviewManual}><Check size={15} />{tx("معاينة الإدخال اليدوي", "Preview manual draft")}</button>
-        <label className="mp-field" style={{ flex: "1 1 220px" }}>{tx("ملف Excel", "Excel file")}<input aria-label={tx("ملف Excel للاستيراد", "Excel import file")} type="file" accept=".xlsx" onChange={(event) => { setUpload(event.target.files?.[0] || null); setPreview(null); }} /></label>
+        <label className="mp-field" style={{ flex: "1 1 220px" }}>{tx("ملف Excel", "Excel file")}<input aria-label={tx("ملف Excel للاستيراد", "Excel import file")} type="file" accept=".xlsx" onChange={(event) => { setUpload(event.target.files?.[0] || null); setPreview(null); }} /><small>{tx("ثلاثة أعمدة بالترتيب فقط: المستخدم، إجمالي ساعات الإضافي، إجمالي أيام الغياب. يُسمح بكسور الأيام حتى منزلتين عشريتين.", "Exactly three columns, in order: user, total overtime hours, total absence days. Fractional days are allowed to two decimal places.")}</small></label>
         <button type="button" className="mp-btn" disabled={!upload || !!busy || loading} onClick={() => void createImportPreview()}><Upload size={15} />{busy === "import" ? tx("جارٍ الفحص…", "Validating…") : tx("معاينة الاستيراد", "Preview import")}</button>
       </div>
     </section>}
@@ -480,9 +498,9 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           <div className="mp-total"><span>{tx("إجمالي الأساسي", "Base salary total")}</span><strong className="mp-money">{money(entries.reduce((sum, entry) => sum + Number(entry.salary || 0), 0))}</strong></div>
           <div className="mp-total"><span>{tx("إجمالي بدل الطعام", "Food allowance total")}</span><strong className="mp-money">{money(entries.reduce((sum, entry) => sum + Number(entry.food || 0), 0))}</strong></div>
           <div className="mp-total"><span>{tx("إجمالي البدلات الأخرى", "Other allowances total")}</span><strong className="mp-money">{money(entries.reduce((sum, entry) => sum + Number(entry.other || 0), 0))}</strong></div>
-          <div className="mp-total"><span>{tx("إجمالي الإضافي · د", "Overtime total · min")}</span><strong>{needsRecalc ? "—" : formatMinutes(totals.overtimeMinutes)}</strong></div>
+          <div className="mp-total"><span>{tx("إجمالي ساعات الإضافي", "Total overtime hours")}</span><strong>{needsRecalc ? "—" : number.format(totals.overtimeMinutes / 60)}</strong></div>
           <div className="mp-total"><span>{tx("قيمة الإضافي", "Overtime value")}</span><strong className="mp-money">{needsRecalc ? "—" : money(totals.overtime)}</strong></div>
-          <div className="mp-total"><span>{tx("إجمالي الخصم · د", "Deduction total · min")}</span><strong>{needsRecalc ? "—" : formatMinutes(totals.deductionMinutes)}</strong></div>
+          <div className="mp-total"><span>{tx("إجمالي أيام الغياب والنقص", "Total absence/shortfall days")}</span><strong>{needsRecalc ? "—" : number.format(totals.deductionMinutes / 480)}</strong></div>
           <div className="mp-total"><span>{tx("قيمة الخصم", "Deduction value")}</span><strong className="mp-money">{needsRecalc ? "—" : money(totals.deduction)}</strong></div>
           <div className="mp-total"><span>{tx("صافي الرواتب", "Net payroll")}</span><strong className="mp-money">{needsRecalc ? "—" : money(totals.net)}</strong></div>
           <div className="mp-total"><span>{tx("أيام معلّقة", "Pending days")}</span><strong>{needsRecalc ? "—" : number.format(totals.pending)}</strong></div>
@@ -491,8 +509,8 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           <table className="mp-table">
             <thead><tr>
               <th scope="col">{tx("الموظف", "Employee")}</th><th scope="col">{tx("الأساسي", "Base")}</th><th scope="col">{tx("بدل الطعام", "Food")}</th><th scope="col">{tx("بدلات أخرى", "Other allowance")}</th>
-              <th scope="col">{tx("الإضافي · د", "Overtime · min")}</th><th scope="col">{tx("قيمة الإضافي", "Overtime value")}</th>
-              <th scope="col">{tx("الخصم · د", "Deduction · min")}</th><th scope="col">{tx("قيمة الخصم", "Deduction value")}</th>
+              <th scope="col">{tx("ساعات الإضافي", "Overtime hours")}</th><th scope="col">{tx("قيمة الإضافي", "Overtime value")}</th>
+              <th scope="col">{tx("أيام الغياب والنقص", "Absence/shortfall days")}</th><th scope="col">{tx("قيمة الخصم", "Deduction value")}</th>
               <th scope="col">{tx("الصافي", "Net")}</th><th scope="col">{tx("الجاهزية", "Readiness")}</th><th scope="col">{tx("التفاصيل", "Details")}</th>
             </tr></thead>
             <tbody>{entries.map((entry) => {
@@ -502,8 +520,8 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
               return <tr key={entry.userId}>
                 <td><span className="mp-name">{employeeName(person)}</span><small className="mp-sub">ID {number.format(entry.userId)}</small></td>
                 <td className="mp-money">{money(entry.salary)}</td><td className="mp-money">{money(entry.food)}</td><td className="mp-money">{money(entry.other || "0")}</td>
-                <td>{needsRecalc ? "—" : formatMinutes(entryTotals?.overtimeMinutes || 0)}</td><td className="mp-money">{needsRecalc ? "—" : money(entryTotals?.overtime)}</td>
-                <td>{needsRecalc ? "—" : formatMinutes(entryTotals?.deductionMinutes || 0)}</td><td className="mp-money">{needsRecalc ? "—" : money(entryTotals?.deduction)}</td><td className="mp-money"><strong>{needsRecalc ? "—" : money(entryTotals?.net)}</strong></td>
+                <td>{needsRecalc ? "—" : number.format((entryTotals?.overtimeMinutes || 0) / 60)}</td><td className="mp-money">{needsRecalc ? "—" : money(entryTotals?.overtime)}</td>
+                <td>{needsRecalc ? "—" : number.format((entryTotals?.deductionMinutes || 0) / 480)}</td><td className="mp-money">{needsRecalc ? "—" : money(entryTotals?.deduction)}</td><td className="mp-money"><strong>{needsRecalc ? "—" : money(entryTotals?.net)}</strong></td>
                 <td><span className={`mp-ready ${ready ? "yes" : "no"}`}>{needsRecalc ? tx("تحتاج معاينة", "Preview needed") : ready ? tx("جاهز", "Ready") : `${number.format(entryTotals?.pending || 0)} ${tx("معلّق", "pending")}`}</span></td>
                 <td><button type="button" className="mp-inline-action" onClick={() => openEmployee(entry.userId)}>{selectedId === entry.userId ? tx("مفتوح", "Open") : tx("مراجعة الأيام", "Review days")}</button>
                   <button type="button" className="mp-inline-action" disabled={!!busy || loading || protectedDraft || data.revision < 1}
@@ -567,39 +585,69 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           <label className="mp-field">{tx("بدل الطعام الشهري الثابت", "Fixed monthly food allowance")}<input aria-label={tx("بدل الطعام الشهري الثابت", "Fixed monthly food allowance")} type="number" min="0" step="0.01" disabled={!canManage} value={selectedEntry.food} onChange={(event) => updateEntry(selectedId!, (entry) => ({ ...entry, food: event.target.value }))} /></label>
           <label className="mp-field">{tx("البدل الشهري الآخر الثابت", "Fixed other monthly allowance")}<input aria-label={tx("البدل الشهري الآخر الثابت", "Fixed other monthly allowance")} type="number" min="0" step="0.01" disabled={!canManage} value={selectedEntry.other ?? "0"} onChange={(event) => updateEntry(selectedId!, (entry) => ({ ...entry, other: event.target.value }))} /></label>
         </div>
-        <div className="mp-section-head" style={{ paddingInline: 0, borderTop: "1px solid var(--mp-line)" }}>
-          <div><h3>{tx("أيام الشهر", "Daily entries")}</h3><p>{tx("أدخل وقتًا بصيغة س:د أو عدد الدقائق. الأيام الناقصة تظهر قيد المراجعة ولا تُعامل كصفر.", "Enter HH:mm or minutes. Missing days remain pending and are never treated as confirmed zero.")}</p></div>
-        </div>
-        <div className="mp-days-scroll" role="region" aria-label={tx("سجل الأيام — يمكن تمريره", "Daily records — scroll to view")} tabIndex={0}>
-          <table className="mp-days"><thead><tr><th scope="col">{tx("التاريخ", "Date")}</th><th scope="col">{tx("الحالة", "Status")}</th><th scope="col">{tx("وقت العمل / الدقائق", "Worked time / minutes")}</th><th scope="col">{tx("المصدر", "Source")}</th><th scope="col">{tx("ملاحظة", "Note")}</th></tr></thead>
-            <tbody>{dayRows.map((day) => <tr key={day.date}>
-              <td className="mp-day-date"><time dateTime={day.date}>{new Intl.DateTimeFormat(intlLocale(), { calendar: "gregory", timeZone: "Asia/Riyadh", day: "numeric", month: "short" }).format(new Date(`${day.date}T12:00:00+03:00`))}</time></td>
-              <td><select aria-label={`${tx("حالة اليوم", "Day status")} ${day.date}`} value={day.status} disabled={!canManage} onChange={(event) => {
-                const status = event.target.value as PayrollDayStatus;
-                setDayInputs((current) => {
-                  const next = { ...current };
-                  delete next[`${month}-${selectedId}-${day.date}`];
-                  return next;
-                });
-                changeDay(selectedId!, day.date, { status, minutes: status === "pending" || status === "worked" ? null : 0 });
-              }}>{statuses.map((status) => <option key={status} value={status}>{statusLabel(status, ar)}</option>)}</select></td>
-              <td><input aria-label={`${tx("وقت العمل أو الدقائق", "Worked time or minutes")} ${day.date}`} placeholder={tx("مثال 08:30 أو 510", "e.g. 08:30 or 510")} disabled={!canManage || day.status !== "worked"} value={day.input} onChange={(event) => {
-                setDayInputs((current) => ({ ...current, [`${month}-${selectedId}-${day.date}`]: event.target.value }));
-              }} onBlur={(event) => {
-                const parsed = parseMinutes(event.target.value);
-                if (parsed === undefined || parsed === null) {
-                  setError(tx("أدخل مدة عمل من 0 إلى 1440 دقيقة بصيغة س:د أو بالدقائق.", "Enter worked time from 0 to 1440 minutes as HH:mm or minutes."));
-                  return;
-                }
-                setError("");
-                changeDay(selectedId!, day.date, { status: "worked", minutes: parsed });
-              }} /></td>
-              <td><span className="mp-source">{day.virtual ? "—" : day.source === "attendance" ? tx("حضور", "Attendance") : day.source === "import" ? tx("استيراد", "Import") : tx("يدوي", "Manual")}</span></td>
-              <td><input className="mp-day-note" aria-label={`${tx("ملاحظة", "Note")} ${day.date}`} disabled={!canManage} value={attendanceNote(day.note, ar)} onChange={(event) => changeDay(selectedId!, day.date, { note: event.target.value })} placeholder={tx("سبب التعديل عند الحاجة", "Reason when needed")} /></td>
-            </tr>)}</tbody>
-          </table>
-        </div>
-        {canManage && <p className="mp-locked-note">{tx("يلزم تدوين ملاحظة لكل يوم مصدره يدوي. الأيام المعلّقة لا تُعامل كصفر مؤكد، واليوم غير العامل يأخذ 0 دقيقة.", "Every manually sourced day requires a note. Pending days are not confirmed zero; non-worked statuses use 0 minutes.")}</p>}
+        {selectedEntry.monthlySummary ? <>
+          <div className="mp-section-head" style={{ paddingInline: 0, borderTop: "1px solid var(--mp-line)" }}>
+            <div><h3>{tx("ملخص ساعات الشهر", "Monthly hours summary")}</h3>
+              <p>{tx("هذا الملخص هو مصدر الاحتساب الفعّال. الأيام التاريخية المحتفظ بها لا تُعرض ولا تدخل في هذا التفصيل.", "This summary is the active calculation source. Retained historical daily records are hidden and are not shown as payable detail.")}</p></div>
+          </div>
+          <div className="mp-employee-fields">
+            <label className="mp-field">{tx("إجمالي ساعات الإضافي", "Total overtime hours")}
+              <input aria-label={tx("إجمالي ساعات الإضافي", "Total overtime hours")} type="number" min="0" max="744" step="0.01" disabled={!canManage}
+                value={Number.isFinite(selectedEntry.monthlySummary.overtimeHours) ? selectedEntry.monthlySummary.overtimeHours : ""}
+                onChange={(event) => updateEntry(selectedId!, (entry) => ({ ...entry, monthlySummary: { ...(entry.monthlySummary || { overtimeHours: 0, absenceDays: 0 }), overtimeHours: event.target.value === "" ? Number.NaN : Number(event.target.value) } }))} />
+            </label>
+            <label className="mp-field">{tx("إجمالي أيام الغياب", "Total absence days")}
+              <input aria-label={tx("إجمالي أيام الغياب", "Total absence days")} type="number" min="0" max="30" step="0.01" disabled={!canManage}
+                value={Number.isFinite(selectedEntry.monthlySummary.absenceDays) ? selectedEntry.monthlySummary.absenceDays : ""}
+                onChange={(event) => updateEntry(selectedId!, (entry) => ({ ...entry, monthlySummary: { ...(entry.monthlySummary || { overtimeHours: 0, absenceDays: 0 }), absenceDays: event.target.value === "" ? Number.NaN : Number(event.target.value) } }))} />
+            </label>
+          </div>
+          <p className="mp-locked-note">{selectedEntry.calculationVersion === 2
+            ? tx("الخصم لهذا البند: (الأساسي + بدل الطعام + البدلات الأخرى) ÷ 30 × أيام الغياب. الإضافي: الأساسي ÷ 30 ÷ 8 × الساعات × 1.5.", "This entry's deduction: (base + food + other allowances) ÷ 30 × absence days. Overtime: base ÷ 30 ÷ 8 × hours × 1.5.")
+            : tx("هذا بند تاريخي (الإصدار 1): الخصم من الأساسي فقط ÷ 30 × أيام الغياب. تبقى القاعدة كما هي حتى إنشاء معاينة صريحة. الإضافي: الأساسي ÷ 30 ÷ 8 × الساعات × 1.5.", "Historical version 1: deduction uses base salary only ÷ 30 × absence days. This remains unchanged until an explicit preview. Overtime: base ÷ 30 ÷ 8 × hours × 1.5.")}</p>
+          {canManage && <button type="button" className="mp-btn danger" onClick={() => {
+            if (!window.confirm(tx("إزالة ملخص الشهر صراحةً والعودة إلى تفاصيل الأيام المحفوظة؟ لن تُحذف الأيام التاريخية.", "Explicitly remove the monthly summary and return to saved daily details? Historical days will not be deleted."))) return;
+            updateEntry(selectedId!, (entry) => {
+              const dailyEntry = { ...entry };
+              delete dailyEntry.monthlySummary;
+              return dailyEntry;
+            });
+          }}>{tx("إزالة ملخص الشهر والعودة إلى الأيام", "Remove summary and return to daily details")}</button>}
+        </> : <>
+          <div className="mp-section-head" style={{ paddingInline: 0, borderTop: "1px solid var(--mp-line)" }}>
+            <div><h3>{tx("أيام الشهر", "Daily entries")}</h3><p>{tx("أدخل وقتًا بصيغة س:د أو عدد الدقائق. الأيام الناقصة تظهر قيد المراجعة ولا تُعامل كصفر.", "Enter HH:mm or minutes. Missing days remain pending and are never treated as confirmed zero.")}</p></div>
+          </div>
+          <div className="mp-days-scroll" role="region" aria-label={tx("سجل الأيام — يمكن تمريره", "Daily records — scroll to view")} tabIndex={0}>
+            <table className="mp-days"><thead><tr><th scope="col">{tx("التاريخ", "Date")}</th><th scope="col">{tx("الحالة", "Status")}</th><th scope="col">{tx("وقت العمل / الدقائق", "Worked time / minutes")}</th><th scope="col">{tx("المصدر", "Source")}</th><th scope="col">{tx("ملاحظة", "Note")}</th></tr></thead>
+              <tbody>{dayRows.map((day) => <tr key={day.date}>
+                <td className="mp-day-date"><time dateTime={day.date}>{new Intl.DateTimeFormat(intlLocale(), { calendar: "gregory", timeZone: "Asia/Riyadh", day: "numeric", month: "short" }).format(new Date(`${day.date}T12:00:00+03:00`))}</time></td>
+                <td><select aria-label={`${tx("حالة اليوم", "Day status")} ${day.date}`} value={day.status} disabled={!canManage} onChange={(event) => {
+                  const status = event.target.value as PayrollDayStatus;
+                  setDayInputs((current) => {
+                    const next = { ...current };
+                    delete next[`${month}-${selectedId}-${day.date}`];
+                    return next;
+                  });
+                  changeDay(selectedId!, day.date, { status, minutes: status === "pending" || status === "worked" ? null : 0 });
+                }}>{statuses.map((status) => <option key={status} value={status}>{statusLabel(status, ar)}</option>)}</select></td>
+                <td><input aria-label={`${tx("وقت العمل أو الدقائق", "Worked time or minutes")} ${day.date}`} placeholder={tx("مثال 08:30 أو 510", "e.g. 08:30 or 510")} disabled={!canManage || day.status !== "worked"} value={day.input} onChange={(event) => {
+                  setDayInputs((current) => ({ ...current, [`${month}-${selectedId}-${day.date}`]: event.target.value }));
+                }} onBlur={(event) => {
+                  const parsed = parseMinutes(event.target.value);
+                  if (parsed === undefined || parsed === null) {
+                    setError(tx("أدخل مدة عمل من 0 إلى 1440 دقيقة بصيغة س:د أو بالدقائق.", "Enter worked time from 0 to 1440 minutes as HH:mm or minutes."));
+                    return;
+                  }
+                  setError("");
+                  changeDay(selectedId!, day.date, { status: "worked", minutes: parsed });
+                }} /></td>
+                <td><span className="mp-source">{day.virtual ? "—" : day.source === "attendance" ? tx("حضور", "Attendance") : day.source === "import" ? tx("استيراد", "Import") : tx("يدوي", "Manual")}</span></td>
+                <td><input className="mp-day-note" aria-label={`${tx("ملاحظة", "Note")} ${day.date}`} disabled={!canManage} value={attendanceNote(day.note, ar)} onChange={(event) => changeDay(selectedId!, day.date, { note: event.target.value })} placeholder={tx("سبب التعديل عند الحاجة", "Reason when needed")} /></td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+          {canManage && <p className="mp-locked-note">{tx("يلزم تدوين ملاحظة لكل يوم مصدره يدوي. الأيام المعلّقة لا تُعامل كصفر مؤكد، واليوم غير العامل يأخذ 0 دقيقة.", "Every manually sourced day requires a note. Pending days are not confirmed zero; non-worked statuses use 0 minutes.")}</p>}
+        </>}
       </fieldset>
     </section>}
 

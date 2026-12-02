@@ -49,6 +49,10 @@ body[dir="ltr"] { direction: ltr; text-align: left; }
 }
 .payroll-meta > * { min-width: 0; overflow-wrap: anywhere; }
 .payroll-status { color: var(--report-accent); font-weight: 700; }
+.payroll-formulas {
+  flex-shrink: 0; margin: 0 0 2mm; padding: 1.4mm 2mm; border-inline-start: 2px solid var(--report-accent);
+  background: #f0f5f1; color: var(--report-muted); font-size: 8px; line-height: 1.35;
+}
 .payroll-warning {
   flex-shrink: 0; margin: 0 0 2mm; padding: 1.6mm 2.5mm; border-inline-start: 2px solid var(--report-warning);
   background: var(--report-warning-tint); color: var(--report-warning); font-size: 9px; font-weight: 700;

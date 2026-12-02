@@ -90,8 +90,9 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
         let next;
         if (input.kind === "manual") {
           next = validateEntries(month, input.entries, new Set([41, 42])); markManualChanges(entries, next);
+          next = next.map(entry => ({ ...entry, calculationVersion: 2 }));
         } else {
-          next = [{ userId: 41, salary: "2400.00", food: "200.00", days: monthDays(month).map((date, i) => ({
+          next = [{ userId: 41, salary: "2400.00", food: "200.00", calculationVersion: 2, days: monthDays(month).map((date, i) => ({
             date, status: "worked", minutes: i === 0 ? 600 : i === 1 ? 360 : 480,
             source: "attendance", note: "Verified net attendance",
           })) }];
@@ -262,10 +263,12 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
     await button("Preview actual attendance"); await wait("!!document.querySelector('.mp-preview')");
     check("actual-attendance preview does not save early", revision, 1);
     await click(".mp-preview .mp-btn.primary"); await wait("!!document.querySelector('.mp-alert.success')");
-    check("actual attendance includes separate overtime30/deduction20", payrollTotals(entries, date.slice(0, 7))["41"].net, "2610.00");
+    check("actual attendance deducts shortfall from basic plus allowances", payrollTotals(entries, date.slice(0, 7))["41"].net, "2608.33");
     const ExcelJS = require("exceljs");
     const book = new ExcelJS.Workbook(); await book.xlsx.load(await createPayrollTemplate(date.slice(0, 7), employees, entries));
-    book.getWorksheet("Employees").getCell("D2").value = "300.00";
+    check("monthly workbook has three columns only", book.getWorksheet("Payroll").columnCount, 3);
+    book.getWorksheet("Payroll").getCell("B2").value = 10;
+    book.getWorksheet("Payroll").getCell("C2").value = 2;
     await fs.mkdir("generated-artifacts/payroll", { recursive: true });
     const importFile = path.resolve("generated-artifacts/payroll/import.xlsx");
     await fs.writeFile(importFile, Buffer.from(await book.xlsx.writeBuffer()));
@@ -275,9 +278,42 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
     await button("Preview import"); await wait("!!document.querySelector('.mp-preview')");
     check("Excel preview keeps saved food unchanged", entries[0].food, "200.00");
     await click(".mp-preview .mp-btn.primary"); await wait("!!document.querySelector('.mp-alert.success')");
-    check("confirmed Excel import saved edited food", entries[0].food, "300.00");
+    check("confirmed Excel import preserved food", entries[0].food, "200.00");
+    check("confirmed Excel import saved monthly totals", entries[0].monthlySummary, { overtimeHours: 10, absenceDays: 2 });
+    check("monthly totals calculate salary automatically", payrollTotals(entries, date.slice(0, 7))["41"].net, "2576.67");
     await open();
-    check("Excel result survived reloading", await evaluate("document.querySelector('.mp-table tbody tr').textContent.includes('300')"));
+    check("Excel result survived reloading", await evaluate("document.querySelector('.mp-table tbody tr').textContent.includes('2,576.67')"));
+    await button("Review days");
+    await wait("!!document.querySelector('input[aria-label=\"Total overtime hours\"]')");
+    check("monthly summary hides retained daily inputs", await evaluate("!document.querySelector('input[aria-label^=\"Worked time\"]')&&!document.querySelector('select[aria-label^=\"Day status\"]')"));
+    await value('input[aria-label="Total overtime hours"]', "10.001");
+    await button("Preview manual draft");
+    check("overprecise monthly input is rejected", await evaluate("document.querySelector('.mp-alert.error').textContent.includes('two decimal')"));
+    await value('input[aria-label="Total overtime hours"]', "");
+    await button("Preview manual draft");
+    check("blank monthly input is not silently zero", await evaluate("!!document.querySelector('.mp-alert.error')&&!document.querySelector('.mp-preview')"));
+    await value('input[aria-label="Total overtime hours"]', "10");
+    await value(".mp-employee-fields input", "2500");
+    check("salary editing retains monthly totals", await evaluate("document.querySelector('input[aria-label=\"Total overtime hours\"]').value==='10'&&document.querySelector('input[aria-label=\"Total absence days\"]').value==='2'"));
+    await value(".mp-employee-fields input", "2400.00");
+    for (const language of ["en", "ar"]) {
+      if (language === "ar") {
+        await pointer(".flag-language-selector__trigger"); await wait("!!document.querySelector('[role=menuitemradio]')");
+        await click('[role=menuitemradio][data-language=ar]');
+        await wait("document.documentElement.lang==='ar'&&!document.querySelector('.flag-language-selector__trigger').disabled&&!document.querySelector('[role=menuitemradio]')");
+      }
+      const hoursLabel = language === "ar" ? "إجمالي ساعات الإضافي" : "Total overtime hours";
+      check(`${language} monthly input keeps value`, await evaluate(`document.querySelector('input[aria-label="${hoursLabel}"]').value`), "10");
+      for (const width of [390, 768, 1440]) {
+        await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
+        check(`${language} monthly summary fits ${width}px`, await evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1"));
+        await evaluate(`document.querySelector('input[aria-label="${hoursLabel}"]').focus()`);
+        check(`${language} summary input supports keyboard focus`, await evaluate(`document.activeElement.getAttribute('aria-label')`), hoursLabel);
+        await evaluate("document.querySelector('.mp-employee-detail').scrollIntoView({block:'start'})").catch(() => {});
+        await snapshot(`monthly-${language}-${width}`);
+      }
+    }
+    lang = "en"; allowDialog = true; await open(); allowDialog = false;
     check("complete saved payroll can be approved", await evaluate("![...document.querySelectorAll('.monthly-payroll button')].find(b=>b.textContent.includes('Approve and lock')).disabled"));
     const savedEntries = structuredClone(entries), savedRevision = revision;
     allowDialog = true;

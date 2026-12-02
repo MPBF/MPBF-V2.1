@@ -56,6 +56,28 @@ function money(value: unknown, language: Language) {
   return amount === null ? "—" : formatCents(amount, language);
 }
 
+function quantity(value: number | null | undefined, language: Language, maximumFractionDigits = 2) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return value.toLocaleString(language === "en" ? "en-GB" : "ar-SA-u-ca-gregory-nu-latn", { maximumFractionDigits });
+}
+
+function overtimeHours(line: PayrollLine) {
+  return line.entry.monthlySummary?.overtimeHours ??
+    (Number.isFinite(line.totals?.overtimeMinutes) ? Number(line.totals?.overtimeMinutes) / 60 : null);
+}
+
+function absenceDays(line: PayrollLine) {
+  if (line.entry.monthlySummary) return line.entry.monthlySummary.absenceDays;
+  // Include partial-day shortfalls, not only full-day absence records.
+  return Number.isFinite(line.totals?.deductionMinutes) ? Number(line.totals?.deductionMinutes) / 480 : null;
+}
+
+function deductionFormula(entry: PayrollLine["entry"], language: Language) {
+  return entry.calculationVersion === 2 || entry.monthlySummary
+    ? label(language, "(الأساسي + البدلات) ÷ 30 × الأيام", "(base + allowances) ÷ 30 × days")
+    : label(language, "الأساسي ÷ 30 × الأيام (v1)", "base ÷ 30 × days (v1)");
+}
+
 function totalMoney(values: unknown[], language: Language) {
   const parsed = values.map(cents);
   if (parsed.some(value => value === null)) return "—";
@@ -81,8 +103,8 @@ function rowHtml(line: PayrollLine, language: Language) {
     <td><bdi>${escape(money(line.entry.salary, language))}</bdi></td>
     <td><bdi>${escape(money(line.entry.food, language))}</bdi></td>
     <td><bdi>${escape(money(line.entry.other ?? "0.00", language))}</bdi></td>
-    <td><bdi>${escape(money(line.totals?.overtime, language))}</bdi></td>
-    <td><bdi>${escape(money(line.totals?.deduction, language))}</bdi></td>
+    <td><bdi>${escape(money(line.totals?.overtime, language))}</bdi><small class="payroll-detail">${escape(label(language, "الساعات", "Hours"))}: ${escape(quantity(overtimeHours(line), language))}</small></td>
+    <td><bdi>${escape(money(line.totals?.deduction, language))}</bdi><small class="payroll-detail">${escape(label(language, "الغياب", "Absence days"))}: ${escape(quantity(absenceDays(line), language))}<br>${escape(deductionFormula(line.entry, language))}</small></td>
     <td><bdi>${escape(money(line.totals?.net, language))}</bdi></td>`;
 }
 
@@ -102,10 +124,18 @@ function hasCompleteUniqueMonthDays(days: unknown, month: string) {
 }
 
 function warningNeeded(lines: PayrollLine[], month: string) {
-  return lines.some(({ totals, entry }) =>
+  return lines.some(({ totals, entry }) => {
+    const summaryValid = !!entry.monthlySummary &&
+      Number.isFinite(entry.monthlySummary.overtimeHours) && entry.monthlySummary.overtimeHours >= 0 && entry.monthlySummary.overtimeHours <= 744 &&
+      Math.abs(entry.monthlySummary.overtimeHours * 100 - Math.round(entry.monthlySummary.overtimeHours * 100)) < 1e-8 &&
+      Number.isFinite(entry.monthlySummary.absenceDays) && entry.monthlySummary.absenceDays >= 0 && entry.monthlySummary.absenceDays <= 30 &&
+      Math.abs(entry.monthlySummary.absenceDays * 100 - Math.round(entry.monthlySummary.absenceDays * 100)) < 1e-8;
+    return (
     !totals || totals.ready !== true || (Number.isFinite(totals.pending) && totals.pending > 0) ||
-    !hasCompleteUniqueMonthDays(entry.days, month) ||
-    (Array.isArray(entry.days) && entry.days.some(day => day?.status === "pending")));
+    (!summaryValid && (!hasCompleteUniqueMonthDays(entry.days, month) ||
+      (Array.isArray(entry.days) && entry.days.some(day => day?.status === "pending"))))
+    );
+  });
 }
 
 function pendingCount(lines: PayrollLine[]) {
@@ -156,8 +186,11 @@ export function payrollReportHtml(report: PayrollMonth, branding: ReportBranding
       : label(language, "مراجَع / غير معتمد", "Reviewed / unapproved")}</span>
   <span>${label(language, "عدد المعلّق", "Pending count")}: <bdi>${escape(pending)}</bdi></span></div>
   ${preliminary ? `<div class="payroll-warning" role="note">${label(language,
-    "تنبيه: هذا كشف أولي وغير نهائي؛ توجد إجماليات غير جاهزة أو مفقودة، أو أيام ناقصة/مكررة، أو عناصر معلّقة. راجع القيم قبل استخدامها.",
-    "PRELIMINARY — NON-FINAL: totals are missing or not ready, dates are missing or duplicated, or items remain pending. Review amounts before use.")}</div>` : ""}
+     "تنبيه: هذا كشف أولي وغير نهائي؛ توجد إجماليات غير جاهزة أو مفقودة، أو تفاصيل يومية ناقصة/مكررة، أو عناصر معلّقة. راجع القيم قبل استخدامها.",
+     "PRELIMINARY — NON-FINAL: totals are missing or not ready, daily details are missing or duplicated, or items remain pending. Review amounts before use.")}</div>` : ""}
+  <p class="payroll-formulas">${label(language,
+    "الإضافي: الأساسي ÷ 30 ÷ 8 × الساعات × 1.5. خصم الإصدار 1: الأساسي ÷ 30 × أيام الغياب. خصم الإصدار 2: (الأساسي + بدل الطعام + البدلات الأخرى) ÷ 30 × أيام الغياب. يعرض التقرير ساعات/أيام الملخص الشهري عند توفره، ولا يحوّلها إلى أيام حضور يومية.",
+    "Overtime: base ÷ 30 ÷ 8 × hours × 1.5. Version 1 deduction: base ÷ 30 × absence days. Version 2 deduction: (base + food + other allowances) ÷ 30 × absence days. Monthly summary hours/days are shown as entered and are not converted into daily attendance records.")}</p>
   <table class="payroll-table"><colgroup><col style="width:24%">${Array.from({ length: 5 }, () => '<col style="width:15.2%">').join("")}</colgroup>
   <thead><tr>${[
     label(language, "الموظف", "Employee"), label(language, "الراتب", "Salary"),
@@ -297,15 +330,20 @@ export function payrollPayslipHtml(slip: PayrollPayslip, branding: ReportBrandin
     throw new Error(label(language, "يلزم شعار المصنع واسماه بالعربية والإنجليزية.", "The factory logo and both factory names are required."));
   }
   const preliminary = warningNeeded([{ entry: slip.entry, employee: slip.employee, totals: slip.totals }], slip.month);
-  const duration = (value: number) => Number.isSafeInteger(value) && value >= 0
-    ? `${Math.floor(value / 60).toLocaleString(language === "en" ? "en-GB" : "ar-SA-u-nu-latn")}:${String(value % 60).padStart(2, "0")}` : "—";
+  const slipLine: PayrollLine = { entry: slip.entry, employee: slip.employee, totals: slip.totals };
+  const hoursValue = overtimeHours(slipLine);
+  const absenceValue = absenceDays(slipLine);
+  const hoursDisplay = hoursValue === null
+    ? "—" : `${quantity(hoursValue, language)} ${label(language, "ساعة", "hours")}`;
   const rows = [
     [label(language, "الراتب الأساسي الشهري", "Monthly base salary"), money(slip.entry.salary, language)],
     [label(language, "بدل الطعام الشهري الثابت", "Fixed monthly food allowance"), money(slip.entry.food, language)],
     [label(language, "بدلات أخرى شهرية", "Other monthly allowances"), money(slip.entry.other ?? "0.00", language)],
-    [label(language, "ساعات الإضافي (ساعة:دقيقة)", "Overtime hours (h:mm)"), duration(slip.totals.overtimeMinutes)],
+    [label(language, "إجمالي ساعات الإضافي", "Total overtime hours"), hoursDisplay],
+    [label(language, "معادلة الإضافي", "Overtime formula"), label(language, "الأساسي ÷ 30 ÷ 8 × الساعات × 1.5", "Base ÷ 30 ÷ 8 × hours × 1.5")],
     [label(language, "قيمة الإضافي", "Overtime pay"), money(slip.totals.overtime, language)],
-    [label(language, "ساعات الخصم (ساعة:دقيقة)", "Deducted hours (h:mm)"), duration(slip.totals.deductionMinutes)],
+    [label(language, "أيام الغياب", "Absence days"), absenceValue === null ? "—" : quantity(absenceValue, language)],
+    [label(language, "قاعدة خصم الغياب", "Absence deduction basis"), deductionFormula(slip.entry, language)],
     [label(language, "الخصومات", "Deductions"), money(slip.totals.deduction, language)],
     [label(language, "صافي الراتب", "Net salary"), money(slip.totals.net, language)],
   ];
@@ -328,8 +366,8 @@ export function payrollPayslipHtml(slip: PayrollPayslip, branding: ReportBrandin
     : label(language, "المسير غير معتمد", "Payroll unapproved")}</span>
   <span>${label(language, "أيام معلّقة", "Pending days")}: <bdi>${escape(Number.isFinite(slip.totals.pending) ? slip.totals.pending : "—")}</bdi></span></div>
   ${preliminary ? `<div class="payroll-warning">${label(language,
-    "قسيمة أولية وغير نهائية: توجد أيام غير مكتملة أو معلّقة أو قيم تحتاج المراجعة. لا تعتمد الصافي قبل إتمام المراجعة.",
-    "PRELIMINARY — NON-FINAL: incomplete or pending days or amounts need review. Do not rely on net salary until review is complete.")}</div>` : ""}
+     "قسيمة أولية وغير نهائية: توجد تفاصيل يومية غير مكتملة أو معلّقة أو قيم تحتاج المراجعة. لا تعتمد الصافي قبل إتمام المراجعة.",
+     "PRELIMINARY — NON-FINAL: incomplete or pending daily details or amounts need review. Do not rely on net salary until review is complete.")}</div>` : ""}
   <table class="payslip-table"><thead><tr><th scope="col">${label(language, "البند", "Item")}</th><th scope="col">${label(language, "القيمة", "Value")}</th></tr></thead><tbody>
   ${rows.map(([title, value], index) => `<tr${index === rows.length - 1 ? ' class="payslip-net"' : ""}><th scope="row">${title}</th><td><bdi>${escape(value)}</bdi></td></tr>`).join("")}
   </tbody></table><p class="payslip-note">${label(language,
