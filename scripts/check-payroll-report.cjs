@@ -127,6 +127,16 @@ const path = require("node:path");
       for (let i = 0; i < 300; i++) { if (await evaluate(expression)) return; await new Promise(resolve => setTimeout(resolve, 50)); }
       throw Error("Timeout: " + expression + " " + JSON.stringify(await evaluate("({requests:window.requests,prints:window.prints,buttons:[...document.querySelectorAll('button')].map(b=>[b.textContent,b.disabled]),error:document.querySelector('[role=alert]')?.textContent})")));
     };
+    const openRowMenu = async () => {
+      const point = await evaluate("(()=>{const e=document.querySelector('.mp-row-menu-trigger');e.scrollIntoView({block:'center',inline:'center'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()");
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 });
+      await wait("!!document.querySelector('[role=menu]')");
+    };
+    const rowAction = async index => {
+      await openRowMenu();
+      await evaluate(`document.querySelectorAll('[role=menuitem]')[${index}].click()`);
+    };
     await send("Page.enable");
     await send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: output }, null);
     const printTarget = await send("Target.createTarget", { url: "about:blank" }, null);
@@ -284,17 +294,17 @@ const path = require("node:path");
       const slipSize = slipInfo.match(/Page size:\s+([\d.]+) x ([\d.]+)/);
       assert.ok(slipSize && Math.abs(+slipSize[1] - 595.28) < 1 && Math.abs(+slipSize[2] - 841.89) < 1, "A4 portrait");
       await send("Page.bringToFront");
-      await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(language === "en" ? "Print payslip" : "طباعة قسيمة")}).click()`);
+      await rowAction(1);
       await wait("prints.length===1");
       assert.ok(await evaluate("requests.some(x=>x.includes('/payslips/1'))&&!prints[0].includes('Employee 002')"));
       await evaluate("window.prints=[]");
       await evaluate("window.failReport=true");
-      await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(language === "en" ? "Print payslip" : "طباعة قسيمة")}).click()`);
+      await rowAction(1);
       await wait("!!document.querySelector('.mp-alert.error')");
       assert.equal(await evaluate("prints.length"), 0, "denied payslip cannot print");
       await evaluate("window.failReport=false");
-      await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(language === "en" ? "Payslip PDF" : "قسيمة PDF")}).click()`);
-      await wait("requests.filter(x=>x.includes('/payslips/1')).length===3&&![...document.querySelectorAll('button')].find(b=>b.textContent==="+JSON.stringify(language === "en" ? "Payslip PDF" : "قسيمة PDF")+").disabled");
+      await rowAction(2);
+      await wait("requests.filter(x=>x.includes('/payslips/1')).length===3&&![...document.querySelectorAll('.mp-toolbar button')].find(b=>b.textContent.includes("+JSON.stringify(language === "en" ? "Print saved" : "طباعة المسير")+")).disabled");
       // Fresh server data wins over the version already visible in the UI.
       await evaluate(`saved.revision=4;saved.entries[0].salary='9999.99';[...document.querySelectorAll('button')].find(b=>b.textContent.includes(${JSON.stringify(language === "en" ? "Print saved" : "طباعة المسير")})).click()`);
       await wait("prints.length===1");
@@ -327,7 +337,7 @@ const path = require("node:path");
       })()`);
       assert.ok(failedFont, "font failure rejects and removes sensitive report frame");
       if (language === "ar") {
-        await evaluate("document.querySelector('.mp-inline-action').click()");
+        await rowAction(0);
         await wait("!!document.querySelector('.mp-detail input[type=number]')");
         await evaluate(`(()=>{
           const input=document.querySelector('.mp-detail input[type=number]');
@@ -335,7 +345,10 @@ const path = require("node:path");
           input.dispatchEvent(new Event('input',{bubbles:true}));
         })()`);
         await wait("document.querySelector('.mp-detail input[type=number]').value==='1234'");
-        assert.ok(await evaluate("[...document.querySelectorAll('button')].filter(b=>/طباعة قسيمة|قسيمة PDF/.test(b.textContent)).every(b=>b.disabled)"), "draft disables payslips");
+        await openRowMenu();
+        assert.equal(await evaluate("document.querySelectorAll('[role=menuitem][data-disabled]').length"), 2, "draft disables payslips");
+        await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape" });
+        await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape" });
         assert.ok(await evaluate("[...document.querySelectorAll('.mp-toolbar button')].filter(b=>/طباعة المسير|PDF/.test(b.textContent)).every(b=>b.disabled)"), "unsaved edit disables both exports");
       }
       for (let retry = 0; retry < 100; retry++) {
