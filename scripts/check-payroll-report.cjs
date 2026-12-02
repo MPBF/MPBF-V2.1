@@ -8,9 +8,39 @@ const WebSocket = require("ws");
 const path = require("node:path");
 
 (async () => {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const temp = await fs.mkdtemp("/tmp/payroll-report-");
-  const output = path.resolve("generated-artifacts/payroll-report");
-  await fs.mkdir(output, { recursive: true });
+  const outputRoot = path.resolve("generated-artifacts/payroll-report");
+  await fs.mkdir(outputRoot, { recursive: true });
+  const output = await fs.mkdtemp(path.join(outputRoot, "run-"));
+  const checkPayslipDownload = async (filename, language, preliminary) => {
+    let info;
+    for (let retry = 0; retry < 100; retry++) {
+      try { info = execFileSync("pdfinfo", [filename], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); break; }
+      catch { await new Promise(resolve => setTimeout(resolve, 100)); }
+    }
+    assert.ok(info, "payslip download completed");
+    assert.match(info, /Pages:\s+1\b/);
+    const size = info.match(/Page size:\s+([\d.]+) x ([\d.]+)/);
+    assert.ok(Math.abs(+size[1] - 595.28) < 1 && Math.abs(+size[2] - 841.89) < 1, "downloaded payslip A4 portrait");
+    const text = execFileSync("pdftotext", ["-layout", filename, "-"], { encoding: "utf8" }).replace(/[\u200e\u200f\u202a-\u202e]/g, "").normalize("NFKC");
+    assert.ok(text.includes("Modern Plastic Bag Factory") && text.includes("Employee 001") && text.includes("2,610.02 SAR"), "payslip names and amounts are searchable");
+    if (language === "ar") assert.ok(text.includes("الموظف التجريبي"), "payslip Arabic name is copyable");
+    assert.equal(text.includes(language === "en" ? "PRELIMINARY" : "قسيمة أولية"), preliminary);
+    assert.ok(!text.includes("Employee 002") && !text.includes("PRIVATE_NOTE_MUST_NOT_EXPORT"), "payslip excludes colleagues and private notes");
+    const bbox = execFileSync("pdftotext", ["-bbox", filename, "-"], { encoding: "utf8" });
+    for (const match of bbox.matchAll(/<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)"/g)) {
+      assert.ok(+match[1] >= 26 && +match[2] >= 26 && +match[3] <= 570 && +match[4] <= 816, "payslip text within paper margins");
+    }
+    assert.ok(!/\s(?:image|smask)\s+(?:[1-9]\d{3,})\s/.test(execFileSync("pdfimages", ["-list", filename], { encoding: "utf8" })), "payslip has no full-page raster text");
+    const parsed = await getDocument({ data: new Uint8Array(await fs.readFile(filename)), useSystemFonts: false }).promise;
+    try {
+      const content = await (await parsed.getPage(1)).getTextContent();
+      const copied = content.items.map(item => item.str || "").join(" ").normalize("NFKC");
+      assert.ok(copied.includes("Employee 001") && copied.includes("2,610.02 SAR"), "PDF.js copies payslip names and amounts");
+      if (language === "ar") assert.ok(copied.includes("الموظف التجريبي"), "PDF.js searches Arabic payslip");
+    } finally { await parsed.destroy(); }
+  };
   let server, chrome, ws;
   try {
     await build({ stdin: { contents: `
@@ -27,11 +57,13 @@ const path = require("node:path");
         employees:Array.from({length:count},(_,i)=>({id:i+1,nameAr:'الموظف التجريبي '+(i+1),
           nameEn:'Employee '+String(i+1).padStart(3,'0')+(i===0?' long employee name for wrapping boundaries':''),username:'worker'})),
         entries:Array.from({length:count},(_,i)=>({userId:i+1,salary:'2400.01',food:'200.00',
-          days:Array.from({length:30},(_,d)=>({date:'2026-11-'+String(d+1).padStart(2,'0'),status:pending&&d===0?'pending':'rest',minutes:pending&&d===0?null:0,source:'manual',note:''}))})),
+          days:Array.from({length:30},(_,d)=>({date:'2026-11-'+String(d+1).padStart(2,'0'),status:pending&&d===0?'pending':'rest',minutes:pending&&d===0?null:0,source:'manual',note:'PRIVATE_NOTE_MUST_NOT_EXPORT'}))})),
         totals:Object.fromEntries(Array.from({length:count},(_,i)=>[i+1,{overtimeMinutes:120,deductionMinutes:120,overtime:'30.01',deduction:'20.00',net:'2610.02',pending:pending?1:0,ready:!pending}]))});
       window.saved=fixture(2);window.requests=[];window.failReport=false;
       window.slip=(pending=false)=>{const p=fixture(2,pending);return {month:p.month,revision:p.revision,status:p.status,employee:p.employees[0],entry:p.entries[0],totals:p.totals[1]}};
-      window.fetch=async(url)=>{
+      const nativeFetch=window.fetch.bind(window);
+      window.fetch=async(url,options)=>{
+        if(String(url).startsWith('/fonts/'))return nativeFetch(url,options);
         window.requests.push(String(url));
         if(String(url).includes('public-branding')) return {ok:true,json:async()=>branding};
         if((String(url).endsWith('/report')||String(url).includes('/payslips/'))&&window.failReport)return {ok:false,status:403,json:async()=>({message:en?'You do not have payroll permission.':'لا تملك صلاحية مسير الرواتب.'})};
@@ -51,6 +83,10 @@ const path = require("node:path");
       outfile: temp + "/check.js", logLevel: "silent" });
     server = http.createServer(async (req, res) => {
       const name = req.url.split("?")[0];
+      if (/^\/fonts\/payroll\/DejaVuSans(?:-Bold)?\.ttf$/.test(name)) {
+        res.setHeader("Content-Type", "font/ttf");
+        return res.end(await fs.readFile(path.join("client/public", name)));
+      }
       if (name === "/check.js" || name === "/check.css") {
         res.setHeader("Content-Type", name.endsWith("css") ? "text/css" : "text/javascript");
         return res.end(await fs.readFile(temp + name));
@@ -134,6 +170,54 @@ const path = require("node:path");
         const all = texts.join("\n").replace(/[\u200e\u200f\u202a-\u202e]/g, "");
         for (let i = 1; i <= count; i++) assert.equal((all.match(new RegExp("Employee " + String(i).padStart(3, "0"), "g")) || []).length, 1, "each employee printed once");
         assert.ok(all.includes((2610.02 * count).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })), "exact grand net");
+        // Exercise the actual download implementation, not just browser printing.
+        await evaluate(`report.downloadPayrollPdf(fixture(${count},true),lang)`);
+        const downloaded = path.join(output, `${language === "en" ? "payroll" : "مسير-الرواتب"}-2026-11-r3.pdf`);
+        let downloadedInfo;
+        for (let retry = 0; retry < 100; retry++) {
+          try {
+            downloadedInfo = execFileSync("pdfinfo", [downloaded], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+            break;
+          } catch { await new Promise(resolve => setTimeout(resolve, 100)); }
+        }
+        assert.ok(downloadedInfo, "download completed");
+        assert.equal(+downloadedInfo.match(/Pages:\s+(\d+)/)[1], texts.length, "download preserves measured page boundaries");
+        const downloadSize = downloadedInfo.match(/Page size:\s+([\d.]+) x ([\d.]+)/);
+        assert.ok(Math.abs(+downloadSize[1] - 841.89) < 1 && Math.abs(+downloadSize[2] - 595.28) < 1);
+        const extracted = execFileSync("pdftotext", ["-layout", downloaded, "-"], { encoding: "utf8" })
+          .replace(/[\u200e\u200f\u202a-\u202e]/g, "").normalize("NFKC");
+        const extractedPages = extracted.split("\f").filter(text => text.trim());
+        assert.ok(!extracted.includes("PRIVATE_NOTE_MUST_NOT_EXPORT"), "private daily notes are not embedded in PDF");
+        assert.equal(extractedPages.length, texts.length, "no image-only or empty downloaded pages");
+        for (let pageIndex = 0; pageIndex < extractedPages.length; pageIndex++) {
+          const text = extractedPages[pageIndex];
+          assert.ok(text.includes("Modern Plastic Bag Factory"), "download repeats searchable factory name");
+          assert.ok(text.includes(language === "en" ? "PRELIMINARY" : "أولي"), "download repeats searchable nonfinal warning");
+          assert.ok(text.includes("2,400.01") && text.includes("2,610.02"), "money digits remain ordered");
+          assert.equal((text.match(/Employee \d{3}/g) || []).length, result.pages[pageIndex].rows, "same complete rows on each downloaded page");
+        }
+        for (let i = 1; i <= count; i++) assert.equal((extracted.match(new RegExp("Employee " + String(i).padStart(3, "0"), "g")) || []).length, 1, "each employee downloadable and searchable once");
+        assert.ok(extracted.includes((2610.02 * count).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })), "exact downloaded grand net");
+        if (language === "ar") assert.ok(extracted.includes("الموظف التجريبي"), "logical Arabic name is copyable");
+        // Firefox/PDF.js consumes the glyph Unicode map, while Poppler also
+        // consumes ActualText. Verify both paths rather than trusting one reader.
+        const parsedPdf = await getDocument({ data: new Uint8Array(await fs.readFile(downloaded)), useSystemFonts: false }).promise;
+        try {
+          for (let pageNumber = 1; pageNumber <= parsedPdf.numPages; pageNumber++) {
+            const content = await (await parsedPdf.getPage(pageNumber)).getTextContent();
+            const copied = content.items.map(item => item.str || "").join(" ").normalize("NFKC");
+            assert.ok(copied.includes("Modern Plastic Bag Factory") && copied.includes("2,610.02 SAR"), "PDF.js can copy factory and amounts");
+            if (language === "ar") assert.ok(copied.includes("الموظف التجريبي"), "PDF.js can search normalized Arabic glyph text");
+          }
+        } finally { await parsedPdf.destroy(); }
+        // PDF geometry, not only DOM geometry: no text can cross the paper edge.
+        const bbox = execFileSync("pdftotext", ["-bbox", downloaded, "-"], { encoding: "utf8" });
+        for (const match of bbox.matchAll(/<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)"/g)) {
+          assert.ok(+match[1] >= 26 && +match[2] >= 26 && +match[3] <= 816 && +match[4] <= 570, "downloaded text fits A4 margins");
+        }
+        const images = execFileSync("pdfimages", ["-list", downloaded], { encoding: "utf8" });
+        assert.ok(!/\s(?:image|smask)\s+(?:[1-9]\d{3,})\s/.test(images), "no full-page raster text");
+        await fs.rename(downloaded, path.join(output, `downloaded-${language}-${count}.pdf`));
         console.log("PASS", language, count, "rows", texts.length, "physical pages");
       }
       await send("Page.bringToFront");
@@ -212,6 +296,19 @@ const path = require("node:path");
       await evaluate("window.failReport=false;report.downloadPayrollPdf(fixture(2,true),lang).then(()=>window.pdfDone=true).catch(e=>window.pdfError=e.message);true");
       await wait("window.pdfDone||window.pdfError");
       assert.equal(await evaluate("window.pdfError"), undefined);
+      await evaluate("report.downloadPayrollPayslipPdf({...slip(true),revision:9},lang)");
+      const pendingSlip = path.join(output, `payslip-2026-11-1-r9-${language}.pdf`);
+      await checkPayslipDownload(pendingSlip, language, true);
+      await fs.rename(pendingSlip, path.join(output, `verified-pending-payslip-${language}.pdf`));
+      // A failed local asset must not produce a partial or image-only fallback.
+      const failedFont = await evaluate(`(async()=>{
+        const original=window.fetch;
+        window.fetch=async(url,options)=>String(url).startsWith('/fonts/')?{ok:false}:original(url,options);
+        try{await report.downloadPayrollPdf(fixture(1),lang);return false;}
+        catch{return document.querySelectorAll('iframe[data-hr-payroll-report]').length===0;}
+        finally{window.fetch=original;}
+      })()`);
+      assert.ok(failedFont, "font failure rejects and removes sensitive report frame");
       if (language === "ar") {
         await evaluate("document.querySelector('.mp-inline-action').click()");
         await wait("!!document.querySelector('.mp-detail input[type=number]')");
@@ -225,15 +322,20 @@ const path = require("node:path");
         assert.ok(await evaluate("[...document.querySelectorAll('.mp-toolbar button')].filter(b=>/طباعة المسير|PDF/.test(b.textContent)).every(b=>b.disabled)"), "unsaved edit disables both exports");
       }
       for (let retry = 0; retry < 100; retry++) {
-        const files = (await fs.readdir(output)).filter(name => name.endsWith(".pdf") && !name.startsWith("printed-") && !name.startsWith("payslip-"));
+        const files = (await fs.readdir(output)).filter(name => /^(payroll|مسير-الرواتب)-/.test(name) && name.endsWith(".pdf"));
         if (files.length >= (language === "ar" ? 1 : 2)) break;
         await new Promise(resolve => setTimeout(resolve, 100));
       }
     }
-    const downloads = (await fs.readdir(output)).filter(name => name.endsWith(".pdf") && !name.startsWith("printed-"));
+    const downloads = (await fs.readdir(output)).filter(name => /^(payroll|مسير-الرواتب|payslip)-/.test(name) && name.endsWith(".pdf"));
     assert.equal(downloads.filter(name => name.startsWith("payslip-")).length, 2, "Arabic/English individual PDFs downloaded");
     assert.equal(downloads.filter(name => !name.startsWith("payslip-")).length, 2, "Arabic/English report PDF downloads");
-    for (const file of downloads) assert.ok((await fs.stat(path.join(output, file))).size > 2000);
+    for (const file of downloads) {
+      assert.ok((await fs.stat(path.join(output, file))).size > 2000);
+      if (file.startsWith("payslip-")) await checkPayslipDownload(path.join(output, file), file.endsWith("-ar.pdf") ? "ar" : "en", false);
+    }
+    assert.ok(await evaluate("requests.every(url=>url.startsWith('/fonts/payroll/')||url==='/api/public-branding'||url.startsWith('/api/hr/'))"), "no external conversion or payroll uploads");
+    assert.equal(await evaluate("document.querySelectorAll('iframe[data-hr-payroll-report],iframe[data-hr-payroll-payslip]').length"), 0, "sensitive export frames removed");
     console.log("PASS saved server data, permission failure, RTL/LTR, totals, escaping, draft rejection and PDF downloads");
   } finally {
     ws?.close();

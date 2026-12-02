@@ -1,4 +1,6 @@
 export const payrollPayslipCss = String.raw`
+@font-face { font-family: Payroll; src: url("/fonts/payroll/DejaVuSans.ttf") format("truetype"); font-weight: 400; font-display: block; }
+@font-face { font-family: Payroll; src: url("/fonts/payroll/DejaVuSans-Bold.ttf") format("truetype"); font-weight: 600 900; font-display: block; }
 @page { size: A4 portrait; margin: 10mm; }
 :root {
   color-scheme: light;
@@ -15,7 +17,7 @@ export const payrollPayslipCss = String.raw`
 * { box-sizing: border-box; }
 html, body {
   margin: 0; padding: 0; color: var(--report-ink); background: var(--report-paper);
-  font-family: Tahoma, "Noto Sans Arabic", Arial, sans-serif; font-size: 10px; line-height: 1.4;
+  font-family: Payroll, Tahoma, Arial, sans-serif; font-size: 10px; line-height: 1.4;
   -webkit-print-color-adjust: exact; print-color-adjust: exact;
 }
 body[dir="rtl"] { direction: rtl; text-align: right; }

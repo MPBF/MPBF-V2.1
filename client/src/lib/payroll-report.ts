@@ -261,18 +261,22 @@ export async function downloadPayrollPdf(report: PayrollMonth, language: Languag
   }
   const prepared = await preparePayrollReport(report, branding, language);
   try {
-    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
-    const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
+    const [{ jsPDF }, { loadPayrollPdfFonts, paintPayrollPdfPage }] = await Promise.all([
+      import("jspdf"), import("./payroll-pdf"),
+    ]);
+    const fonts = await loadPayrollPdfFonts();
+    const pdf = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4", compress: true });
+    fonts.forEach(({ name, data }, index) => {
+      pdf.addFileToVFS(name, data);
+      pdf.addFont(name, "Payroll", index ? "bold" : "normal");
+    });
     pdf.setProperties({
       title: `${label(language, "مسير الرواتب", "Payroll report")} — ${report.month} — revision ${report.revision}`,
       author: branding.companyNameAr,
     });
     for (const [index, page] of prepared.pages.entries()) {
-      const canvas = await html2canvas(page, {
-        scale: 2, backgroundColor: "#fffefa", windowWidth: 1123, windowHeight: 794,
-      });
       if (index) pdf.addPage();
-      pdf.addImage(canvas.toDataURL("image/png"), "PNG", 10, 10, 277, 177, undefined, "FAST");
+      paintPayrollPdfPage(pdf, page);
     }
     pdf.save(`${language === "en" ? "payroll" : "مسير-الرواتب"}-${report.month}-r${report.revision}.pdf`);
   } finally {
@@ -375,11 +379,17 @@ export async function downloadPayrollPayslipPdf(slip: PayrollPayslip, language: 
   const branding = await loadReportBranding(language);
   const prepared = await preparePayrollPayslip(slip, branding, language);
   try {
-    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
-    const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
+    const [{ jsPDF }, { loadPayrollPdfFonts, paintPayrollPdfPage }] = await Promise.all([
+      import("jspdf"), import("./payroll-pdf"),
+    ]);
+    const fonts = await loadPayrollPdfFonts();
+    const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4", compress: true });
+    fonts.forEach(({ name, data }, index) => {
+      pdf.addFileToVFS(name, data);
+      pdf.addFont(name, "Payroll", index ? "bold" : "normal");
+    });
     pdf.setProperties({ title: `Payslip — ${slip.month} — ${slip.employee.id} — r${slip.revision}`, author: branding.companyNameEn });
-    const canvas = await html2canvas(prepared.page, { scale: 2, backgroundColor: "#fffefa", windowWidth: 794, windowHeight: 1123 });
-    pdf.addImage(canvas.toDataURL("image/png"), "PNG", 10, 10, 190, 277, undefined, "FAST");
+    paintPayrollPdfPage(pdf, prepared.page);
     pdf.save(`payslip-${slip.month}-${slip.employee.id}-r${slip.revision}-${language}.pdf`);
   } finally { prepared.dispose(); }
 }
