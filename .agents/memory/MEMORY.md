@@ -128,3 +128,4 @@
 - [Mobile layout viewport](mobile-layout-viewport.md) — emulated mobile innerWidth may expand around overflow and falsely pass width checks; compare the layout viewport too.
 - [Live-language validation](live-language-validation.md) — resolve existing validation messages at render time; language switches preserve draft values and selected IDs, not old localized labels.
 - [Legacy WhatsApp callback](whatsapp-legacy-callback.md) — user identified m.modplastic.com as the previous system; moving its receiver requires an approved handover.
+- [Monthly payroll policy](monthly-payroll-policy.md) — daily eight-hour basis, basic salary ÷ 30, overtime × 1.5; actual attendance, manual entry and monthly import.
