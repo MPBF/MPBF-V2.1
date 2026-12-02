@@ -52,6 +52,16 @@ async function savePreview(month: string, base: number, entries: PayrollEntry[],
     changes: payrollChanges(current.entries, entries), expiresAt: expires.toISOString() };
 }
 router.get("/:month", route(async (req, res) => res.json(await readMonth(req.params.month, req))));
+// Export only committed server snapshots, never a preview or client-submitted money.
+router.get("/:month/report", route(async (req, res) => {
+  const current = await readMonth(req.params.month, req);
+  if (current.revision < 1 || current.entries.length === 0) {
+    return res.status(409).json({ message: req.get("Accept-Language")?.startsWith("en")
+      ? "Save a payroll with employees before printing or downloading PDF."
+      : "احفظ مسيرًا يحتوي على موظفين قبل الطباعة أو تنزيل PDF." });
+  }
+  res.json(current);
+}));
 router.get("/:month/template", route(async (req, res) => {
   const current = await readPayrollMonth(req.params.month);
   const workbook = await createPayrollTemplate(current.month, current.employees, current.entries);

@@ -1,0 +1,203 @@
+// Isolated browser/PDF checks: synthetic payroll only; no live accounts or database.
+const { build } = require("esbuild");
+const assert = require("node:assert/strict");
+const http = require("node:http");
+const fs = require("node:fs/promises");
+const { spawn, execFileSync } = require("node:child_process");
+const WebSocket = require("ws");
+const path = require("node:path");
+
+(async () => {
+  const temp = await fs.mkdtemp("/tmp/payroll-report-");
+  const output = path.resolve("generated-artifacts/payroll-report");
+  await fs.mkdir(output, { recursive: true });
+  let server, chrome, ws;
+  try {
+    await build({ stdin: { contents: `
+      import React from 'react';import {createRoot} from 'react-dom/client';
+      import Payroll from './client/src/pages/MonthlyPayroll';
+      import i18n from './client/src/i18n';
+      import * as report from './client/src/lib/payroll-report';
+      const en=new URLSearchParams(location.search).has('en');
+      await i18n.changeLanguage(en?'en':'ar');
+      window.lang=en?'en':'ar';window.report=report;
+      const logo='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#18563a"/><text x="8" y="45" fill="white" font-size="20">MPBF</text></svg>');
+      window.branding={companyNameAr:'مصنع أكياس البلاستيك الحديث',companyNameEn:'Modern Plastic Bag Factory',logoSrc:logo};
+      window.fixture=(count,pending=false)=>({month:'2026-11',revision:3,status:'draft',canReopen:false,reviews:[],
+        employees:Array.from({length:count},(_,i)=>({id:i+1,nameAr:'الموظف التجريبي '+(i+1),
+          nameEn:'Employee '+String(i+1).padStart(3,'0')+(i===0?' long employee name for wrapping boundaries':''),username:'worker'})),
+        entries:Array.from({length:count},(_,i)=>({userId:i+1,salary:'2400.01',food:'200.00',
+          days:Array.from({length:30},(_,d)=>({date:'2026-11-'+String(d+1).padStart(2,'0'),status:pending&&d===0?'pending':'rest',minutes:pending&&d===0?null:0,source:'manual',note:''}))})),
+        totals:Object.fromEntries(Array.from({length:count},(_,i)=>[i+1,{overtimeMinutes:120,deductionMinutes:120,overtime:'30.01',deduction:'20.00',net:'2610.02',pending:pending?1:0,ready:!pending}]))});
+      window.saved=fixture(2);window.requests=[];window.failReport=false;
+      window.fetch=async(url)=>{
+        window.requests.push(String(url));
+        if(String(url).includes('public-branding')) return {ok:true,json:async()=>branding};
+        if(String(url).endsWith('/report')&&window.failReport)return {ok:false,status:403,json:async()=>({message:en?'You do not have payroll permission.':'لا تملك صلاحية مسير الرواتب.'})};
+        return {ok:true,json:async()=>structuredClone(saved)};
+      };
+      window.prints=[];
+      new MutationObserver(records=>records.forEach(r=>r.addedNodes.forEach(frame=>{
+        if(frame.tagName==='IFRAME')frame.addEventListener('load',()=>{
+          frame.contentWindow.print=()=>{window.prints.push(frame.contentDocument.body.textContent);frame.contentWindow.dispatchEvent(new Event('afterprint'));};
+        });
+      }))).observe(document.body,{childList:true});
+      window.renderPayroll=(canManage)=>createRoot(document.getElementById('root')).render(<Payroll canManage={canManage}/>);
+      renderPayroll(!new URLSearchParams(location.search).has('readonly'));
+      window.ready=true;
+    `, resolveDir: process.cwd(), loader: "tsx" }, bundle: true, platform: "browser", format: "esm", jsx: "automatic",
+      outfile: temp + "/check.js", logLevel: "silent" });
+    server = http.createServer(async (req, res) => {
+      const name = req.url.split("?")[0];
+      if (name === "/check.js" || name === "/check.css") {
+        res.setHeader("Content-Type", name.endsWith("css") ? "text/css" : "text/javascript");
+        return res.end(await fs.readFile(temp + name));
+      }
+      res.end('<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/check.css"></head><body><div id="root"></div><script type="module" src="/check.js"></script></body></html>');
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    chrome = spawn(execFileSync("which", ["chromium"], { encoding: "utf8" }).trim(),
+      ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${temp}/profile`, "about:blank"],
+      { stdio: ["ignore", "ignore", "pipe"] });
+    const address = await new Promise((resolve, reject) => {
+      let text = ""; const timer = setTimeout(() => reject(Error("Chrome timeout")), 20000);
+      chrome.stderr.on("data", data => { text += data; const match = text.match(/DevTools listening on (ws:\/\/\S+)/); if (match) { clearTimeout(timer); resolve(match[1]); } });
+    });
+    ws = new WebSocket(address); await new Promise(resolve => ws.once("open", resolve));
+    let serial = 0, session; const pending = new Map();
+    ws.on("message", raw => {
+      const message = JSON.parse(raw);
+      if (message.method === "Page.javascriptDialogOpening") {
+        void send("Page.handleJavaScriptDialog", { accept: true }, message.sessionId);
+      }
+      if (!message.id) return;
+      const request = pending.get(message.id); pending.delete(message.id);
+      message.error ? request.reject(Error(message.error.message)) : request.resolve(message.result);
+    });
+    const send = (method, params = {}, target = session) => new Promise((resolve, reject) => {
+      const id = ++serial; pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params, ...(target ? { sessionId: target } : {}) }));
+    });
+    const target = await send("Target.createTarget", { url: "about:blank" }, null);
+    session = (await send("Target.attachToTarget", { targetId: target.targetId, flatten: true }, null)).sessionId;
+    const evaluate = async (expression, targetSession = session) => {
+      const result = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, targetSession);
+      if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails));
+      return result.result.value;
+    };
+    const wait = async expression => {
+      for (let i = 0; i < 300; i++) { if (await evaluate(expression)) return; await new Promise(resolve => setTimeout(resolve, 50)); }
+      throw Error("Timeout: " + expression + " " + JSON.stringify(await evaluate("({requests:window.requests,prints:window.prints,buttons:[...document.querySelectorAll('button')].map(b=>[b.textContent,b.disabled]),error:document.querySelector('[role=alert]')?.textContent})")));
+    };
+    await send("Page.enable");
+    await send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: output }, null);
+    const printTarget = await send("Target.createTarget", { url: "about:blank" }, null);
+    const printSession = (await send("Target.attachToTarget", { targetId: printTarget.targetId, flatten: true }, null)).sessionId;
+    await send("Page.enable", {}, printSession);
+    for (const language of ["ar", "en"]) {
+      await send("Page.navigate", { url: `http://127.0.0.1:${server.address().port}/?${language === "en" ? "en&readonly" : ""}` });
+      await wait("window.ready&&!document.querySelector('.mp-skeleton')");
+      await send("Page.bringToFront");
+      await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+      const ui = await send("Page.captureScreenshot", { format: "jpeg", quality: 80 });
+      await fs.writeFile(path.join(output, `ui-${language}.jpg`), Buffer.from(ui.data, "base64"));
+      for (const count of [1, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 32, 80]) {
+        const result = await evaluate(`(async()=>{
+          const prepared=await report.preparePayrollReport(fixture(${count},true),branding,lang);
+          const pages=prepared.pages.map(p=>({rows:p.querySelectorAll('tbody tr').length,
+            fits:p.querySelector('table').getBoundingClientRect().bottom+4<=p.querySelector('footer').getBoundingClientRect().top,
+            logo:p.querySelector('img').naturalWidth>0,headers:p.querySelectorAll('thead th').length,text:p.textContent}));
+          const html=prepared.frame.contentDocument.documentElement.outerHTML;
+          prepared.dispose();return{pages,html};
+        })()`);
+        assert.equal(result.pages.reduce((sum, page) => sum + page.rows, 0), count);
+        assert.ok(result.pages.every(page => page.rows > 0 && page.fits && page.logo && page.headers === 6), "rows/headers/footers fit");
+        // Actual browser PDFs at EVERY measured boundary, not just continuous print CSS.
+        const tree = await send("Page.getFrameTree", {}, printSession);
+        await send("Page.setDocumentContent", { frameId: tree.frameTree.frame.id, html: "<!doctype html>" + result.html }, printSession);
+        await evaluate("document.fonts.ready", printSession);
+        const pdf = await send("Page.printToPDF", { preferCSSPageSize: true, printBackground: true }, printSession);
+        const filename = path.join(output, `printed-${language}-${count}.pdf`);
+        await fs.writeFile(filename, Buffer.from(pdf.data, "base64"));
+        const info = execFileSync("pdfinfo", [filename], { encoding: "utf8" });
+        const size = info.match(/Page size:\s+([\d.]+) x ([\d.]+)/);
+        assert.ok(size && Math.abs(+size[1] - 841.89) < 1 && Math.abs(+size[2] - 595.28) < 1, "A4 landscape");
+        const texts = execFileSync("pdftotext", ["-layout", filename, "-"], { encoding: "utf8" }).split("\f").filter(text => text.trim());
+        assert.equal(+info.match(/Pages:\s+(\d+)/)[1], result.pages.length, "no physical blank/orphan pages");
+        assert.equal(texts.length, result.pages.length);
+        for (const text of texts) {
+          assert.ok(text.includes("Modern Plastic Bag Factory"), "repeated branding");
+          assert.ok(text.includes("PRELIMINARY") || language === "ar", "nonfinal warning repeats");
+        }
+        const all = texts.join("\n").replace(/[\u200e\u200f\u202a-\u202e]/g, "");
+        for (let i = 1; i <= count; i++) assert.equal((all.match(new RegExp("Employee " + String(i).padStart(3, "0"), "g")) || []).length, 1, "each employee printed once");
+        assert.ok(all.includes((2610.02 * count).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })), "exact grand net");
+        console.log("PASS", language, count, "rows", texts.length, "physical pages");
+      }
+      await send("Page.bringToFront");
+      const semantics = await evaluate(`(async()=>{
+        const valid=fixture(1);const reviewed=report.payrollReportHtml(valid,branding,lang);
+        const missing=fixture(1);missing.entries[0].days.pop();
+        const incomplete=report.payrollReportHtml(missing,branding,lang);
+        const malicious=fixture(1);malicious.employees[0].nameEn='<img src=x onerror=alert(1)>';
+        const escaped=await report.preparePayrollReport(malicious,branding,lang);
+        const imageCount=escaped.pages[0].querySelectorAll('img').length;escaped.dispose();
+        const arabicName=fixture(1);arabicName.employees[0].nameEn='اسم عربي';arabicName.employees[0].username='اسم';
+        const strict=await report.preparePayrollReport(arabicName,branding,'en');
+        const englishName=strict.pages[0].querySelector('tbody td').textContent;strict.dispose();
+        let rejects=0;
+        for(const value of [{...valid,revision:0},{...valid,entries:[]}]){
+          try{await report.preparePayrollReport(value,branding,lang)}catch{rejects++}
+        }
+        try{await report.preparePayrollReport(valid,{...branding,companyNameEn:''},lang)}catch{rejects++}
+        const approved=report.payrollReportHtml({...valid,status:'approved'},branding,lang);
+        const inconsistent=report.payrollReportHtml({...missing,status:'approved'},branding,lang);
+        return {reviewed,incomplete,imageCount,englishName,rejects,approved,inconsistent};
+      })()`);
+      assert.ok(!semantics.reviewed.includes('payroll-warning" role'));
+      assert.ok(semantics.incomplete.includes('payroll-warning" role'));
+      assert.ok(semantics.approved.includes(language==='en'?'Approved / locked':'معتمد / مقفل'));
+      assert.ok(semantics.inconsistent.includes(language==='en'?'Preliminary / unapproved':'أولي / غير معتمد'));
+      assert.equal(semantics.imageCount, 1); assert.equal(semantics.englishName, "Employee 1"); assert.equal(semantics.rejects, 3);
+      // Fresh server data wins over the version already visible in the UI.
+      await evaluate(`saved.revision=4;saved.entries[0].salary='9999.99';[...document.querySelectorAll('button')].find(b=>b.textContent.includes(${JSON.stringify(language === "en" ? "Print saved" : "طباعة المسير")})).click()`);
+      await wait("prints.length===1");
+      assert.ok(await evaluate("prints[0].includes('9,999.99')&&requests.some(x=>x.endsWith('/report'))"));
+      await evaluate("window.failReport=true");
+      await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.includes(${JSON.stringify(language === "en" ? "Print saved" : "طباعة المسير")})).click()`);
+      await wait("!!document.querySelector('.mp-alert.error')");
+      assert.equal(await evaluate("prints.length"), 1, "permission failure cannot print");
+      await evaluate("window.failReport=false;report.downloadPayrollPdf(fixture(2,true),lang).then(()=>window.pdfDone=true).catch(e=>window.pdfError=e.message);true");
+      await wait("window.pdfDone||window.pdfError");
+      assert.equal(await evaluate("window.pdfError"), undefined);
+      if (language === "ar") {
+        await evaluate("document.querySelector('.mp-inline-action').click()");
+        await wait("!!document.querySelector('.mp-detail input[type=number]')");
+        await evaluate(`(()=>{
+          const input=document.querySelector('.mp-detail input[type=number]');
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'1234');
+          input.dispatchEvent(new Event('input',{bubbles:true}));
+        })()`);
+        await wait("document.querySelector('.mp-detail input[type=number]').value==='1234'");
+        assert.ok(await evaluate("[...document.querySelectorAll('.mp-toolbar button')].filter(b=>/طباعة المسير|PDF/.test(b.textContent)).every(b=>b.disabled)"), "unsaved edit disables both exports");
+      }
+      for (let retry = 0; retry < 100; retry++) {
+        const files = (await fs.readdir(output)).filter(name => name.endsWith(".pdf") && !name.startsWith("printed-"));
+        if (files.length >= (language === "ar" ? 1 : 2)) break;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
+    const downloads = (await fs.readdir(output)).filter(name => name.endsWith(".pdf") && !name.startsWith("printed-"));
+    assert.equal(downloads.length, 2, "Arabic/English PDF downloads");
+    for (const file of downloads) assert.ok((await fs.stat(path.join(output, file))).size > 2000);
+    console.log("PASS saved server data, permission failure, RTL/LTR, totals, escaping, draft rejection and PDF downloads");
+  } finally {
+    ws?.close();
+    if (chrome && chrome.exitCode === null) {
+      const exited = new Promise(resolve => chrome.once("exit", resolve));
+      chrome.kill("SIGKILL"); await exited;
+    }
+    server?.close();
+    await fs.rm(temp, { recursive: true, force: true, maxRetries: 5 });
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

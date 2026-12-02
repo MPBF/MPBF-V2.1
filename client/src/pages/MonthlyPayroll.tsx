@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Download, RefreshCw, ShieldCheck, Upload, Users, X } from "lucide-react";
+import { Check, Download, FileDown, Printer, RefreshCw, ShieldCheck, Upload, Users, X } from "lucide-react";
 import i18n, { intlLocale, localizedName } from "../i18n";
 import { hrApi } from "../lib/hr-api";
 import type { PayrollDay, PayrollDayStatus, PayrollEmployee, PayrollEntry, PayrollMonth, PayrollPreview, PayrollTotals } from "../../../shared/payroll";
@@ -286,6 +286,28 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     } finally { if (requestId.current === request) setBusy(""); }
   };
 
+  const exportSaved = async (kind: "print" | "pdf") => {
+    if (busy || loading || protectedDraft || !data?.entries.length || data.revision < 1) return;
+    const request = requestId.current, requestMonth = month;
+    const language = isArLanguage() ? "ar" : "en";
+    setBusy(kind); setError(""); setNotice("");
+    try {
+      const [saved, report] = await Promise.all([
+        hrApi<PayrollMonth>(`/payroll/${encodeURIComponent(requestMonth)}/report`, { headers: languageHeaders() }),
+        import("../lib/payroll-report"),
+      ]);
+      if (requestId.current !== request || currentMonth.current !== requestMonth) return;
+      // The report always uses this fresh server snapshot, not displayed totals or drafts.
+      setData(saved);
+      if (kind === "print") await report.printPayrollReport(saved, language);
+      else await report.downloadPayrollPdf(saved, language);
+    } catch (cause) {
+      if (requestId.current === request && currentMonth.current === requestMonth) {
+        setError((cause as Error).message || textForCurrentLanguage("تعذر تجهيز كشف الرواتب.", "Could not prepare the payroll report."));
+      }
+    } finally { if (requestId.current === request) setBusy(""); }
+  };
+
   const selectedEntry = selectedId === null ? null : entries.find((entry) => entry.userId === selectedId) || zeroEntry(selectedId);
   const selectedEmployee = selectedId === null ? null : peopleById.get(selectedId) || { id: selectedId, nameAr: null, nameEn: null, username: null };
   const displayRaw = (raw: string): string => {
@@ -386,14 +408,17 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
         <p>{tx("مراجعة الأجر والحضور قبل اعتماد المسير.", "Review salary and attendance before committing this payroll.")}</p>
       </div>
       <div className="mp-toolbar-actions">
-        <label className="mp-field">{tx("الشهر", "Payroll month")}<input aria-label={tx("شهر مسير الرواتب", "Payroll month")} className="mp-month" type="month" value={month} disabled={busy === "commit"} onChange={(event) => changeMonth(event.target.value)} /></label>
+        <label className="mp-field">{tx("الشهر", "Payroll month")}<input aria-label={tx("شهر مسير الرواتب", "Payroll month")} className="mp-month" type="month" value={month} disabled={busy === "commit" || busy === "print" || busy === "pdf"} onChange={(event) => changeMonth(event.target.value)} /></label>
         <button type="button" className="mp-btn" disabled={loading || !!busy} onClick={() => {
           if (protectedDraft && !window.confirm(tx("تجاهل التعديلات غير المحفوظة وتحديث المسير؟", "Discard unsaved changes and refresh payroll?"))) return;
           setDraft(null); setPreview(null); setRefreshNonce((value) => value + 1);
         }}><RefreshCw size={15} />{tx("تحديث", "Refresh")}</button>
         <button type="button" className="mp-btn soft" disabled={busy === "template"} onClick={() => void downloadTemplate()}><Download size={15} />{busy === "template" ? tx("جارٍ التنزيل…", "Downloading…") : tx("نموذج Excel", "Excel template")}</button>
+        <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("print")}><Printer size={15} />{busy === "print" ? tx("جارٍ التجهيز…", "Preparing…") : tx("طباعة المسير المحفوظ", "Print saved payroll")}</button>
+        <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("pdf")}><FileDown size={15} />{busy === "pdf" ? tx("جارٍ التجهيز…", "Preparing…") : tx("تنزيل PDF", "Download PDF")}</button>
       </div>
     </header>
+    {protectedDraft && <p className="mp-policy">{tx("احفظ التعديلات أو ألغِ المعاينة قبل طباعة المسير المحفوظ أو تنزيله.", "Save edits or cancel the preview before printing or downloading saved payroll.")}</p>}
 
     <div className="mp-policy" aria-label={tx("قواعد الاحتساب", "Calculation rules")}>
       <ShieldCheck size={17} />

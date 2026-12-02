@@ -220,6 +220,13 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     expect((await request("/import-preview", "POST", {}, "view_payroll")).status).toBe(403);
     expect((await request("/commit", "POST", {}, "manage_hr")).status).toBe(403);
   });
+  test("report rejects an unsaved month and enforces financial permissions", async () => {
+    expect((await request("/report", "GET", undefined, "manage_attendance")).status).toBe(403);
+    expect((await request("/report", "GET", undefined, "manage_hr")).status).toBe(403);
+    for (const grant of ["view_payroll", "manage_payroll", "admin"]) {
+      expect((await request("/report", "GET", undefined, grant)).status).toBe(409);
+    }
+  });
   test("preview does not save; explicit commit persists and reloads server totals", async () => {
     const value = fullEntry(); value.days[0] = day(`${month}-01`, 600); value.days[1] = day(`${month}-02`, 360);
     const preview = await request("/preview", "POST", { revision: 0, kind: "manual", entries: [value] });
@@ -232,6 +239,14 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     const reloaded = await request("");
     expect(reloaded.data.entries[0].days[0].minutes).toBe(600);
     expect(reloaded.data.totals["1"].net).toBe("2610.00");
+    for (const grant of ["view_payroll", "manage_payroll", "admin"]) {
+      const report = await request("/report", "GET", undefined, grant);
+      expect(report.status).toBe(200);
+      expect(report.data).toEqual({ ...reloaded.data, canReopen: grant === "admin" });
+    }
+    const unsaved = await request("/preview", "POST", { revision: 1, kind: "manual", entries: [{ ...value, salary: "9000.00" }] });
+    expect(unsaved.status).toBe(200);
+    expect((await request("/report")).data.entries[0].salary).toBe("2400.00");
     // Recover lost response even after expiry; one commit only.
     await pool.query("UPDATE payroll_previews SET expires_at=now()-interval '1 hour' WHERE id=$1", [preview.data.id]);
     expect((await request("/commit", "POST", { previewId: preview.data.id })).data.revision).toBe(1);
