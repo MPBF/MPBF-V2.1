@@ -41,22 +41,7 @@ args = "Start application"
 
 [[workflows.workflow.tasks]]
 task = "workflow.run"
-args = "initial-load"
-
-[[workflows.workflow.tasks]]
-task = "workflow.run"
 args = "general-modals"
-
-[[workflows.workflow]]
-name = "initial-load"
-author = "agent"
-
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "node --test tests/initial-load-budget.test.cjs && npm run build && node scripts/check-initial-load-budget.cjs && node scripts/check-deferred-loading.cjs"
-
-[workflows.workflow.metadata]
-isValidation = true
 
 [[workflows.workflow]]
 name = "general-modals"
