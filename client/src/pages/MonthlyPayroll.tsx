@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Download, FileDown, Printer, RefreshCw, ShieldCheck, Upload, Users, X } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { Check, Download, FileDown, MoreHorizontal, Printer, RefreshCw, ShieldCheck, Upload, Users, X } from "lucide-react";
 import i18n, { intlLocale, localizedName } from "../i18n";
 import { hrApi } from "../lib/hr-api";
 import type { PayrollDay, PayrollDayStatus, PayrollEmployee, PayrollEntry, PayrollMonth, PayrollPayslip, PayrollPreview, PayrollTotals } from "../../../shared/payroll";
@@ -41,6 +42,43 @@ const currentRiyadhMonth = () => {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit" }).formatToParts(new Date());
   return `${parts.find((part) => part.type === "year")?.value}-${parts.find((part) => part.type === "month")?.value}`;
 };
+
+function PayrollRowActions({ employee, ar, disabled, exportReason, onReview, onPrint, onDownload }: {
+  employee: string;
+  ar: boolean;
+  disabled: boolean;
+  exportReason: string;
+  onReview: () => void;
+  onPrint: () => void;
+  onDownload: () => void;
+}) {
+  const tx = (arabic: string, english: string) => ar ? arabic : english;
+  const reasonId = useId();
+  return <DropdownMenu.Root dir={ar ? "rtl" : "ltr"}>
+    <DropdownMenu.Trigger asChild>
+      <button type="button" className="mp-row-menu-trigger" aria-label={`${tx("إجراءات الموظف", "Actions for")} ${employee}`} aria-haspopup="menu">
+        <MoreHorizontal size={18} aria-hidden="true" />
+      </button>
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Portal>
+      <DropdownMenu.Content className="mp-row-menu" align="end" sideOffset={5} collisionPadding={10}>
+        <DropdownMenu.Label className="mp-row-menu-label">{employee}</DropdownMenu.Label>
+        <DropdownMenu.Item className="mp-row-menu-item" onSelect={onReview}>
+          {tx("مراجعة الأيام", "Review days")}
+        </DropdownMenu.Item>
+        <DropdownMenu.Separator className="mp-row-menu-separator" />
+        <DropdownMenu.Item className="mp-row-menu-item" disabled={disabled} aria-describedby={exportReason ? reasonId : undefined} onSelect={onPrint}>
+          <Printer size={15} aria-hidden="true" />{tx("طباعة قسيمة الراتب", "Print payslip")}
+        </DropdownMenu.Item>
+        <DropdownMenu.Item className="mp-row-menu-item" disabled={disabled} aria-describedby={exportReason ? reasonId : undefined} onSelect={onDownload}>
+          <FileDown size={15} aria-hidden="true" />{tx("تنزيل قسيمة PDF", "Download payslip PDF")}
+        </DropdownMenu.Item>
+        {exportReason && <p id={reasonId} className="mp-row-menu-note">{exportReason}</p>}
+        <DropdownMenu.Arrow className="mp-row-menu-arrow" />
+      </DropdownMenu.Content>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Root>;
+}
 
 export default function MonthlyPayroll({ canManage: managePermission, refreshToken, onDirtyChange }: {
   canManage: boolean; refreshToken?: number; onDirtyChange?: (dirty: boolean) => void;
@@ -505,34 +543,63 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           <div className="mp-total"><span>{tx("صافي الرواتب", "Net payroll")}</span><strong className="mp-money">{needsRecalc ? "—" : money(totals.net)}</strong></div>
           <div className="mp-total"><span>{tx("أيام معلّقة", "Pending days")}</span><strong>{needsRecalc ? "—" : number.format(totals.pending)}</strong></div>
         </div>
-        <div className="mp-table-scroll" role="region" aria-label={tx("جدول الرواتب — يمكن تمريره أفقيًا", "Payroll table — scroll horizontally")} tabIndex={0}>
+        <div className="mp-table-scroll" role="region" aria-label={tx("جدول الرواتب", "Payroll table")} aria-describedby="mp-table-scroll-hint" tabIndex={0}>
+          <p id="mp-table-scroll-hint" className="mp-scroll-hint">{tx("مرّر أفقيًا لعرض بقية الأعمدة. يمكن استخدام الأسهم بعد تحديد الجدول.", "Scroll horizontally to view the remaining columns. Use the arrow keys when the table region is focused.")}</p>
           <table className="mp-table">
-            <thead><tr>
-              <th scope="col">{tx("الموظف", "Employee")}</th><th scope="col">{tx("الأساسي", "Base")}</th><th scope="col">{tx("بدل الطعام", "Food")}</th><th scope="col">{tx("بدلات أخرى", "Other allowance")}</th>
-              <th scope="col">{tx("ساعات الإضافي", "Overtime hours")}</th><th scope="col">{tx("قيمة الإضافي", "Overtime value")}</th>
-              <th scope="col">{tx("أيام الغياب والنقص", "Absence/shortfall days")}</th><th scope="col">{tx("قيمة الخصم", "Deduction value")}</th>
-              <th scope="col">{tx("الصافي", "Net")}</th><th scope="col">{tx("الجاهزية", "Readiness")}</th><th scope="col">{tx("التفاصيل", "Details")}</th>
-            </tr></thead>
+            <colgroup span={1} /><colgroup span={3} /><colgroup span={2} /><colgroup span={2} /><colgroup span={1} /><colgroup span={1} /><colgroup span={1} />
+            <thead>
+              <tr className="mp-group-row">
+                <th id="mp-h-employee" className="mp-employee-col" scope="col" rowSpan={2}>{tx("الموظف", "Employee")}</th>
+                <th id="mp-h-salary-group" scope="colgroup" colSpan={3}>{tx("الراتب والبدلات", "Salary & allowances")}</th>
+                <th id="mp-h-overtime-group" scope="colgroup" colSpan={2}>{tx("الإضافي", "Overtime")}</th>
+                <th id="mp-h-absence-group" scope="colgroup" colSpan={2}>{tx("الغياب والخصم", "Absence & deduction")}</th>
+                <th id="mp-h-net" className="mp-net-cell" scope="col" rowSpan={2}>{tx("الصافي", "Net")}</th>
+                <th id="mp-h-status" scope="col" rowSpan={2}>{tx("الحالة", "Status")}</th>
+                <th id="mp-h-actions" scope="col" rowSpan={2}>{tx("الإجراءات", "Actions")}</th>
+              </tr>
+              <tr className="mp-subhead-row">
+                <th id="mp-h-basic" scope="col" headers="mp-h-salary-group">{tx("الأساسي", "Basic")}</th>
+                <th id="mp-h-food" scope="col" headers="mp-h-salary-group">{tx("بدل الطعام", "Food allowance")}</th>
+                <th id="mp-h-other" scope="col" headers="mp-h-salary-group">{tx("بدلات أخرى", "Other allowances")}</th>
+                <th id="mp-h-overtime-hours" scope="col" headers="mp-h-overtime-group">{tx("الساعات", "Hours")}</th>
+                <th id="mp-h-overtime-value" scope="col" headers="mp-h-overtime-group">{tx("القيمة", "Value")}</th>
+                <th id="mp-h-absence-days" scope="col" headers="mp-h-absence-group">{tx("الأيام", "Days")}</th>
+                <th id="mp-h-absence-value" scope="col" headers="mp-h-absence-group">{tx("القيمة", "Value")}</th>
+              </tr>
+            </thead>
             <tbody>{entries.map((entry) => {
               const person = peopleById.get(entry.userId) || { id: entry.userId, nameAr: null, nameEn: null, username: null };
               const entryTotals = (preview?.totals || data.totals)[String(entry.userId)];
               const ready = !needsRecalc && !!entryTotals?.ready;
+              const name = employeeName(person);
+              const noSavedEmployee = !data.entries.some(savedEntry => savedEntry.userId === entry.userId);
+              const exportReason = preview
+                ? tx("القسائم لا تُصدر من معاينة غير محفوظة. أغلق المعاينة أو احفظها أولًا.", "Payslips cannot be exported from an uncommitted preview. Close or commit the preview first.")
+                : protectedDraft
+                  ? tx("القسائم لا تُصدر من مسودة غير محفوظة. احفظ المسودة أو ألغِ التعديلات أولًا.", "Payslips cannot be exported from an unsaved draft. Save the draft or discard edits first.")
+                  : data.revision < 1 || noSavedEmployee
+                    ? tx("لا توجد نسخة محفوظة من قسيمة هذا الموظف بعد.", "There is no saved payslip for this employee yet.")
+                    : "";
               return <tr key={entry.userId}>
-                <td><span className="mp-name">{employeeName(person)}</span><small className="mp-sub">ID {number.format(entry.userId)}</small></td>
-                <td className="mp-money">{money(entry.salary)}</td><td className="mp-money">{money(entry.food)}</td><td className="mp-money">{money(entry.other || "0")}</td>
-                <td>{needsRecalc ? "—" : number.format((entryTotals?.overtimeMinutes || 0) / 60)}</td><td className="mp-money">{needsRecalc ? "—" : money(entryTotals?.overtime)}</td>
-                <td>{needsRecalc ? "—" : number.format((entryTotals?.deductionMinutes || 0) / 480)}</td><td className="mp-money">{needsRecalc ? "—" : money(entryTotals?.deduction)}</td><td className="mp-money"><strong>{needsRecalc ? "—" : money(entryTotals?.net)}</strong></td>
-                <td><span className={`mp-ready ${ready ? "yes" : "no"}`}>{needsRecalc ? tx("تحتاج معاينة", "Preview needed") : ready ? tx("جاهز", "Ready") : `${number.format(entryTotals?.pending || 0)} ${tx("معلّق", "pending")}`}</span></td>
-                <td><button type="button" className="mp-inline-action" onClick={() => openEmployee(entry.userId)}>{selectedId === entry.userId ? tx("مفتوح", "Open") : tx("مراجعة الأيام", "Review days")}</button>
-                  <button type="button" className="mp-inline-action" disabled={!!busy || loading || protectedDraft || data.revision < 1}
-                    title={tx("من المسير المحفوظ فقط؛ احفظ أو تجاهل المسودة أولًا.", "Saved payroll only; save or discard drafts first.")}
-                    aria-label={`${tx("طباعة قسيمة", "Print payslip")} ${employeeName(person)}`}
-                    onClick={() => void exportPayslip(entry.userId, "print")}>{tx("طباعة قسيمة", "Print payslip")}</button>
-                  <button type="button" className="mp-inline-action" disabled={!!busy || loading || protectedDraft || data.revision < 1}
-                    title={tx("من المسير المحفوظ فقط؛ احفظ أو تجاهل المسودة أولًا.", "Saved payroll only; save or discard drafts first.")}
-                    aria-label={`${tx("قسيمة PDF", "Payslip PDF")} ${employeeName(person)}`}
-                    onClick={() => void exportPayslip(entry.userId, "pdf")}>{tx("قسيمة PDF", "Payslip PDF")}</button>
-                </td>
+                <th className="mp-employee-col mp-employee-cell" scope="row" id={`mp-row-${entry.userId}`} headers="mp-h-employee"><span className="mp-name">{name}</span><small className="mp-sub">ID {number.format(entry.userId)}</small></th>
+                <td className="mp-numeric" headers="mp-h-salary-group mp-h-basic"><span className="mp-money">{money(entry.salary)}</span></td>
+                <td className="mp-numeric" headers="mp-h-salary-group mp-h-food"><span className="mp-money">{money(entry.food)}</span></td>
+                <td className="mp-numeric" headers="mp-h-salary-group mp-h-other"><span className="mp-money">{money(entry.other || "0")}</span></td>
+                <td className="mp-numeric" headers="mp-h-overtime-group mp-h-overtime-hours">{needsRecalc ? "—" : number.format((entryTotals?.overtimeMinutes || 0) / 60)}</td>
+                <td className="mp-numeric" headers="mp-h-overtime-group mp-h-overtime-value"><span className="mp-money">{needsRecalc ? "—" : money(entryTotals?.overtime)}</span></td>
+                <td className="mp-numeric" headers="mp-h-absence-group mp-h-absence-days">{needsRecalc ? "—" : number.format((entryTotals?.deductionMinutes || 0) / 480)}</td>
+                <td className="mp-numeric" headers="mp-h-absence-group mp-h-absence-value"><span className="mp-money">{needsRecalc ? "—" : money(entryTotals?.deduction)}</span></td>
+                <td className="mp-numeric mp-net-cell" headers="mp-h-net"><strong className="mp-money">{needsRecalc ? "—" : money(entryTotals?.net)}</strong></td>
+                <td headers="mp-h-status"><span className={`mp-ready ${ready ? "yes" : "no"}`}>{needsRecalc ? tx("تحتاج معاينة", "Preview needed") : ready ? tx("جاهز", "Ready") : `${number.format(entryTotals?.pending || 0)} ${tx("معلّق", "pending")}`}</span></td>
+                <td className="mp-actions-cell" headers="mp-h-actions"><PayrollRowActions
+                  employee={name}
+                  ar={ar}
+                  disabled={loading || !!busy || protectedDraft || data.revision < 1 || noSavedEmployee}
+                  exportReason={exportReason}
+                  onReview={() => openEmployee(entry.userId)}
+                  onPrint={() => void exportPayslip(entry.userId, "print")}
+                  onDownload={() => void exportPayslip(entry.userId, "pdf")}
+                /></td>
               </tr>;
             })}</tbody>
           </table>

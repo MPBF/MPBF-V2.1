@@ -180,7 +180,14 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
     };
     const click = async selector => evaluate(`document.querySelector(${JSON.stringify(selector)})?.click()`);
     const value = async (selector, input) => evaluate(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});if(!el)throw Error("Missing input");Object.getOwnPropertyDescriptor(el.tagName==="SELECT"?HTMLSelectElement.prototype:HTMLInputElement.prototype,"value").set.call(el,${JSON.stringify(input)});el.dispatchEvent(new Event(el.tagName==="SELECT"?"change":"input",{bubbles:true}));})()`);
-    const button = async text => evaluate(`[...document.querySelectorAll('.monthly-payroll button')].find(b=>b.textContent.trim()===${JSON.stringify(text)})?.click()`);
+    const button = async text => {
+      if (text === "Review days" || text === "مراجعة الأيام") {
+        await pointer(".mp-table tbody tr button[aria-haspopup=menu]");
+        await wait("!!document.querySelector('[role=menu]')");
+        return evaluate("document.querySelector('[role=menuitem]').click()");
+      }
+      return evaluate(`[...document.querySelectorAll('.monthly-payroll button')].find(b=>b.textContent.trim()===${JSON.stringify(text)})?.click()`);
+    };
     const pointer = async selector => {
       const point = await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:"center"});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
       await send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 });
