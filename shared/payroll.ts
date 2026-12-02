@@ -49,6 +49,12 @@ export type PayrollReview = {
   entries: PayrollEntry[];
   totals: Record<string, PayrollTotals>;
 };
+/** Individual document payload; no roster, colleague totals or financial history. */
+export type PayrollPayslip = Pick<PayrollMonth, "month" | "revision" | "status"> & {
+  employee: PayrollEmployee;
+  entry: PayrollEntry;
+  totals: PayrollTotals;
+};
 export type PayrollChange = { userId: number; date: string | null; before: string; after: string };
 export type PayrollPreview = {
   id: string;

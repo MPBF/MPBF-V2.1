@@ -62,6 +62,21 @@ router.get("/:month/report", route(async (req, res) => {
   }
   res.json(current);
 }));
+// Same financial grants as the month report; this is not an employee self-service API.
+router.get("/:month/payslips/:userId", route(async (req, res) => {
+  const userId = z.coerce.number().int().positive().parse(req.params.userId);
+  const current = await readPayrollMonth(req.params.month);
+  const english = req.get("Accept-Language")?.startsWith("en");
+  if (current.revision < 1) return res.status(409).json({ message: english
+    ? "Save payroll before issuing a payslip." : "احفظ المسير قبل إصدار قسيمة راتب." });
+  const entry = current.entries.find(item => item.userId === userId);
+  if (!entry) return res.status(404).json({ message: english
+    ? "The employee has no saved payroll entry for this month." : "لا يوجد بند راتب محفوظ لهذا الموظف في الشهر المختار." });
+  const employee = current.employees.find(item => item.id === userId) ??
+    { id: userId, nameAr: null, nameEn: null, username: null };
+  res.json({ month: current.month, revision: current.revision, status: current.status,
+    employee, entry, totals: current.totals[String(userId)] });
+}));
 router.get("/:month/template", route(async (req, res) => {
   const current = await readPayrollMonth(req.params.month);
   const workbook = await createPayrollTemplate(current.month, current.employees, current.entries);

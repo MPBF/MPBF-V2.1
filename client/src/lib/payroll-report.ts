@@ -1,6 +1,7 @@
-import type { PayrollMonth } from "../../../shared/payroll";
+import type { PayrollMonth, PayrollPayslip } from "../../../shared/payroll";
 import { loadReportBranding, type ReportBranding } from "./hr-monthly-report";
 import { payrollReportCss } from "./payroll-report.css";
+import { payrollPayslipCss } from "./payroll-payslip.css";
 
 type Language = "ar" | "en";
 type PayrollLine = {
@@ -277,4 +278,108 @@ export async function downloadPayrollPdf(report: PayrollMonth, language: Languag
   } finally {
     prepared.dispose();
   }
+}
+
+/** A payslip consumes only its employee-scoped, committed server payload. */
+export function payrollPayslipHtml(slip: PayrollPayslip, branding: ReportBranding, language: Language) {
+  if (!Number.isInteger(slip.revision) || slip.revision < 1 ||
+      !Number.isInteger(slip.entry?.userId) || slip.entry.userId !== slip.employee?.id ||
+      !/^\d{4}-(0[1-9]|1[0-2])$/.test(slip.month) || !slip.totals) {
+    throw new Error(label(language, "يلزم بند راتب محفوظ وصالح للموظف.", "A valid saved employee payroll entry is required."));
+  }
+  if (!branding?.companyNameAr?.trim() || !branding.companyNameEn?.trim() || !branding.logoSrc?.trim()) {
+    throw new Error(label(language, "يلزم شعار المصنع واسماه بالعربية والإنجليزية.", "The factory logo and both factory names are required."));
+  }
+  const preliminary = warningNeeded([{ entry: slip.entry, employee: slip.employee, totals: slip.totals }], slip.month);
+  const duration = (value: number) => Number.isSafeInteger(value) && value >= 0
+    ? `${Math.floor(value / 60).toLocaleString(language === "en" ? "en-GB" : "ar-SA-u-nu-latn")}:${String(value % 60).padStart(2, "0")}` : "—";
+  const rows = [
+    [label(language, "الراتب الأساسي الشهري", "Monthly base salary"), money(slip.entry.salary, language)],
+    [label(language, "بدل الطعام الشهري الثابت", "Fixed monthly food allowance"), money(slip.entry.food, language)],
+    [label(language, "ساعات الإضافي (ساعة:دقيقة)", "Overtime hours (h:mm)"), duration(slip.totals.overtimeMinutes)],
+    [label(language, "قيمة الإضافي", "Overtime pay"), money(slip.totals.overtime, language)],
+    [label(language, "ساعات الخصم (ساعة:دقيقة)", "Deducted hours (h:mm)"), duration(slip.totals.deductionMinutes)],
+    [label(language, "الخصومات", "Deductions"), money(slip.totals.deduction, language)],
+    [label(language, "صافي الراتب", "Net salary"), money(slip.totals.net, language)],
+  ];
+  const generated = new Date().toLocaleString(language === "en" ? "en-GB" : "ar-SA-u-ca-gregory-nu-latn", { timeZone: "Asia/Riyadh" });
+  return `<!doctype html><html lang="${language}" dir="${language === "en" ? "ltr" : "rtl"}"><head>
+  <meta charset="utf-8"><title>${label(language, "قسيمة راتب", "Payslip")} — ${escape(slip.month)} — ${escape(slip.employee.id)}</title>
+  <style>${payrollPayslipCss}</style></head><body><main class="payslip-document"><section class="payslip-page">
+  <header class="payroll-header"><img class="payroll-logo" alt="${label(language, "شعار المصنع", "Factory logo")}" src="${escape(branding.logoSrc)}">
+  <div class="payroll-factory"><strong lang="ar" dir="rtl">${escape(branding.companyNameAr)}</strong>
+  <span lang="en" dir="ltr">${escape(branding.companyNameEn)}</span></div></header>
+  <div class="payroll-heading"><h1>${label(language, "قسيمة الراتب الشهرية", "Monthly payslip")}</h1>
+  <span class="payroll-month">${label(language, "الشهر", "Month")}: <bdi>${escape(slip.month)}</bdi> ·
+  ${label(language, "المراجعة المحفوظة", "Saved revision")}: <bdi>${escape(slip.revision)}</bdi></span></div>
+  <div class="payslip-employee">${lineName(slip.employee, language, slip.entry.userId)}
+  <small>${label(language, "معرّف الموظف", "Employee ID")}: <bdi>${escape(slip.employee.id)}</bdi></small></div>
+  <div class="payroll-meta"><span class="payroll-status">${preliminary
+    ? label(language, "أولي / غير نهائي", "Preliminary / non-final")
+    : label(language, "مراجَع", "Reviewed")}</span>
+  <span>${slip.status === "approved" ? label(language, "المسير معتمد / مقفل", "Payroll approved / locked")
+    : label(language, "المسير غير معتمد", "Payroll unapproved")}</span>
+  <span>${label(language, "أيام معلّقة", "Pending days")}: <bdi>${escape(Number.isFinite(slip.totals.pending) ? slip.totals.pending : "—")}</bdi></span></div>
+  ${preliminary ? `<div class="payroll-warning">${label(language,
+    "قسيمة أولية وغير نهائية: توجد أيام غير مكتملة أو معلّقة أو قيم تحتاج المراجعة. لا تعتمد الصافي قبل إتمام المراجعة.",
+    "PRELIMINARY — NON-FINAL: incomplete or pending days or amounts need review. Do not rely on net salary until review is complete.")}</div>` : ""}
+  <table class="payslip-table"><thead><tr><th scope="col">${label(language, "البند", "Item")}</th><th scope="col">${label(language, "القيمة", "Value")}</th></tr></thead><tbody>
+  ${rows.map(([title, value], index) => `<tr${index === rows.length - 1 ? ' class="payslip-net"' : ""}><th scope="row">${title}</th><td><bdi>${escape(value)}</bdi></td></tr>`).join("")}
+  </tbody></table><p class="payslip-note">${label(language,
+    "صادرة من مسير محفوظ. هذه القسيمة ليست إثبات دفع أو تحويل بنكي.",
+    "Issued from saved payroll. This payslip is not proof of payment or bank transfer.")}</p>
+  <footer class="payroll-footer"><span>${label(language, "تاريخ الإصدار (الرياض)", "Generated (Riyadh)")}: <bdi>${escape(generated)}</bdi></span>
+  <span>${label(language, "صفحة", "Page")} 1 / 1</span></footer></section></main></body></html>`;
+}
+
+export async function preparePayrollPayslip(slip: PayrollPayslip, branding: ReportBranding, language: Language) {
+  const html = payrollPayslipHtml(slip, branding, language);
+  const frame = document.createElement("iframe");
+  frame.title = label(language, "قسيمة الراتب", "Payslip");
+  frame.dataset.hrPayrollPayslip = "";
+  frame.setAttribute("aria-hidden", "true");
+  frame.style.cssText = "position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0";
+  const loaded = new Promise<void>(resolve => { frame.onload = () => resolve(); });
+  frame.srcdoc = html;
+  document.body.appendChild(frame);
+  try {
+    await timeout(loaded, "frame");
+    const doc = frame.contentDocument!;
+    await timeout(doc.fonts.ready, "fonts");
+    if (Array.from(doc.images).some(image => !image.complete || image.naturalWidth === 0)) {
+      throw new Error(label(language, "تعذر تحميل شعار المصنع.", "The factory logo could not be loaded."));
+    }
+    const page = doc.querySelector<HTMLElement>(".payslip-page")!;
+    const footer = page.querySelector(".payroll-footer")!;
+    const note = page.querySelector(".payslip-note")!;
+    if (note.getBoundingClientRect().bottom + 5 > footer.getBoundingClientRect().top ||
+        page.scrollHeight > page.clientHeight + 1) {
+      throw new Error(label(language, "بيانات القسيمة أكبر من مساحة الصفحة.", "Payslip content exceeds the page area."));
+    }
+    return { frame, page, dispose: () => frame.remove() };
+  } catch (cause) { frame.remove(); throw cause; }
+}
+
+export async function printPayrollPayslip(slip: PayrollPayslip, language: Language) {
+  const prepared = await preparePayrollPayslip(slip, await loadReportBranding(language), language);
+  try {
+    const target = prepared.frame.contentWindow!;
+    target.addEventListener("afterprint", prepared.dispose, { once: true });
+    window.setTimeout(prepared.dispose, 300000);
+    target.focus();
+    target.print();
+  } catch (cause) { prepared.dispose(); throw cause; }
+}
+
+export async function downloadPayrollPayslipPdf(slip: PayrollPayslip, language: Language) {
+  const branding = await loadReportBranding(language);
+  const prepared = await preparePayrollPayslip(slip, branding, language);
+  try {
+    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
+    const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
+    pdf.setProperties({ title: `Payslip — ${slip.month} — ${slip.employee.id} — r${slip.revision}`, author: branding.companyNameEn });
+    const canvas = await html2canvas(prepared.page, { scale: 2, backgroundColor: "#fffefa", windowWidth: 794, windowHeight: 1123 });
+    pdf.addImage(canvas.toDataURL("image/png"), "PNG", 10, 10, 190, 277, undefined, "FAST");
+    pdf.save(`payslip-${slip.month}-${slip.employee.id}-r${slip.revision}-${language}.pdf`);
+  } finally { prepared.dispose(); }
 }

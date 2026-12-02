@@ -221,10 +221,14 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     expect((await request("/commit", "POST", {}, "manage_hr")).status).toBe(403);
   });
   test("report rejects an unsaved month and enforces financial permissions", async () => {
+    for (const grant of ["manage_attendance", "manage_hr", "", "reopen_payroll"]) {
+      expect((await request("/payslips/1", "GET", undefined, grant)).status).toBe(403);
+    }
     expect((await request("/report", "GET", undefined, "manage_attendance")).status).toBe(403);
     expect((await request("/report", "GET", undefined, "manage_hr")).status).toBe(403);
     for (const grant of ["view_payroll", "manage_payroll", "admin"]) {
       expect((await request("/report", "GET", undefined, grant)).status).toBe(409);
+      expect((await request("/payslips/1", "GET", undefined, grant)).status).toBe(409);
     }
   });
   test("preview does not save; explicit commit persists and reloads server totals", async () => {
@@ -247,6 +251,21 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     const unsaved = await request("/preview", "POST", { revision: 1, kind: "manual", entries: [{ ...value, salary: "9000.00" }] });
     expect(unsaved.status).toBe(200);
     expect((await request("/report")).data.entries[0].salary).toBe("2400.00");
+    for (const grant of ["view_payroll", "manage_payroll", "admin"]) {
+      const slip = await request("/payslips/1", "GET", undefined, grant);
+      expect(slip.status).toBe(200);
+      expect(Object.keys(slip.data).sort()).toEqual(["month", "revision", "status", "employee", "entry", "totals"].sort());
+      expect(slip.data).toMatchObject({ month, revision: 1, status: "draft", employee: { id: 1 },
+        entry: { userId: 1, salary: "2400.00" }, totals: { net: "2610.00" } });
+      expect(JSON.stringify(slip.data)).not.toContain("synthetic2");
+    }
+    expect((await request("/payslips/2")).status).toBe(404);
+    expect((await request("/payslips/999")).status).toBe(404);
+    for (const userId of ["0", "-1", "1.5", "abc"]) {
+      expect((await request(`/payslips/${userId}`)).status).toBe(400);
+    }
+    const otherMonth = await fetch(`${origin}/invalid/payslips/1`, { headers: { "X-Permissions": "view_payroll" } });
+    expect(otherMonth.status).toBe(400);
     // Recover lost response even after expiry; one commit only.
     await pool.query("UPDATE payroll_previews SET expires_at=now()-interval '1 hour' WHERE id=$1", [preview.data.id]);
     expect((await request("/commit", "POST", { previewId: preview.data.id })).data.revision).toBe(1);
@@ -327,6 +346,9 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     expect(results.map(result => result.status).sort()).toEqual([200, 409]);
     const locked = (await request("")).data;
     expect(locked.status).toBe("approved");
+    expect((await request("/payslips/1", "GET", undefined, "view_payroll")).data).toMatchObject({
+      status: "approved", revision: locked.revision, entry: saved.entries[0], totals: saved.totals["1"],
+    });
     expect(locked.revision).toBe(saved.revision + 1);
     expect(locked.entries).toEqual(saved.entries);
     expect(locked.totals).toEqual(saved.totals);

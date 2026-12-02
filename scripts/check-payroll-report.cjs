@@ -30,10 +30,12 @@ const path = require("node:path");
           days:Array.from({length:30},(_,d)=>({date:'2026-11-'+String(d+1).padStart(2,'0'),status:pending&&d===0?'pending':'rest',minutes:pending&&d===0?null:0,source:'manual',note:''}))})),
         totals:Object.fromEntries(Array.from({length:count},(_,i)=>[i+1,{overtimeMinutes:120,deductionMinutes:120,overtime:'30.01',deduction:'20.00',net:'2610.02',pending:pending?1:0,ready:!pending}]))});
       window.saved=fixture(2);window.requests=[];window.failReport=false;
+      window.slip=(pending=false)=>{const p=fixture(2,pending);return {month:p.month,revision:p.revision,status:p.status,employee:p.employees[0],entry:p.entries[0],totals:p.totals[1]}};
       window.fetch=async(url)=>{
         window.requests.push(String(url));
         if(String(url).includes('public-branding')) return {ok:true,json:async()=>branding};
-        if(String(url).endsWith('/report')&&window.failReport)return {ok:false,status:403,json:async()=>({message:en?'You do not have payroll permission.':'لا تملك صلاحية مسير الرواتب.'})};
+        if((String(url).endsWith('/report')||String(url).includes('/payslips/'))&&window.failReport)return {ok:false,status:403,json:async()=>({message:en?'You do not have payroll permission.':'لا تملك صلاحية مسير الرواتب.'})};
+        if(String(url).includes('/payslips/'))return {ok:true,json:async()=>({...slip(),revision:saved.revision,entry:saved.entries[0],totals:saved.totals[1]})};
         return {ok:true,json:async()=>structuredClone(saved)};
       };
       window.prints=[];
@@ -159,6 +161,46 @@ const path = require("node:path");
       assert.ok(semantics.approved.includes(language==='en'?'Approved / locked':'معتمد / مقفل'));
       assert.ok(semantics.inconsistent.includes(language==='en'?'Preliminary / unapproved':'أولي / غير معتمد'));
       assert.equal(semantics.imageCount, 1); assert.equal(semantics.englishName, "Employee 1"); assert.equal(semantics.rejects, 3);
+      // Individual documents contain one employee, preserve financial state and fit one real portrait page.
+      const payslip = await evaluate(`(async()=>{
+        const s=slip(true);s.employee.nameEn='<img src=x onerror=alert(1)>';
+        const prepared=await report.preparePayrollPayslip(s,branding,lang);
+        const result={html:prepared.frame.contentDocument.documentElement.outerHTML,
+          text:prepared.page.textContent,images:prepared.page.querySelectorAll('img').length};
+        prepared.dispose();
+        result.approved=report.payrollPayslipHtml({...slip(),status:'approved'},branding,lang);
+        let rejects=0;for(const bad of [{...slip(),revision:0},{...slip(),employee:{...slip().employee,id:2}}]){
+          try{report.payrollPayslipHtml(bad,branding,lang)}catch{rejects++}
+        }result.rejects=rejects;return result;
+      })()`);
+      assert.equal(payslip.images, 1, "employee text cannot inject HTML");
+      assert.equal(payslip.rejects, 2);
+      assert.ok(!payslip.text.includes("Employee 002"), "no colleague");
+      assert.ok(payslip.text.includes("2,610.02") && payslip.text.includes("2:00"));
+      assert.ok(payslip.text.includes(language === "en" ? "PRELIMINARY" : "قسيمة أولية"));
+      assert.ok(payslip.approved.includes(language === "en" ? "Payroll approved / locked" : "المسير معتمد / مقفل"));
+      const slipTree = await send("Page.getFrameTree", {}, printSession);
+      await send("Page.setDocumentContent", {frameId:slipTree.frameTree.frame.id,html:payslip.html}, printSession);
+      await evaluate("document.fonts.ready", printSession);
+      const slipPdf = await send("Page.printToPDF", {preferCSSPageSize:true,printBackground:true}, printSession);
+      const slipFile = path.join(output, "printed-payslip-" + language + ".pdf");
+      await fs.writeFile(slipFile, Buffer.from(slipPdf.data, "base64"));
+      const slipInfo = execFileSync("pdfinfo", [slipFile], {encoding:"utf8"});
+      assert.match(slipInfo, /Pages:\s+1\b/);
+      const slipSize = slipInfo.match(/Page size:\s+([\d.]+) x ([\d.]+)/);
+      assert.ok(slipSize && Math.abs(+slipSize[1] - 595.28) < 1 && Math.abs(+slipSize[2] - 841.89) < 1, "A4 portrait");
+      await send("Page.bringToFront");
+      await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(language === "en" ? "Print payslip" : "طباعة قسيمة")}).click()`);
+      await wait("prints.length===1");
+      assert.ok(await evaluate("requests.some(x=>x.includes('/payslips/1'))&&!prints[0].includes('Employee 002')"));
+      await evaluate("window.prints=[]");
+      await evaluate("window.failReport=true");
+      await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(language === "en" ? "Print payslip" : "طباعة قسيمة")}).click()`);
+      await wait("!!document.querySelector('.mp-alert.error')");
+      assert.equal(await evaluate("prints.length"), 0, "denied payslip cannot print");
+      await evaluate("window.failReport=false");
+      await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(language === "en" ? "Payslip PDF" : "قسيمة PDF")}).click()`);
+      await wait("requests.filter(x=>x.includes('/payslips/1')).length===3&&![...document.querySelectorAll('button')].find(b=>b.textContent==="+JSON.stringify(language === "en" ? "Payslip PDF" : "قسيمة PDF")+").disabled");
       // Fresh server data wins over the version already visible in the UI.
       await evaluate(`saved.revision=4;saved.entries[0].salary='9999.99';[...document.querySelectorAll('button')].find(b=>b.textContent.includes(${JSON.stringify(language === "en" ? "Print saved" : "طباعة المسير")})).click()`);
       await wait("prints.length===1");
@@ -179,16 +221,18 @@ const path = require("node:path");
           input.dispatchEvent(new Event('input',{bubbles:true}));
         })()`);
         await wait("document.querySelector('.mp-detail input[type=number]').value==='1234'");
+        assert.ok(await evaluate("[...document.querySelectorAll('button')].filter(b=>/طباعة قسيمة|قسيمة PDF/.test(b.textContent)).every(b=>b.disabled)"), "draft disables payslips");
         assert.ok(await evaluate("[...document.querySelectorAll('.mp-toolbar button')].filter(b=>/طباعة المسير|PDF/.test(b.textContent)).every(b=>b.disabled)"), "unsaved edit disables both exports");
       }
       for (let retry = 0; retry < 100; retry++) {
-        const files = (await fs.readdir(output)).filter(name => name.endsWith(".pdf") && !name.startsWith("printed-"));
+        const files = (await fs.readdir(output)).filter(name => name.endsWith(".pdf") && !name.startsWith("printed-") && !name.startsWith("payslip-"));
         if (files.length >= (language === "ar" ? 1 : 2)) break;
         await new Promise(resolve => setTimeout(resolve, 100));
       }
     }
     const downloads = (await fs.readdir(output)).filter(name => name.endsWith(".pdf") && !name.startsWith("printed-"));
-    assert.equal(downloads.length, 2, "Arabic/English PDF downloads");
+    assert.equal(downloads.filter(name => name.startsWith("payslip-")).length, 2, "Arabic/English individual PDFs downloaded");
+    assert.equal(downloads.filter(name => !name.startsWith("payslip-")).length, 2, "Arabic/English report PDF downloads");
     for (const file of downloads) assert.ok((await fs.stat(path.join(output, file))).size > 2000);
     console.log("PASS saved server data, permission failure, RTL/LTR, totals, escaping, draft rejection and PDF downloads");
   } finally {

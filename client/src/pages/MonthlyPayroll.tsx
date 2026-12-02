@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Download, FileDown, Printer, RefreshCw, ShieldCheck, Upload, Users, X } from "lucide-react";
 import i18n, { intlLocale, localizedName } from "../i18n";
 import { hrApi } from "../lib/hr-api";
-import type { PayrollDay, PayrollDayStatus, PayrollEmployee, PayrollEntry, PayrollMonth, PayrollPreview, PayrollTotals } from "../../../shared/payroll";
+import type { PayrollDay, PayrollDayStatus, PayrollEmployee, PayrollEntry, PayrollMonth, PayrollPayslip, PayrollPreview, PayrollTotals } from "../../../shared/payroll";
 import "./monthly-payroll.css";
 
 type DayRow = PayrollDay & { input: string; virtual: boolean };
@@ -308,6 +308,27 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     } finally { if (requestId.current === request) setBusy(""); }
   };
 
+  const exportPayslip = async (userId: number, kind: "print" | "pdf") => {
+    if (busy || loading || protectedDraft || !data || data.revision < 1 ||
+      !data.entries.some(entry => entry.userId === userId)) return;
+    const request = requestId.current, requestMonth = month;
+    const language = isArLanguage() ? "ar" : "en";
+    setBusy(`payslip-${kind}-${userId}`); setError(""); setNotice("");
+    try {
+      const [saved, report] = await Promise.all([
+        hrApi<PayrollPayslip>(`/payroll/${encodeURIComponent(requestMonth)}/payslips/${userId}`, { headers: languageHeaders() }),
+        import("../lib/payroll-report"),
+      ]);
+      if (requestId.current !== request || currentMonth.current !== requestMonth) return;
+      if (kind === "print") await report.printPayrollPayslip(saved, language);
+      else await report.downloadPayrollPayslipPdf(saved, language);
+    } catch (cause) {
+      if (requestId.current === request && currentMonth.current === requestMonth) {
+        setError((cause as Error).message || textForCurrentLanguage("تعذر تجهيز قسيمة الراتب.", "Could not prepare the payslip."));
+      }
+    } finally { if (requestId.current === request) setBusy(""); }
+  };
+
   const selectedEntry = selectedId === null ? null : entries.find((entry) => entry.userId === selectedId) || zeroEntry(selectedId);
   const selectedEmployee = selectedId === null ? null : peopleById.get(selectedId) || { id: selectedId, nameAr: null, nameEn: null, username: null };
   const displayRaw = (raw: string): string => {
@@ -477,7 +498,16 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
                 <td>{needsRecalc ? "—" : formatMinutes(entryTotals?.overtimeMinutes || 0)}</td><td className="mp-money">{needsRecalc ? "—" : money(entryTotals?.overtime)}</td>
                 <td>{needsRecalc ? "—" : formatMinutes(entryTotals?.deductionMinutes || 0)}</td><td className="mp-money">{needsRecalc ? "—" : money(entryTotals?.deduction)}</td><td className="mp-money"><strong>{needsRecalc ? "—" : money(entryTotals?.net)}</strong></td>
                 <td><span className={`mp-ready ${ready ? "yes" : "no"}`}>{needsRecalc ? tx("تحتاج معاينة", "Preview needed") : ready ? tx("جاهز", "Ready") : `${number.format(entryTotals?.pending || 0)} ${tx("معلّق", "pending")}`}</span></td>
-                <td><button type="button" className="mp-inline-action" onClick={() => openEmployee(entry.userId)}>{selectedId === entry.userId ? tx("مفتوح", "Open") : tx("مراجعة الأيام", "Review days")}</button></td>
+                <td><button type="button" className="mp-inline-action" onClick={() => openEmployee(entry.userId)}>{selectedId === entry.userId ? tx("مفتوح", "Open") : tx("مراجعة الأيام", "Review days")}</button>
+                  <button type="button" className="mp-inline-action" disabled={!!busy || loading || protectedDraft || data.revision < 1}
+                    title={tx("من المسير المحفوظ فقط؛ احفظ أو تجاهل المسودة أولًا.", "Saved payroll only; save or discard drafts first.")}
+                    aria-label={`${tx("طباعة قسيمة", "Print payslip")} ${employeeName(person)}`}
+                    onClick={() => void exportPayslip(entry.userId, "print")}>{tx("طباعة قسيمة", "Print payslip")}</button>
+                  <button type="button" className="mp-inline-action" disabled={!!busy || loading || protectedDraft || data.revision < 1}
+                    title={tx("من المسير المحفوظ فقط؛ احفظ أو تجاهل المسودة أولًا.", "Saved payroll only; save or discard drafts first.")}
+                    aria-label={`${tx("قسيمة PDF", "Payslip PDF")} ${employeeName(person)}`}
+                    onClick={() => void exportPayslip(entry.userId, "pdf")}>{tx("قسيمة PDF", "Payslip PDF")}</button>
+                </td>
               </tr>;
             })}</tbody>
           </table>
