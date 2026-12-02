@@ -42,13 +42,15 @@ const currentRiyadhMonth = () => {
   return `${parts.find((part) => part.type === "year")?.value}-${parts.find((part) => part.type === "month")?.value}`;
 };
 
-export default function MonthlyPayroll({ canManage, refreshToken, onDirtyChange }: {
+export default function MonthlyPayroll({ canManage: managePermission, refreshToken, onDirtyChange }: {
   canManage: boolean; refreshToken?: number; onDirtyChange?: (dirty: boolean) => void;
 }) {
   const ar = isArLanguage();
   const tx = (arabic: string, english: string) => ar ? arabic : english;
   const [month, setMonth] = useState(currentRiyadhMonth);
   const [data, setData] = useState<PayrollMonth | null>(null);
+  const canManage = managePermission && data?.status !== "approved";
+  const [reopenReason, setReopenReason] = useState("");
   const [draft, setDraft] = useState<PayrollEntry[] | null>(null);
   const [preview, setPreview] = useState<PayrollPreview | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -99,7 +101,7 @@ export default function MonthlyPayroll({ canManage, refreshToken, onDirtyChange 
       const result = await hrApi<PayrollMonth>(`/payroll/${encodeURIComponent(targetMonth)}`, { headers: languageHeaders() });
       if (requestId.current !== id || currentMonth.current !== targetMonth) return;
       setData(result);
-      setDraft(null); setPreview(null); setSelectedId(null); setDayInputs({});
+      setDraft(null); setPreview(null); setSelectedId(null); setDayInputs({}); setReopenReason("");
     } catch (cause) {
       if (requestId.current === id) setError((cause as Error).message || textForCurrentLanguage("تعذر تحميل مسير الرواتب.", "Could not load payroll."));
     } finally {
@@ -241,6 +243,28 @@ export default function MonthlyPayroll({ canManage, refreshToken, onDirtyChange 
     } catch (cause) {
       // Keep the server-side preview ID intact: retrying the same confirmation is safe after a lost response.
       if (requestId.current === request && currentMonth.current === requestMonth) setError((cause as Error).message || tx("تعذر حفظ المسير. يمكنك إعادة المحاولة بالمعاينة نفسها.", "Could not commit payroll. You can retry this same preview."));
+    } finally { if (requestId.current === request) setBusy(""); }
+  };
+  const changeApproval = async (action: "approve" | "reopen") => {
+    if (!data || busy || protectedDraft) return;
+    if (action === "approve" && (!canManage || !totals.ready)) return;
+    if (action === "reopen" && (!data.canReopen || !reopenReason.trim())) return;
+    if (!window.confirm(action === "approve"
+      ? tx("اعتماد المسير المحفوظ وإقفاله؟ ستُمنع جميع التعديلات حتى إعادة فتح مصرح بها.", "Approve and lock the saved payroll? All changes will be blocked until authorized reopening.")
+      : tx("إعادة فتح المسير للتعديل مع تسجيل السبب؟", "Reopen payroll for editing and record the reason?"))) return;
+    const request = requestId.current, targetMonth = month;
+    setBusy(action); setError(""); setNotice("");
+    try {
+      const saved = await hrApi<PayrollMonth>(`/payroll/${encodeURIComponent(targetMonth)}/${action}`, {
+        method: "POST", headers: languageHeaders(),
+        body: JSON.stringify({ revision: data.revision, ...(action === "reopen" ? { reason: reopenReason.trim() } : {}) }),
+      });
+      if (requestId.current !== request || currentMonth.current !== targetMonth) return;
+      setData(saved); setReopenReason(""); setUpload(null);
+      setNotice(action === "approve" ? tx("تم اعتماد المسير وإقفاله دون تغيير المبالغ.", "Payroll approved and locked without changing amounts.")
+        : tx("أعيد فتح المسير وسُجل السبب.", "Payroll reopened and the reason was recorded."));
+    } catch (cause) {
+      if (requestId.current === request) setError((cause as Error).message);
     } finally { if (requestId.current === request) setBusy(""); }
   };
   const downloadTemplate = async () => {
@@ -441,6 +465,33 @@ export default function MonthlyPayroll({ canManage, refreshToken, onDirtyChange 
         </div>}
       </>}
     </section>
+
+    {data && <section className="mp-section mp-panel" aria-label={tx("اعتماد المسير وسجل المراجعات", "Payroll approval and review history")}>
+      <div className="mp-section-head">
+        <div><h3>{data.status === "approved" ? tx("معتمد ومقفل", "Approved and locked") : tx("مسودة مالية مفتوحة", "Open financial draft")}</h3>
+          <p>{tx("الحفظ لا يعتمد المسير تلقائيًا. الاعتماد يشترط اكتمال كل البنود المحفوظة، ولا يغيّر الحضور أو المبالغ.", "Saving never approves payroll automatically. Approval requires every saved entry to be complete and changes neither attendance nor amounts.")}</p>
+        </div>
+        {canManage && <button type="button" className="mp-btn primary" disabled={!!busy || protectedDraft || !totals.ready || !data.entries.length} onClick={() => void changeApproval("approve")}>
+          <ShieldCheck size={15} />{busy === "approve" ? tx("جارٍ الاعتماد…", "Approving…") : tx("اعتماد وإقفال المسير", "Approve and lock payroll")}
+        </button>}
+        {data.status === "approved" && data.canReopen && <div className="mp-actions">
+          <label className="mp-field">{tx("سبب إعادة الفتح الإلزامي", "Required reopening reason")}
+            <input maxLength={1000} value={reopenReason} disabled={!!busy} onChange={event => setReopenReason(event.target.value)} />
+          </label>
+          <button type="button" className="mp-btn" disabled={!!busy || !reopenReason.trim()} onClick={() => void changeApproval("reopen")}>{tx("إعادة فتح مصرح بها", "Authorized reopening")}</button>
+        </div>}
+      </div>
+      <details className="mp-preview-body">
+        <summary>{tx("سجل المراجعات المالية", "Financial review history")} ({number.format(data.reviews?.length || 0)})</summary>
+        <p>{tx("يبدأ السجل من تفعيل هذه الميزة؛ لا يعيد إنشاء المراجعات التاريخية السابقة.", "History starts when this feature is enabled; earlier revisions are not reconstructed.")}</p>
+        {[...(data.reviews || [])].reverse().map(review => <details key={review.id} className="mp-change">
+          <summary>{tx("مراجعة", "Revision")} {number.format(review.revision)} · {review.action === "save" ? tx("حفظ", "Saved") : review.action === "approve" ? tx("اعتماد وإقفال", "Approved and locked") : tx("إعادة فتح", "Reopened")} · {tx("المستخدم", "User")} {number.format(review.actorId)} · {new Intl.DateTimeFormat(intlLocale(), { calendar: "gregory", dateStyle: "medium", timeStyle: "short" }).format(new Date(review.createdAt))}</summary>
+          {review.reason && <p>{tx("السبب", "Reason")}: {review.reason}</p>}
+          <p>{tx("صافي الرواتب المسجل", "Recorded net payroll")}: {money(Object.values(review.totals).reduce((sum, total) => sum + Number(total.net), 0))}</p>
+          <pre style={{ whiteSpace: "pre-wrap" }}>{displayRaw(JSON.stringify(review.entries))}</pre>
+        </details>)}
+      </details>
+    </section>}
 
     {selectedEntry && selectedEmployee && <section className="mp-detail" aria-label={`${tx("تفاصيل الموظف", "Employee details")}: ${employeeName(selectedEmployee)}`}>
       <div className="mp-section-head">

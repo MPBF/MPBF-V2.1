@@ -32,7 +32,20 @@ export type PayrollEmployee = {
 export type PayrollMonth = {
   month: string;
   revision: number;
+  status: "draft" | "approved";
+  canReopen: boolean;
+  reviews: PayrollReview[];
   employees: PayrollEmployee[];
+  entries: PayrollEntry[];
+  totals: Record<string, PayrollTotals>;
+};
+export type PayrollReview = {
+  id: number;
+  revision: number;
+  action: "save" | "approve" | "reopen";
+  actorId: number;
+  reason: string;
+  createdAt: string;
   entries: PayrollEntry[];
   totals: Record<string, PayrollTotals>;
 };

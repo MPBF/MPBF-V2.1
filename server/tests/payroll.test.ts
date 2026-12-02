@@ -200,7 +200,8 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       CREATE TABLE attendance_sessions (id integer,user_id integer,shift_date date,check_in_at timestamptz,check_out_at timestamptz,window_end_at timestamptz);
       CREATE TABLE attendance_events (id integer,user_id integer,session_id integer,action text,occurred_at timestamptz);
       CREATE TABLE administrative_requests (user_id integer,type text,status text,leave_start_date date,leave_end_date date);
-      ${readFileSync("migrations/0029_monthly_payroll.sql", "utf8")}`);
+      ${readFileSync("migrations/0029_monthly_payroll.sql", "utf8")}
+      ${readFileSync("migrations/0030_payroll_approval.sql", "utf8")}`);
     const app = express(); app.use(express.json({ limit: "10mb" }));
     app.use((req, _res, next) => {
       req.user = { id: Number(req.get("X-Actor") || 1), permissions: (req.get("X-Permissions") || "").split(",") } as typeof req.user;
@@ -278,5 +279,104 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     expect((await request("")).data.entries[0].food).toBe("500.00");
     expect((await request("/commit", "POST", { previewId: candidate.id })).data.entries[0].food).toBe("600.00");
     expect((await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows).toEqual(before.rows);
+  });
+  const saveEntries = async (entries: PayrollEntry[]) => {
+    const current = (await request("")).data;
+    const preview = await request("/preview", "POST", { revision: current.revision, kind: "manual", entries });
+    expect(preview.status).toBe(200);
+    const saved = await request("/commit", "POST", { previewId: preview.data.id });
+    expect(saved.status).toBe(200);
+    return { saved: saved.data, preview: preview.data };
+  };
+  test("approval rejects an empty, pending, missing-day or missing-salary payroll without changing amounts", async () => {
+    for (const entries of [[], [entry()], [{ ...fullEntry(), salary: "0" }],
+      [entry([{ ...day(`${month}-01`, 0, "pending"), minutes: null }])]]) {
+      const { saved } = await saveEntries(entries);
+      const approval = await request("/approve", "POST", { revision: saved.revision });
+      expect(approval.status).toBe(409);
+      expect(approval.data.message).toMatch(/incomplete/);
+      const current = (await request("")).data;
+      expect(current.entries).toEqual(saved.entries);
+      expect(current.revision).toBe(saved.revision);
+      expect(current.status).toBe("draft");
+    }
+  });
+  test("simultaneous approvals lock once; every write path is blocked, but lost-save recovery still works", async () => {
+    const attendance = (await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows;
+    const sessions = (await pool.query("SELECT * FROM attendance_sessions ORDER BY id")).rows;
+    const { saved, preview } = await saveEntries([fullEntry()]);
+    expect((await request("/approve", "POST", { revision: saved.revision }, "view_payroll")).status).toBe(403);
+    expect((await request("/approve", "POST", { revision: saved.revision }, "manage_attendance")).status).toBe(403);
+    const stalePreview = await request("/preview", "POST", { revision: saved.revision, kind: "manual", entries: [{ ...fullEntry(), food: "999" }] });
+    const results = await Promise.all([1, 2].map(actor => request("/approve", "POST", { revision: saved.revision }, "manage_payroll", actor)));
+    expect(results.map(result => result.status).sort()).toEqual([200, 409]);
+    const locked = (await request("")).data;
+    expect(locked.status).toBe("approved");
+    expect(locked.revision).toBe(saved.revision + 1);
+    expect(locked.entries).toEqual(saved.entries);
+    expect(locked.totals).toEqual(saved.totals);
+    expect(locked.reviews.filter((review: { action: string }) => review.action === "approve")).toHaveLength(1);
+    expect(locked.reviews.at(-1)).toMatchObject({ entries: saved.entries, totals: saved.totals, action: "approve", revision: locked.revision });
+    for (const kind of ["manual", "attendance"]) {
+      expect((await request("/preview", "POST", { revision: locked.revision, kind, entries: [fullEntry()], replaceManual: true })).status).toBe(409);
+    }
+    const workbook = await createPayrollTemplate(month, [], [fullEntry()]);
+    const form = new FormData(); form.append("file", new Blob([new Uint8Array(workbook)]), "locked.xlsx"); form.append("revision", String(locked.revision));
+    const imported = await fetch(`${origin}/2026-11/import-preview`, {
+      method: "POST", headers: { "X-Permissions": "manage_payroll", "Accept-Language": "en" }, body: form,
+    });
+    expect(imported.status).toBe(409);
+    expect((await request("/commit", "POST", { previewId: stalePreview.data.id })).status).toBe(409);
+    await pool.query("UPDATE payroll_previews SET expires_at=now()-interval '1 hour' WHERE id=$1", [preview.id]);
+    const recovered = await request("/commit", "POST", { previewId: preview.id });
+    expect(recovered.status).toBe(200);
+    expect(recovered.data).toMatchObject({ recovered: true, committedRevision: saved.revision, revision: locked.revision, status: "approved" });
+    expect(recovered.data.entries).toEqual(locked.entries);
+    expect(recovered.data.reviews).toHaveLength(locked.reviews.length);
+    expect((await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows).toEqual(attendance);
+    expect((await pool.query("SELECT * FROM attendance_sessions ORDER BY id")).rows).toEqual(sessions);
+  });
+  test("reopening requires its own permission, a reason and a current revision; old previews remain stale", async () => {
+    const locked = (await request("")).data;
+    expect(locked.canReopen).toBe(false);
+    expect((await request("", "GET", undefined, "view_payroll,reopen_payroll")).data.canReopen).toBe(true);
+    const input = { revision: locked.revision, reason: "Correct approved allowance" };
+    expect((await request("/reopen", "POST", input)).status).toBe(403);
+    for (const reason of [undefined, "", "   ", "x".repeat(1001)]) {
+      expect((await request("/reopen", "POST", { ...input, reason }, "view_payroll,reopen_payroll")).status).toBe(400);
+    }
+    expect((await request("/reopen", "POST", { ...input, revision: locked.revision - 1 }, "admin")).status).toBe(409);
+    const results = await Promise.all([1, 2].map(actor => request("/reopen", "POST", input, "view_payroll,reopen_payroll", actor)));
+    expect(results.map(result => result.status).sort()).toEqual([200, 409]);
+    const reopened = (await request("")).data;
+    expect(reopened).toMatchObject({ status: "draft", revision: locked.revision + 1, entries: locked.entries, totals: locked.totals });
+    expect(reopened.reviews.at(-1)).toMatchObject({ action: "reopen", reason: input.reason, entries: locked.entries });
+    const old = (await pool.query("SELECT id FROM payroll_previews WHERE committed_revision IS NULL ORDER BY expires_at DESC LIMIT 1")).rows[0];
+    expect((await request("/commit", "POST", { previewId: old.id })).status).toBe(409);
+    const { saved } = await saveEntries([{ ...fullEntry(), food: "777" }]);
+    expect(saved.status).toBe("draft");
+    expect(saved.reviews.at(-1)).toMatchObject({ action: "save", entries: saved.entries });
+    expect(saved.reviews.find((review: { action: string }) => review.action === "approve").entries).toEqual(locked.entries);
+  });
+  test("approval racing a save cannot approve unseen amounts or write through a lock", async () => {
+    const before = (await request("")).data;
+    const preview = await request("/preview", "POST", { revision: before.revision, kind: "manual", entries: [{ ...fullEntry(), food: "888" }] });
+    const [approval, commit] = await Promise.all([
+      request("/approve", "POST", { revision: before.revision }),
+      request("/commit", "POST", { previewId: preview.data.id }),
+    ]);
+    expect([approval.status, commit.status].sort()).toEqual([200, 409]);
+    const after = (await request("")).data;
+    expect(after.revision).toBe(before.revision + 1);
+    expect(after.reviews).toHaveLength(before.reviews.length + 1);
+    if (approval.status === 200) {
+      expect(after.status).toBe("approved");
+      expect(after.entries).toEqual(before.entries);
+      expect(after.reviews.at(-1)).toMatchObject({ action: "approve", entries: before.entries, totals: before.totals });
+    } else {
+      expect(after.status).toBe("draft");
+      expect(after.entries[0].food).toBe("888.00");
+      expect(after.reviews.at(-1).action).toBe("save");
+    }
   });
 });

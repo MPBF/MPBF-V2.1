@@ -18,5 +18,6 @@ fi
 npm run check
 npm run build
 
-# Migrations are deliberately not automatic: some require manual review and
-# can remove existing production data.
+# Apply only this reviewed, additive development migration. Never run a broad
+# schema push or production migration here.
+npx tsx scripts/apply-payroll-approval-migration.ts

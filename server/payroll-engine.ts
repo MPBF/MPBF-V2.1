@@ -89,6 +89,17 @@ export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTot
 export const payrollTotals = (entries: PayrollEntry[], month: string) =>
   Object.fromEntries(entries.map(entry => [entry.userId, calculatePayroll(entry, month)]));
 
+export function assertPayrollEditable(status: string = "draft") {
+  if (status !== "draft") payrollError("Payroll is locked. An authorized reopening is required.", 409);
+}
+
+export function assertPayrollReady(entries: PayrollEntry[], month: string) {
+  // A deliberately selected payroll roster is valid; do not add employees or alter money.
+  if (!entries.length || entries.some(entry => !calculatePayroll(entry, month).ready)) {
+    payrollError("Payroll is incomplete. Resolve pending days and enter a positive basic salary for every entry.", 409);
+  }
+}
+
 export function payrollChanges(before: PayrollEntry[], after: PayrollEntry[]): PayrollChange[] {
   const changes: PayrollChange[] = [];
   const old = new Map(before.map(entry => [entry.userId, entry]));

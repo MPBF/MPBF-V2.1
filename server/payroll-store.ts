@@ -1,6 +1,6 @@
 import { and, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import {
-  administrative_requests, attendance_events, attendance_sessions, payroll_months,
+  administrative_requests, attendance_events, attendance_sessions, payroll_months, payroll_reviews,
   shift_definitions, user_shift_assignments, users,
 } from "@shared/schema";
 import type { PayrollEntry, PayrollMonth } from "@shared/payroll";
@@ -19,7 +19,12 @@ export async function readPayrollMonth(month: string): Promise<PayrollMonth> {
     // Saved historic employees remain visible even if they are now inactive.
     entries.length ? sql`${users.id} IN (${sql.join(entries.map(entry => sql`${entry.userId}`), sql`, `)})` : sql`false`,
   )).orderBy(users.id);
-  return { month, revision: snapshot?.revision ?? 0, employees: roster, entries, totals: payrollTotals(entries, month) };
+  const reviews = await db.select().from(payroll_reviews).where(eq(payroll_reviews.month, month)).orderBy(payroll_reviews.revision);
+  return { month, revision: snapshot?.revision ?? 0, status: snapshot?.status === "approved" ? "approved" : "draft",
+    canReopen: false,
+    reviews: reviews.map(review => ({ id: review.id, revision: review.revision, action: review.action, totals: review.totals,
+      actorId: review.actor_id, reason: review.reason, createdAt: review.created_at.toISOString(), entries: review.entries })),
+    employees: roster, entries, totals: payrollTotals(entries, month) };
 }
 
 export async function actualPayrollMonth(month: string, previous: PayrollEntry[]) {

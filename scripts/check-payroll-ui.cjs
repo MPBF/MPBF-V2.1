@@ -15,11 +15,14 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
   const root = path.resolve("dist/public");
   await fs.access(path.join(root, "index.html"));
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), "payroll-ui-"));
-  let lang = "ar", permissions = ["manage_payroll"], revision = 0, entries = [];
+  let lang = "ar", permissions = ["manage_payroll"], revision = 0, entries = [], status = "draft", reviews = [];
   const employees = [{ id: 41, nameAr: "موظف تجريبي", nameEn: "Synthetic employee", username: "payroll-fixture" }];
   const previews = new Map(), errors = [], requests = [];
   let loseResponse = false, allowDialog = false, dialogs = 0, commitCalls = 0;
-  const current = month => ({ month, revision, entries, employees, totals: payrollTotals(entries, month) });
+  const current = month => ({ month, revision, status, reviews, canReopen: permissions.includes("reopen_payroll"),
+    entries, employees, totals: payrollTotals(entries, month) });
+  const record = (month, action, reason = "") => reviews.push({ id: reviews.length + 1, revision, action, reason,
+    actorId: 999, createdAt: new Date().toISOString(), entries: structuredClone(entries), totals: payrollTotals(entries, month) });
   const json = (res, value, status = 200) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://fixture.invalid");
@@ -78,8 +81,22 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
         commitCalls++;
         const { previewId } = JSON.parse(await bodyText(req)), preview = previews.get(previewId);
         assert.ok(preview);
-        if (!preview.committed) { entries = preview.entries; revision++; preview.committed = true; }
+        if (!preview.committed) { entries = preview.entries; revision++; preview.committed = true; record(month, "save"); }
         if (loseResponse) { loseResponse = false; return json(res, { message: "Synthetic unavailable response after a committed save." }, 503); }
+        return json(res, current(month));
+      }
+      if (action === "/approve" || action === "/reopen") {
+        const input = JSON.parse(await bodyText(req));
+        assert.equal(input.revision, revision);
+        if (action === "/approve") {
+          assert.equal(status, "draft");
+          assert.ok(Object.values(payrollTotals(entries, month)).every(total => total.ready));
+          status = "approved"; revision++; record(month, "approve");
+        } else {
+          assert.ok(permissions.includes("reopen_payroll")); assert.ok(input.reason.trim());
+          assert.equal(status, "approved");
+          status = "draft"; revision++; record(month, "reopen", input.reason);
+        }
         return json(res, current(month));
       }
       throw Error(`Unexpected payroll request: ${action}`);
@@ -182,6 +199,7 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
     await button("مراجعة الأيام");
     await wait("!!document.querySelector('.mp-employee-fields input')");
     check("saved salary reopened", await evaluate("document.querySelector('.mp-employee-fields input').value"), "2400.00");
+    check("pending payroll cannot be approved", await evaluate("[...document.querySelectorAll('.monthly-payroll button')].find(b=>b.textContent.includes('اعتماد وإقفال')).disabled"));
     await value(".mp-employee-fields input", "2500");
     const beforeDialogs = dialogs;
     await value(".mp-month", "2026-10");
@@ -190,12 +208,12 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
     await pointer(".flag-language-selector__trigger");
     await wait("!!document.querySelector('[role=menuitemradio]')");
     await click('[role=menuitemradio][data-language=en]');
-    await wait("document.documentElement.lang==='en'");
+    await wait("document.documentElement.lang==='en'&&!document.querySelector('.flag-language-selector__trigger').disabled&&!document.querySelector('[role=menuitemradio]')");
     check("language switch preserves salary draft and selected employee", await evaluate("document.querySelector('.mp-employee-fields input').value"), "2500");
     await pointer(".flag-language-selector__trigger");
     await wait("!!document.querySelector('[role=menuitemradio]')");
     await click('[role=menuitemradio][data-language=ar]');
-    await wait("document.documentElement.lang==='ar'");
+    await wait("document.documentElement.lang==='ar'&&!document.querySelector('.flag-language-selector__trigger').disabled&&!document.querySelector('[role=menuitemradio]')");
     for (const width of [390, 768, 1440]) {
       await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
       check(`Arabic layout stays within ${width}px`, await evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1"));
@@ -236,6 +254,37 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
     check("confirmed Excel import saved edited food", entries[0].food, "300.00");
     await open();
     check("Excel result survived reloading", await evaluate("document.querySelector('.mp-table tbody tr').textContent.includes('300')"));
+    check("complete saved payroll can be approved", await evaluate("![...document.querySelectorAll('.monthly-payroll button')].find(b=>b.textContent.includes('Approve and lock')).disabled"));
+    const savedEntries = structuredClone(entries), savedRevision = revision;
+    allowDialog = true;
+    await button("Approve and lock payroll");
+    await wait("document.querySelector('.monthly-payroll').textContent.includes('Payroll approved and locked')");
+    check("explicit approval increments revision once", revision, savedRevision + 1);
+    check("approval leaves all money and hours unchanged", entries, savedEntries);
+    check("locked payroll hides all input and import actions", await evaluate("![...document.querySelectorAll('.monthly-payroll button')].some(b=>/Preview actual|Preview manual|Preview import|Add to draft/.test(b.textContent))"));
+    check("manager without reopening grant has no reopen action", await evaluate("!document.querySelector('.monthly-payroll').textContent.includes('Authorized reopening')"));
+    await button("Review days");
+    await wait("!!document.querySelector('.mp-employee-fields input')");
+    check("locked payroll is readonly for manager", await evaluate("document.querySelector('.mp-employee-fields input').disabled"));
+    check("review history has one approval", reviews.filter(review => review.action === "approve").length, 1);
+    await click(".mp-panel[aria-label='Payroll approval and review history'] > details > summary");
+    await click(".mp-panel > details > details > summary");
+    check("review history displays recorded financial totals", await evaluate("(()=>{const p=[...document.querySelectorAll('.mp-panel p')].find(p=>p.textContent.includes('Recorded net payroll'));return !!p&&p.checkVisibility()})()"));
+    await evaluate("document.querySelector('.mp-panel').scrollIntoView({block:'start'})");
+    await snapshot("approved-en");
+    lang = "ar"; permissions = ["manage_payroll", "reopen_payroll"]; await open();
+    check("locked Arabic state is visible", await evaluate("document.querySelector('.monthly-payroll').textContent.includes('معتمد ومقفل')"));
+    check("blank reason blocks reopening", await evaluate("[...document.querySelectorAll('.monthly-payroll button')].find(b=>b.textContent.includes('إعادة فتح مصرح بها')).disabled"));
+    await value(".mp-panel[aria-label='اعتماد المسير وسجل المراجعات'] .mp-actions input", "   ");
+    check("whitespace reason blocks reopening", await evaluate("[...document.querySelectorAll('.monthly-payroll button')].find(b=>b.textContent.includes('إعادة فتح مصرح بها')).disabled"));
+    await value(".mp-panel[aria-label='اعتماد المسير وسجل المراجعات'] .mp-actions input", "Synthetic financial correction");
+    await evaluate("document.querySelector('.mp-panel').scrollIntoView({block:'start'})");
+    await snapshot("approved-ar");
+    await button("إعادة فتح مصرح بها");
+    await wait("document.querySelector('.monthly-payroll').textContent.includes('أعيد فتح المسير')");
+    check("authorized reopening records mandatory reason", reviews.at(-1).reason, "Synthetic financial correction");
+    check("reopening does not alter financial entries", entries, savedEntries);
+    check("reopened payroll restores attendance input", await evaluate("[...document.querySelectorAll('.monthly-payroll button')].some(b=>b.textContent.includes('معاينة الحضور'))"));
     check("no browser or unhandled API errors", errors, []);
     console.log(`${checks} payroll UI checks passed using synthetic fixtures.`);
   } finally {

@@ -34,3 +34,9 @@ unscheduled work as a scheduled day and introduced six hours of deductions.
 
 **How to apply:** verify calculated deductions and net pay across import/export
 and manual review, not only preservation of visible salary and hour fields.
+
+Payroll approval and locking must be explicit, never automatic. Reopening requires authorization and a mandatory reason. These financial actions must not change existing amounts or original attendance movements.
+
+**Why:** The user explicitly required protecting approved payroll while keeping financial revisions independent from attendance.
+
+**How to apply:** Do not make saving, importing or attendance synchronization implicitly approve a payroll month; preserve safe recovery of an already committed save without treating recovery as a new edit.
