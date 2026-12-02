@@ -13,4 +13,8 @@ Net salary is basic salary + food allowance + overtime pay − absence deduction
 
 **Why:** The user explicitly selected a monthly salary, daily calculation, a 30-day divisor, and an overtime multiplier of 1.5.
 
-**How to apply:** Preserve those confirmed parameters. Treatment of paid/unpaid leave, food allowance proration, and the workday calendar still needs confirmation; do not infer financial deductions from empty attendance days.
+Absence is assessed only on workdays according to the employee's assigned shift.
+
+**Why:** The user explicitly selected «أيام العمل حسب وردية الموظف».
+
+**How to apply:** Preserve those confirmed parameters. Treatment of paid/unpaid leave and food allowance proration still needs confirmation; do not infer financial deductions from every empty calendar day.
