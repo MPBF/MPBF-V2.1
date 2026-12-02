@@ -14,6 +14,10 @@ export type PayrollEntry = {
   food: string;
   /** Older saved snapshots predate this allowance and mean zero, never a live default. */
   other?: string;
+  /** Version 1 / missing retains historical basic-only deductions. */
+  calculationVersion?: 1 | 2;
+  /** Explicit monthly input, independent of recorded daily attendance. */
+  monthlySummary?: { overtimeHours: number; absenceDays: number };
   days: PayrollDay[];
 };
 export type PayrollTotals = {

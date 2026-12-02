@@ -5,6 +5,9 @@ export function arabicPayrollError(message: string) {
   const row = message.match(/row (\d+)/)?.[1];
   const suffix = [employee ? `الموظف ${employee}` : "", at, row ? `الصف ${row}` : ""].filter(Boolean).join(" · ");
   const rules: [RegExp, string][] = [
+    [/invalid monthly totals/i, "أدخل مجموع ساعات الإضافي من 0 إلى 744 ومجموع أيام الغياب من 0 إلى 30 بأرقام عشرية حتى منزلتين؛ أدخل صفرًا بدل ترك أحد الحقلين فارغًا."],
+    [/missing salary profile|missing positive basic salary/i, "سجّل راتبًا أساسيًا موجبًا للموظف في رواتب المستخدمين، أو صحّح راتبه في المسير، ثم أعد المعاينة."],
+    [/Factory logo/i, "شعار المصنع غير متاح بصيغة PNG أو JPEG. حدّث الشعار في إعدادات المصنع ثم أعد التنزيل."],
     [/locked/i, "المسير معتمد ومقفل. تلزم إعادة فتح مصرح بها قبل التعديل."],
     [/incomplete/i, "المسير غير مكتمل. عالج الأيام المعلقة وأدخل راتبًا أساسيًا موجبًا لكل موظف."],
     [/not approved/i, "المسير غير معتمد؛ لا يمكن إعادة فتحه."],

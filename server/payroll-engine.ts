@@ -12,6 +12,8 @@ export function monthDays(month: string): string[] {
 }
 export const payrollMoneySchema = z.string().regex(/^(0|[1-9]\d{0,8})(\.\d{1,2})?$/);
 const money = payrollMoneySchema;
+const monthlyNumber = (max: number) => z.number().finite().min(0).max(max)
+  .refine(value => Math.abs(value * 100 - Math.round(value * 100)) < 0.000001, "Use at most two decimal places.");
 const daySchema = z.object({
   date: z.string(),
   status: z.enum(["worked", "absent", "paid_leave", "unpaid_leave", "rest", "pending"]),
@@ -31,6 +33,11 @@ export const entriesSchema = z.array(z.object({
   salary: money,
   food: money,
   other: money.optional(),
+  calculationVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+  monthlySummary: z.object({
+    overtimeHours: monthlyNumber(744),
+    absenceDays: monthlyNumber(30),
+  }).strict().optional(),
   days: z.array(daySchema).max(31),
 }).strict()).max(1000);
 
@@ -79,10 +86,20 @@ export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTot
     }
     if (day.status === "absent" || day.status === "unpaid_leave") deductionMinutes += 480;
   }
+  if (entry.monthlySummary) {
+    overtimeMinutes = entry.monthlySummary.overtimeHours * 60;
+    deductionMinutes = entry.monthlySummary.absenceDays * 480;
+    pending = 0;
+  }
   // Exact integer cents × rational rate. Round only monthly components, not hours.
   const basic = cents(entry.salary), food = cents(entry.food), other = cents(entry.other ?? "0");
-  const overtime = roundRatio(basic * BigInt(overtimeMinutes) * 3n, 28800n);
-  const deduction = roundRatio(basic * BigInt(deductionMinutes), 14400n);
+  const deductionBase = entry.calculationVersion === 2 || entry.monthlySummary ? basic + food + other : basic;
+  const overtime = entry.monthlySummary
+    ? roundRatio(basic * BigInt(Math.round(entry.monthlySummary.overtimeHours * 100)) * 3n, 48000n)
+    : roundRatio(basic * BigInt(overtimeMinutes) * 3n, 28800n);
+  const deduction = entry.monthlySummary
+    ? roundRatio(deductionBase * BigInt(Math.round(entry.monthlySummary.absenceDays * 100)), 3000n)
+    : roundRatio(deductionBase * BigInt(deductionMinutes), 14400n);
   return {
     overtimeMinutes, deductionMinutes, pending, ready: pending === 0 && basic > 0n,
     overtime: formatCents(overtime), deduction: formatCents(deduction),
@@ -108,6 +125,12 @@ export function payrollChanges(before: PayrollEntry[], after: PayrollEntry[]): P
   const old = new Map(before.map(entry => [entry.userId, entry]));
   for (const entry of after) {
     const previous = old.get(entry.userId);
+    if (JSON.stringify(previous?.monthlySummary ?? null) !== JSON.stringify(entry.monthlySummary ?? null) ||
+        (previous?.calculationVersion ?? 1) !== (entry.calculationVersion ?? 1)) changes.push({
+      userId: entry.userId, date: null,
+      before: JSON.stringify({ monthlySummary: previous?.monthlySummary ?? null, calculationVersion: previous?.calculationVersion ?? 1 }),
+      after: JSON.stringify({ monthlySummary: entry.monthlySummary ?? null, calculationVersion: entry.calculationVersion ?? 1 }),
+    });
     if (previous?.salary !== entry.salary || previous?.food !== entry.food ||
         (previous?.other ?? "0.00") !== (entry.other ?? "0.00")) changes.push({
       userId: entry.userId, date: null,
@@ -148,8 +171,10 @@ export function mergeAttendance(before: PayrollEntry[], actual: PayrollEntry[], 
   const old = new Map(before.map(entry => [entry.userId, entry]));
   return actual.map(entry => {
     const previous = old.get(entry.userId);
+    // Monthly imported totals are manual financial input, not inferred daily records.
+    if (previous?.monthlySummary && !replaceManual) return previous;
     const oldDays = new Map(previous?.days.map(day => [day.date, day]) ?? []);
-    return { ...entry, days: entry.days.map(day => {
+    return { ...entry, monthlySummary: undefined, calculationVersion: 2 as const, days: entry.days.map(day => {
       const prev = oldDays.get(day.date);
       return !replaceManual && prev && prev.source !== "attendance" ? prev : day;
     }) };

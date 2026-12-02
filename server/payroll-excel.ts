@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
 import { Worker } from "node:worker_threads";
 import type { PayrollEmployee, PayrollEntry, SalaryProfile } from "@shared/payroll";
-import { monthDays, payrollError, validateEntries } from "./payroll-engine";
+import { calculatePayroll, payrollError, validateEntries } from "./payroll-engine";
 
 /** Bound expanded ZIP size before handing an XLSX archive to the parser. */
 export function validateWorkbookArchive(buffer: Buffer) {
@@ -33,7 +33,8 @@ async function workbookRows(buffer: Buffer): Promise<Record<string, unknown[][]>
       (async()=>{
         const book=new ExcelJS.Workbook(); await book.xlsx.load(Buffer.from(workerData));
         const result={}; let total=0;
-        for(const name of ["Employees","Days"]) {
+        const names=book.getWorksheet("Payroll")?["Instructions","Payroll"]:["Employees","Days"];
+        for(const name of names) {
           const sheet=book.getWorksheet(name); if(!sheet) throw Error("Missing worksheet: "+name);
           if(sheet.rowCount>32000 || sheet.columnCount>12) throw Error("Worksheet exceeds limits.");
           const rows=[];
@@ -67,51 +68,54 @@ async function workbookRows(buffer: Buffer): Promise<Record<string, unknown[][]>
   });
 }
 
-export async function createPayrollTemplate(month: string, employees: PayrollEmployee[], entries: PayrollEntry[], defaults: Record<string, SalaryProfile> = {}) {
+export async function createPayrollTemplate(month: string, employees: PayrollEmployee[], entries: PayrollEntry[], _defaults: Record<string, SalaryProfile> = {}, logo?: string) {
   const book = new ExcelJS.Workbook();
   book.creator = "Modern Plastic Bag Factory";
   const help = book.addWorksheet("Instructions");
   [
     ["مصنع أكياس البلاستيك الحديث | Modern Plastic Bag Factory"],
     ["مسير الرواتب الشهري | Monthly payroll", month],
-    ["Employees: UserId, Name, BasicSalary, FoodAllowance, OtherAllowance. One row per employee; decimal money, no formulas."],
-    ["Days: UserId, Date (YYYY-MM-DD), NetHours (HH:mm), Status, Note. One row per employee/date."],
-    ["Status: worked / absent / paid_leave / unpaid_leave / rest / pending"],
-    ["Pending: blank hours; all non-work statuses: 00:00. Worked: verified net hours excluding breaks."],
-    ["Salary / 30 / 8; overtime above 8 hours per day at 1.5. Food and other allowances are fixed."],
-    ["الأساسي ÷ 30 ÷ 8؛ الإضافي اليومي × 1.5، وتخصم ساعات النقص من الأساسي فقط. بدلا الطعام والبدلات الأخرى ثابتة."],
-    ["الموظفون: صف واحد لكل موظف. الأيام: صف لكل تاريخ. الساعات الصافية HH:mm بعد الاستراحة."],
-    ["الإجازة المعتمدة تحتاج تحديد paid_leave أو unpaid_leave. pending تعني بحاجة للمراجعة."],
-    ["New import overwrites only listed employee/date values after preview and confirmation."],
-    ["Complete all dates before treating an employee total as ready; do not infer missing hours."],
+    ["Payroll: المستخدم | مجموع ساعات الإضافي | مجموع أيام الغياب. صف واحد لكل موظف؛ لا تعدل معرفه."],
+    ["User contains ID | name. Identity is matched by ID, never guessed from names."],
+    ["أدخل أرقامًا عشرية حتى منزلتين، وليس ساعة:دقيقة. الغياب 0–30 يومًا؛ الإضافي 0–744 ساعة."],
+    ["Use decimal numbers, up to two decimal places. Absence 0–30 days; overtime 0–744 hours."],
+    ["الإضافي = الأساسي ÷ 30 ÷ 8 × ساعات الإضافي × 1.5."],
+    ["خصم الغياب = (الأساسي + بدل الطعام + البدلات الأخرى) ÷ 30 × أيام الغياب."],
+    ["Overtime = basic / 30 / 8 × overtime hours × 1.5. Absence = (basic + all allowances) / 30 × absence days."],
+    ["المبالغ من المسير المحفوظ، أو رواتب المستخدمين للبند الجديد. لا تتغير سجلات الحضور."],
+    ["كلا الحقلين فارغان: تجاهل الموظف. أدخل صفرًا صراحةً لعدم وجود إضافي أو غياب. الصفوف المحذوفة لا تحذف موظفين."],
+    ["Both totals blank: skip employee. Enter explicit zero for no overtime/absence. Omitted rows never delete entries."],
+    ["المجاميع تستبدل الحساب اليومي للموظف بعد المعاينة والتأكيد فقط. هذا النموذج للشهر المحدد أعلاه."],
   ].forEach(row => help.addRow(row));
   help.getColumn(1).width = 110;
-  const employeeSheet = book.addWorksheet("Employees");
-  employeeSheet.addRow(["UserId", "Name", "BasicSalary", "FoodAllowance", "OtherAllowance"]);
-  const daySheet = book.addWorksheet("Days");
-  daySheet.addRow(["UserId", "Date", "NetHours", "Status", "Note"]);
-  for (const employee of employees) {
-    const entry = entries.find(row => row.userId === employee.id) ?? defaults[employee.id];
-    employeeSheet.addRow([employee.id, employee.nameAr || employee.nameEn || employee.username || employee.id,
-      entry?.salary ?? "0.00", entry?.food ?? "0.00", entry?.other ?? "0.00"]);
-    for (const date of monthDays(month)) {
-      const day = entries.find(row => row.userId === employee.id)?.days.find(day => day.date === date);
-      const minutes = day?.minutes;
-      const hours = minutes == null ? "" : `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-      daySheet.addRow([employee.id, date, hours, day?.status ?? "pending", day?.note ?? ""]);
-    }
+  if (logo) {
+    const match = /^data:image\/(png|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)$/.exec(logo);
+    if (!match) payrollError("Factory logo must be PNG or JPEG.");
+    const id = book.addImage({ buffer: Buffer.from(match[2], "base64") as never, extension: match[1] === "png" ? "png" : "jpeg" });
+    help.addImage(id, { tl: { col: 2, row: 0 }, ext: { width: 100, height: 100 } });
   }
-  for (const sheet of [employeeSheet, daySheet]) {
+  const employeeSheet = book.addWorksheet("Payroll");
+  employeeSheet.addRow(["المستخدم", "مجموع ساعات الإضافي", "مجموع أيام الغياب"]);
+  for (const employee of employees) {
+    const entry = entries.find(row => row.userId === employee.id);
+    // Only explicit monthly totals round-trip. Never round daily minutes into a
+    // different amount or invent zero absence for unresolved daily records.
+    employeeSheet.addRow([`${employee.id} | ${employee.nameAr || employee.nameEn || employee.username || employee.id}`,
+      entry?.monthlySummary?.overtimeHours ?? "", entry?.monthlySummary?.absenceDays ?? ""]);
+  }
+  for (const sheet of [employeeSheet]) {
     sheet.views = [{ state: "frozen", ySplit: 1 }];
     sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
     sheet.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF12645E" } };
-    sheet.columns.forEach(column => { column.width = 24; column.numFmt = "@"; });
+    sheet.columns.forEach((column, index) => { column.width = index === 0 ? 48 : 28; column.numFmt = index === 0 ? "@" : "0.00"; });
+    sheet.views = [{ state: "frozen", ySplit: 1, rightToLeft: true }];
   }
   return Buffer.from(await book.xlsx.writeBuffer());
 }
 
 export async function parsePayrollWorkbook(buffer: Buffer, month: string, allowed: Set<number>, before: PayrollEntry[], defaults: Record<string, SalaryProfile> = {}) {
   const rows = await workbookRows(buffer);
+  if (rows.Payroll) return parseMonthlySummary(rows, month, allowed, before, defaults);
   const expectHeader = (name: string, headers: string[]) => {
     if (headers.some((header, i) => rows[name]?.[0]?.[i] !== header)) payrollError(`Invalid ${name} worksheet headers. Download the template.`);
   };
@@ -130,7 +134,7 @@ export async function parsePayrollWorkbook(buffer: Buffer, month: string, allowe
     const existing = before.find(entry => entry.userId === id);
     imported.set(id, { userId: id, salary: String(row[2]), food: String(row[3]),
       other: hasOtherAllowance ? String(row[4] ?? "") : existing ? existing.other ?? "0.00" : defaults[id]?.other ?? "0.00",
-      days: [] });
+      calculationVersion: 2, days: [] });
   }
   if (!imported.size) payrollError("The Employees worksheet is empty.");
   for (const [i, row] of rows.Days.slice(1).entries()) {
@@ -165,4 +169,43 @@ export async function parsePayrollWorkbook(buffer: Buffer, month: string, allowe
     const old = before.find(prev => prev.userId === entry.userId);
     return { ...entry, days: (old?.days ?? []).filter(day => !entry.days.some(next => next.date === day.date)).concat(entry.days) };
   }));
+}
+
+function parseMonthlySummary(rows: Record<string, unknown[][]>, month: string, allowed: Set<number>, before: PayrollEntry[], defaults: Record<string, SalaryProfile>) {
+  const headers = ["المستخدم", "مجموع ساعات الإضافي", "مجموع أيام الغياب"];
+  if (rows.Payroll[0]?.length !== 3 || headers.some((header, i) => rows.Payroll[0][i] !== header)) {
+    payrollError("Invalid Payroll worksheet headers. Download the template.");
+  }
+  if (rows.Instructions?.[1]?.[1] !== month) payrollError("Invalid payroll month: template is for another month.");
+  const imported = new Map<number, PayrollEntry>(), seen = new Set<number>();
+  for (const [i, row] of rows.Payroll.slice(1).entries()) {
+    const rowNumber = i + 2, identity = String(row[0] ?? "").trim();
+    if (!/^[1-9]\d*(?:\s*\|.*)?$/.test(identity)) payrollError(`Payroll row ${rowNumber}: unknown employee ID.`);
+    const id = Number(identity.split("|")[0].trim());
+    if (!Number.isSafeInteger(id) || !allowed.has(id)) payrollError(`Payroll row ${rowNumber}: unknown employee ID.`);
+    if (seen.has(id)) payrollError(`Payroll row ${rowNumber}: duplicate employee.`);
+    seen.add(id);
+    if (row.slice(3).some(value => value !== "" && value != null)) payrollError(`Payroll row ${rowNumber}: invalid headers or extra columns.`);
+    const overtime = String(row[1] ?? "").trim(), absence = String(row[2] ?? "").trim();
+    if (!overtime && !absence) continue;
+    const number = (text: string, max: number) => {
+      if (!/^(0|[1-9]\d*)(\.\d{1,2})?$/.test(text) || Number(text) > max) {
+        payrollError(`Payroll row ${rowNumber}: invalid monthly totals. Enter decimal overtime hours (0–744) and absence days (0–30), up to two decimal places. Both values are required.`);
+      }
+      return Number(text);
+    };
+    const existing = before.find(entry => entry.userId === id), profile = defaults[id];
+    if (!existing && !profile) payrollError(`Payroll row ${rowNumber}: missing salary profile.`);
+    const entry: PayrollEntry = {
+      userId: id, salary: existing?.salary ?? profile!.salary, food: existing?.food ?? profile!.food,
+      other: existing ? existing.other ?? "0.00" : profile!.other,
+      days: existing?.days ?? [], calculationVersion: 2,
+      monthlySummary: { overtimeHours: number(overtime, 744), absenceDays: number(absence, 30) },
+    };
+    if (!calculatePayroll(entry, month).ready) payrollError(`Payroll row ${rowNumber}: missing positive basic salary.`);
+    imported.set(id, entry);
+  }
+  if (!imported.size) payrollError("Payroll worksheet is empty. Enter monthly totals.");
+  const validated = validateEntries(month, [...imported.values()], allowed);
+  return before.filter(entry => !imported.has(entry.userId)).concat(validated);
 }

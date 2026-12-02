@@ -19,7 +19,7 @@ Absence is assessed only on workdays according to the employee's assigned shift.
 
 **How to apply:** Preserve those confirmed parameters; do not infer financial deductions from every empty calendar day.
 
-The user approved a fixed monthly food allowance without automatic proration. Approved leave is excluded from automatic absence deductions and presented for paid/unpaid review. Payroll has separate permissions from attendance access. Attendance retrieval, manual daily entries and monthly Excel import operate on separate payroll records; refreshing attendance must not overwrite manual edits without confirmation.
+Food and other allowances are monthly salary components; the later approved absence rule below supersedes the original no-proration rule. Approved leave is excluded from automatic absence deductions and presented for paid/unpaid review. Payroll has separate permissions from attendance access. Attendance retrieval, manual daily entries and monthly Excel import operate on separate payroll records; refreshing attendance must not overwrite manual edits without confirmation.
 
 **Why:** The user explicitly approved the proposed payroll design including these safeguards.
 
@@ -44,8 +44,8 @@ Payroll approval and locking must be explicit, never automatic. Reopening requir
 The user approved a separate «رواتب المستخدمين» register for basic salary,
 food allowance and other monthly allowances, linked to new payroll entries.
 These are default suggestions, not live references from saved monthly payroll.
-Allowances are fixed monthly additions; overtime and deduction rates still use
-the basic salary only.
+Overtime still uses basic salary only. Absence deductions follow the later
+approved all-components rule below.
 
 **Why:** The user selected linking salary profiles to new payroll and approved
 leaving existing saved or approved payroll amounts unchanged.
@@ -54,3 +54,19 @@ leaving existing saved or approved payroll amounts unchanged.
 Missing other allowance in historical snapshots means zero, never the current
 salary profile amount. Old four-column Excel files must preserve existing
 other allowances rather than clear them or borrow today's defaults.
+
+The payroll import template must have three columns only: user, monthly total
+overtime hours, and monthly total absence days (fractional days allowed).
+Overtime = basic ÷ 30 ÷ 8 × overtime hours × 1.5.
+Absence deduction = (basic + food + other allowances) ÷ 30 × absence days.
+Net pay = all salary components + overtime − absence deduction.
+
+**Why:** The user explicitly requested and approved this simplified monthly
+model and confirmed that absence must reduce both basic salary and allowances.
+
+**How to apply:** Keep imported monthly aggregates independent of original
+attendance; never fabricate dated daily entries from them. Use saved payroll
+salary components for existing entries and salary-register defaults for new
+ones. Preserve previously saved financial calculations until an explicit
+preview/recalculation. Apply the new deduction base to daily/manual/attendance
+recalculations too, not only aggregate imports.

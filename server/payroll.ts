@@ -10,6 +10,7 @@ import { assertPayrollEditable, assertPayrollReady, markManualChanges, mergeAtte
 import { actualPayrollMonth, readPayrollMonth } from "./payroll-store";
 import { createPayrollTemplate, parsePayrollWorkbook } from "./payroll-excel";
 import { arabicPayrollError } from "./payroll-errors";
+import { attendanceWorkbookBranding } from "./attendance-workbook-store";
 
 const router = Router();
 const permission = (...required: string[]) => (req: Request, res: Response, next: NextFunction) => {
@@ -79,7 +80,9 @@ router.get("/:month/payslips/:userId", route(async (req, res) => {
 }));
 router.get("/:month/template", route(async (req, res) => {
   const current = await readPayrollMonth(req.params.month);
-  const workbook = await createPayrollTemplate(current.month, current.employees, current.entries, current.salaryDefaults);
+  const branding = await attendanceWorkbookBranding();
+  if (!branding.logo) payrollError("Factory logo must be PNG or JPEG.");
+  const workbook = await createPayrollTemplate(current.month, current.employees, current.entries, current.salaryDefaults, branding.logo);
   res.type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   res.set("Content-Disposition", `attachment; filename="payroll-${current.month}.xlsx"`);
   res.send(workbook);
@@ -95,6 +98,7 @@ router.post("/:month/preview", write, route(async (req, res) => {
   } else {
     entries = validateEntries(month, input.entries, new Set(current.employees.map(employee => employee.id)));
     markManualChanges(current.entries, entries);
+    entries = entries.map(entry => ({ ...entry, calculationVersion: 2 }));
   }
   res.json(await savePreview(month, input.revision, entries, req.user!.id));
 }));
