@@ -62,6 +62,7 @@ import rolePreviewRouter from "./role-preview";
 import { canGrantPermissions, isProtectedProductionOrder, plannedFinalQuantity } from "./audit-rules";
 import { categoryProductionPlan } from "./category-production-plan";
 import hr from "./hr";
+import payroll from "./payroll";
 import selfService from "./self-service";
 import factoryProduction from "./production/routes";
 import dataTransfer from "./data-transfer/routes";
@@ -640,6 +641,7 @@ function userId(raw: string) {
 router.get("/health", (_req, res) => res.json({ status: "ok" }));
 router.use("/me/role-preview", rolePreviewRouter);
 router.use("/self", selfService);
+router.use("/hr/payroll", payroll);
 router.use("/hr", hr);
 router.use("/production", factoryProduction);
 router.use("/data-transfer", dataTransfer);

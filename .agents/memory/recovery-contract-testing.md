@@ -41,3 +41,14 @@ responses. Verify bounded read attempts, recovery after connectivity returns,
 deduplication of simultaneous recovery events, cancellation of obsolete page
 loads, and exactly one attempt for writes without idempotency keys. Authentication
 and validation failures are not transient network errors and must not be retried.
+
+A browser can automatically replay a POST when the connection closes before it
+receives response headers. A socket-drop test may therefore recover inside the
+browser without exercising the application's visible retry action.
+
+**Why:** a simulated dropped payroll response produced two requests and a
+successful UI result before the test could observe the intended error state.
+
+**How to apply:** keep real transport-failure coverage, but separately simulate
+a failed HTTP response after commitment when testing the explicit retry UI.
+Both cases must preserve the operation key and produce only one committed write.

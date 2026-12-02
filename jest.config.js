@@ -11,7 +11,7 @@ export default {
   },
   // Transform ESM-only packages that Jest can't handle natively
   transformIgnorePatterns: [
-    "/node_modules/(?!(exceljs|archiver-utils|archiver|zip-stream|compress-commons)/)",
+    "/node_modules/(?!(exceljs|archiver-utils|archiver|zip-stream|compress-commons|uuid)/)",
   ],
   transform: {
     "^.+\\.tsx?$": [

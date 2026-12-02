@@ -1,0 +1,48 @@
+/** Payroll snapshots never mutate attendance. Money crosses the API as decimal text. */
+export type PayrollDayStatus = "worked" | "absent" | "paid_leave" | "unpaid_leave" | "rest" | "pending";
+export type PayrollDay = {
+  date: string;
+  status: PayrollDayStatus;
+  minutes: number | null;
+  source: "attendance" | "manual" | "import";
+  note: string;
+  scheduled?: boolean;
+};
+export type PayrollEntry = {
+  userId: number;
+  salary: string;
+  food: string;
+  days: PayrollDay[];
+};
+export type PayrollTotals = {
+  overtimeMinutes: number;
+  deductionMinutes: number;
+  overtime: string;
+  deduction: string;
+  net: string;
+  pending: number;
+  ready: boolean;
+};
+export type PayrollEmployee = {
+  id: number;
+  nameAr: string | null;
+  nameEn: string | null;
+  username: string | null;
+};
+export type PayrollMonth = {
+  month: string;
+  revision: number;
+  employees: PayrollEmployee[];
+  entries: PayrollEntry[];
+  totals: Record<string, PayrollTotals>;
+};
+export type PayrollChange = { userId: number; date: string | null; before: string; after: string };
+export type PayrollPreview = {
+  id: string;
+  month: string;
+  revision: number;
+  entries: PayrollEntry[];
+  totals: Record<string, PayrollTotals>;
+  changes: PayrollChange[];
+  expiresAt: string;
+};

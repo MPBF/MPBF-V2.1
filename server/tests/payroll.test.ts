@@ -1,0 +1,282 @@
+import { readFileSync } from "node:fs";
+import { jest, describe, test, expect, beforeAll, afterAll } from "@jest/globals";
+import type { Server } from "node:http";
+import express from "express";
+import ExcelJS from "exceljs";
+import type { PayrollEntry } from "../../shared/payroll";
+import { calculatePayroll, markManualChanges, mergeAttendance, monthDays, validateEntries } from "../payroll-engine";
+import { attendancePayroll, verifiedMinutes, type PayEvent, type PaySession } from "../payroll-attendance";
+import { createPayrollTemplate, parsePayrollWorkbook, validateWorkbookArchive } from "../payroll-excel";
+
+jest.mock("../db", () => {
+  const { Pool } = require("pg");
+  const { drizzle } = require("drizzle-orm/node-postgres");
+  // This suite must never connect to an application database.
+  const url = process.env.PAYROLL_TEST_DATABASE_URL;
+  if (url && !/^postgresql:\/\/[^/]*127\.0\.0\.1:55439\/payroll_test$/.test(url)) throw Error("Use the disposable payroll_test database.");
+  const pool = url ? new Pool({ connectionString: url }) : null;
+  return { pool, db: pool ? drizzle(pool) : null };
+});
+import { pool } from "../db";
+import router from "../payroll";
+
+const month = "2026-11";
+const day = (date: string, minutes: number, status: PayrollEntry["days"][number]["status"] = "worked"): PayrollEntry["days"][number] => ({
+  date, minutes, status, source: "manual" as const, note: "Synthetic verified input",
+});
+const entry = (days: PayrollEntry["days"] = [day(`${month}-01`, 600), day(`${month}-02`, 360)]): PayrollEntry => ({
+  userId: 1, salary: "2400.00", food: "200.00", days,
+});
+const fullEntry = (): PayrollEntry => entry(monthDays(month).map(date => day(date, 0, "rest")));
+const at = (day: string, time: string) => new Date(`${day}T${time}:00+03:00`);
+const timeline = (id: number, date: string, start: string, endDate: string, end: string): PayEvent[] => [
+  { id: id * 10, userId: 1, sessionId: id, action: "check_in", at: at(date, start) },
+  { id: id * 10 + 1, userId: 1, sessionId: id, action: "check_out", at: at(endDate, end) },
+];
+
+describe("daily payroll rules", () => {
+  test("10h and 6h give overtime30 and deduction20, never monthly netting", () => {
+    const result = calculatePayroll(entry(), month);
+    expect(result).toMatchObject({ overtime: "30.00", deduction: "20.00", net: "2610.00", pending: 28, ready: false });
+  });
+  test("whole-day absence costs80, food stays200, pending never becomes absence", () => {
+    const value = fullEntry(); value.days[0] = day(`${month}-01`, 0, "absent");
+    expect(calculatePayroll(value, month)).toMatchObject({ deduction: "80.00", net: "2520.00", ready: true });
+    value.days[1] = { ...day(`${month}-02`, 0, "pending"), minutes: null };
+    expect(calculatePayroll(value, month)).toMatchObject({ deduction: "80.00", ready: false, pending: 1 });
+  });
+  test("exact rational cents and full precision money", () => {
+    const value = fullEntry(); value.salary = "2400.01"; value.days[0] = day(`${month}-01`, 481);
+    expect(calculatePayroll(value, month).overtime).toBe("0.25");
+  });
+  test("paid leave/rest do not deduct, unpaid leave does", () => {
+    const value = entry([day(`${month}-01`, 0, "paid_leave"), day(`${month}-02`, 0, "rest"), day(`${month}-03`, 0, "unpaid_leave")]);
+    expect(calculatePayroll(value, month).deduction).toBe("80.00");
+  });
+  test("reject duplicate employees, dates, invalid money and hours/status mismatches", () => {
+    const allowed = new Set([1]);
+    expect(() => validateEntries(month, [entry(), entry()], allowed)).toThrow(/Duplicate employee/);
+    expect(() => validateEntries(month, [entry([day(`${month}-01`, 480), day(`${month}-01`, 480)])], allowed)).toThrow(/Duplicate employee\/date/);
+    expect(() => validateEntries(month, [entry([day("2026-12-01", 480)])], allowed)).toThrow(/out-of-month/);
+    expect(() => validateEntries(month, [{ ...entry(), salary: "1e9" }], allowed)).toThrow();
+    expect(() => validateEntries(month, [entry([day(`${month}-01`, 12, "rest")])], allowed)).toThrow();
+    expect(() => validateEntries(month, [{ ...entry(), userId: 99 }], allowed)).toThrow(/Unknown employee/);
+  });
+  test("attendance cannot overwrite manual values without explicit replacement", () => {
+    const before = entry();
+    const actual = entry([{ ...day(`${month}-01`, 480), source: "attendance" }]);
+    expect(mergeAttendance([before], [actual], false)[0].days[0].minutes).toBe(600);
+    expect(mergeAttendance([before], [actual], true)[0].days[0].minutes).toBe(480);
+  });
+  test("manual overrides require a note and cannot forge source or unscheduled status", () => {
+    const edited = entry([{ ...day(`${month}-01`, 480), note: "", source: "attendance" }]);
+    expect(() => markManualChanges([], [edited])).toThrow(/note/);
+    edited.days[0].note = "Reviewed"; edited.days[0].scheduled = false;
+    markManualChanges([], [edited]);
+    expect(edited.days[0]).toMatchObject({ source: "manual", scheduled: true });
+  });
+  test("editing unscheduled attendance notes preserves trusted shortfall exemption", () => {
+    const before = fullEntry();
+    before.days[0] = { ...day(`${month}-01`, 120), source: "attendance", scheduled: false };
+    const after = structuredClone(before);
+    after.days[0].note = "Reviewed note only";
+    after.days[0].source = "manual";
+    markManualChanges([before], [after]);
+    expect(after.days[0].scheduled).toBe(false);
+    expect(calculatePayroll(after, month)).toEqual(calculatePayroll(before, month));
+  });
+});
+
+describe("actual attendance extraction", () => {
+  const employee = [{ id: 1, serviceStart: "2026-01-01", createdAt: null }];
+  const assignment = [{ userId: 1, start: "08:00", end: "16:00", assignedAt: at("2026-01-01", "00:00"), unassignedAt: null, grace: 0 }];
+  const now = at("2026-12-02", "12:00");
+  const build = (sessions: PaySession[], events: PayEvent[]) => attendancePayroll(month, employee, assignment, sessions, events, [], [], now)[0];
+  test("overnight shift is wholly in its start month", () => {
+    const events = timeline(1, "2026-11-30", "19:00", "2026-12-01", "03:00");
+    const result = build([{ id: 1, userId: 1, date: "2026-11-30", checkIn: events[0].at, checkOut: events[1].at, windowEnd: events[1].at }], events);
+    expect(result.days[29]).toMatchObject({ date: "2026-11-30", minutes: 480, status: "worked" });
+  });
+  test("two sessions in one day share one8-hour threshold", () => {
+    const first = timeline(1, "2026-11-01", "07:00", "2026-11-01", "12:00");
+    const second = timeline(2, "2026-11-01", "13:00", "2026-11-01", "18:00");
+    const sessions = [first, second].map((events, i) => ({ id: i + 1, userId: 1, date: "2026-11-01", checkIn: events[0].at, checkOut: events[1].at, windowEnd: events[1].at }));
+    const result = build(sessions, [...first, ...second]);
+    expect(result.days[0].minutes).toBe(600);
+    expect(calculatePayroll({ ...result, salary: "2400.00" }, month).overtime).toBe("30.00");
+  });
+  test("breaks subtract verified intervals; duplicate actions remain unknown", () => {
+    const events = timeline(1, "2026-11-01", "08:00", "2026-11-01", "17:00");
+    events.push({ id: 12, userId: 1, sessionId: 1, action: "break_start", at: at("2026-11-01", "12:00") },
+      { id: 13, userId: 1, sessionId: 1, action: "break_end", at: at("2026-11-01", "13:00") });
+    expect(verifiedMinutes(events, now)?.minutes).toBe(480);
+    expect(verifiedMinutes([...events, { ...events[0], id: 90 }], now)).toBeNull();
+  });
+  test("open, overlapping and inconsistent sessions stay pending, not zero", () => {
+    const events = timeline(1, "2026-11-01", "08:00", "2026-11-01", "16:00");
+    const session = { id: 1, userId: 1, date: "2026-11-01", checkIn: events[0].at, checkOut: null, windowEnd: events[1].at };
+    expect(build([session], events).days[0]).toMatchObject({ status: "pending", minutes: null });
+    expect(build([{ ...session, checkOut: at("2026-11-01", "18:00") }], events).days[0].status).toBe("pending");
+    const other = timeline(2, "2026-11-01", "15:00", "2026-11-01", "19:00");
+    expect(build([{ ...session, checkOut: events[1].at }, { ...session, id: 2, checkIn: other[0].at, checkOut: other[1].at }], [...events, ...other]).days[0].status).toBe("pending");
+  });
+  test("leave, no assignment, pre-employment and future dates are not absence", () => {
+    const rows = attendancePayroll(month, [{ ...employee[0], serviceStart: "2026-11-05" }],
+      [{ ...assignment[0], assignedAt: at("2026-11-06", "00:00") }], [], [],
+      [{ userId: 1, start: "2026-11-07", end: "2026-11-07" }], [], at("2026-11-10", "10:00"))[0].days;
+    expect(rows[0].status).toBe("rest");
+    expect(rows[4].status).toBe("rest");
+    expect(rows[5].status).toBe("absent");
+    expect(rows[6].status).toBe("pending");
+    expect(rows[9].status).toBe("pending");
+    expect(rows[10].status).toBe("pending");
+  });
+  test("legacy overnight check-in anchors cross-month checkout correctly", () => {
+    const events = timeline(1, "2026-11-30", "19:00", "2026-12-01", "03:00").map(event => ({ ...event, sessionId: null }));
+    expect(build([], events).days[29].minutes).toBe(480);
+  });
+});
+
+describe("Excel template and parser", () => {
+  const people = [{ id: 1, nameAr: "اختبار", nameEn: "Synthetic", username: "synthetic" }];
+  test("generated template round-trips exact financial text and daily minutes", async () => {
+    const value = fullEntry(); value.days[0] = day(`${month}-01`, 600);
+    const buffer = await createPayrollTemplate(month, people, [value]);
+    const imported = await parsePayrollWorkbook(buffer, month, new Set([1]), []);
+    expect(imported[0]).toMatchObject({ salary: "2400.00", food: "200.00" });
+    expect(imported[0].days[0]).toMatchObject({ minutes: 600, source: "import" });
+  });
+  test("unchanged unscheduled work round-trips without inventing deductions", async () => {
+    const original = fullEntry();
+    original.days[0] = { ...day(`${month}-01`, 120), source: "attendance", scheduled: false };
+    const buffer = await createPayrollTemplate(month, people, [original]);
+    const imported = await parsePayrollWorkbook(buffer, month, new Set([1]), [original]);
+    expect(imported[0].days[0].scheduled).toBe(false);
+    expect(calculatePayroll(imported[0], month)).toEqual(calculatePayroll(original, month));
+    expect(calculatePayroll(imported[0], month).deduction).toBe("0.00");
+  });
+  test("allowance-only and salary-only Excel changes preserve unscheduled-day semantics", async () => {
+    const original = fullEntry();
+    original.days[0] = { ...day(`${month}-01`, 120), source: "attendance", scheduled: false };
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await createPayrollTemplate(month, people, [original]) as never);
+    book.getWorksheet("Employees")!.getCell("D2").value = "300.00";
+    let imported = await parsePayrollWorkbook(Buffer.from(await book.xlsx.writeBuffer()), month, new Set([1]), [original]);
+    expect(calculatePayroll(imported[0], month)).toMatchObject({ net: "2700.00", deduction: "0.00" });
+    book.getWorksheet("Employees")!.getCell("C2").value = "3000.00";
+    imported = await parsePayrollWorkbook(Buffer.from(await book.xlsx.writeBuffer()), month, new Set([1]), [original]);
+    expect(calculatePayroll(imported[0], month)).toMatchObject({ net: "3300.00", deduction: "0.00" });
+    expect(imported[0].days[0].scheduled).toBe(false);
+  });
+  test("duplicate rows and formula cells fail before persistence", async () => {
+    const buffer = await createPayrollTemplate(month, people, [fullEntry()]);
+    const book = new ExcelJS.Workbook(); await book.xlsx.load(buffer as never);
+    book.getWorksheet("Days")!.addRow([1, `${month}-01`, "08:00", "worked", "Duplicate"]);
+    await expect(parsePayrollWorkbook(Buffer.from(await book.xlsx.writeBuffer()), month, new Set([1]), [])).rejects.toThrow(/Duplicate/);
+    book.getWorksheet("Employees")!.getCell("C2").value = { formula: "1+1", result: 2 };
+    await expect(parsePayrollWorkbook(Buffer.from(await book.xlsx.writeBuffer()), month, new Set([1]), [])).rejects.toThrow(/Formulas/);
+  });
+  test("invalid small archives and expanded size are bounded", () => {
+    expect(() => validateWorkbookArchive(Buffer.alloc(2))).toThrow(/XLSX/);
+  });
+});
+
+const describeDatabase = process.env.PAYROLL_TEST_DATABASE_URL ? describe : describe.skip;
+describeDatabase("real routes with disposable PostgreSQL", () => {
+  let server: Server, origin: string;
+  const request = async (path: string, method = "GET", body?: unknown, permissions = "manage_payroll", actor = 1) => {
+    const response = await fetch(`${origin}/2026-11${path}`, {
+      method, headers: { "Content-Type": "application/json", "Accept-Language": "en", "X-Permissions": permissions, "X-Actor": String(actor) },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: response.status, data: await response.json() };
+  };
+  beforeAll(async () => {
+    await pool.query(`CREATE TABLE users (id integer PRIMARY KEY, username text, display_name text, display_name_ar text,
+      status text DEFAULT 'active', include_in_attendance boolean DEFAULT true, service_start_date date, created_at timestamp DEFAULT now());
+      INSERT INTO users (id,username,service_start_date) VALUES (1,'synthetic1','2026-01-01'),(2,'synthetic2','2026-01-01');
+      CREATE TABLE shift_definitions (id text PRIMARY KEY,start_time text,end_time text,late_checkout_minutes integer);
+      CREATE TABLE user_shift_assignments (id serial,user_id integer,shift_id text,assigned_at timestamptz,unassigned_at timestamptz);
+      CREATE TABLE attendance_sessions (id integer,user_id integer,shift_date date,check_in_at timestamptz,check_out_at timestamptz,window_end_at timestamptz);
+      CREATE TABLE attendance_events (id integer,user_id integer,session_id integer,action text,occurred_at timestamptz);
+      CREATE TABLE administrative_requests (user_id integer,type text,status text,leave_start_date date,leave_end_date date);
+      ${readFileSync("migrations/0029_monthly_payroll.sql", "utf8")}`);
+    const app = express(); app.use(express.json({ limit: "10mb" }));
+    app.use((req, _res, next) => {
+      req.user = { id: Number(req.get("X-Actor") || 1), permissions: (req.get("X-Permissions") || "").split(",") } as typeof req.user;
+      next();
+    });
+    app.use(router);
+    server = app.listen(0, "127.0.0.1");
+    await new Promise<void>(resolve => server.once("listening", resolve));
+    origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  });
+  afterAll(async () => { if (server) await new Promise<void>(resolve => server.close(() => resolve())); await pool.end(); });
+  test("attendance-only is denied; view-only cannot write or upload", async () => {
+    expect((await request("", "GET", undefined, "manage_attendance")).status).toBe(403);
+    expect((await request("", "GET", undefined, "view_payroll")).status).toBe(200);
+    expect((await request("/preview", "POST", { revision: 0, kind: "manual", entries: [] }, "view_payroll")).status).toBe(403);
+    expect((await request("/import-preview", "POST", {}, "view_payroll")).status).toBe(403);
+    expect((await request("/commit", "POST", {}, "manage_hr")).status).toBe(403);
+  });
+  test("preview does not save; explicit commit persists and reloads server totals", async () => {
+    const value = fullEntry(); value.days[0] = day(`${month}-01`, 600); value.days[1] = day(`${month}-02`, 360);
+    const preview = await request("/preview", "POST", { revision: 0, kind: "manual", entries: [value] });
+    expect(preview.status).toBe(200);
+    expect(preview.data.totals["1"].net).toBe("2610.00");
+    expect((await request("")).data.entries).toHaveLength(0);
+    expect((await request("/commit", "POST", { previewId: preview.data.id }, "manage_payroll", 2)).status).toBe(404);
+    const committed = await request("/commit", "POST", { previewId: preview.data.id });
+    expect(committed.data.revision).toBe(1);
+    const reloaded = await request("");
+    expect(reloaded.data.entries[0].days[0].minutes).toBe(600);
+    expect(reloaded.data.totals["1"].net).toBe("2610.00");
+    // Recover lost response even after expiry; one commit only.
+    await pool.query("UPDATE payroll_previews SET expires_at=now()-interval '1 hour' WHERE id=$1", [preview.data.id]);
+    expect((await request("/commit", "POST", { previewId: preview.data.id })).data.revision).toBe(1);
+  });
+  test("stale concurrent previews cannot overwrite; retries do not roll back newer edits", async () => {
+    const first = await request("/preview", "POST", { revision: 1, kind: "manual", entries: [{ ...fullEntry(), food: "300.00" }] });
+    const second = await request("/preview", "POST", { revision: 1, kind: "manual", entries: [{ ...fullEntry(), food: "400.00" }] });
+    expect((await request("/commit", "POST", { previewId: first.data.id })).status).toBe(200);
+    expect((await request("/commit", "POST", { previewId: second.data.id })).status).toBe(409);
+    const third = await request("/preview", "POST", { revision: 2, kind: "manual", entries: [{ ...fullEntry(), food: "500.00" }] });
+    await request("/commit", "POST", { previewId: third.data.id });
+    const retried = await request("/commit", "POST", { previewId: first.data.id });
+    expect(retried.data.revision).toBe(3);
+    expect(retried.data.entries[0].food).toBe("500.00");
+    expect((await request("/preview", "POST", { revision: 1, kind: "manual", entries: [] })).status).toBe(409);
+  });
+  test("malformed import leaves current snapshot unchanged", async () => {
+    const form = new FormData(); form.append("file", new Blob(["not an Excel archive"]), "monthly.xlsx"); form.append("revision", "3");
+    const response = await fetch(`${origin}/2026-11/import-preview`, { method: "POST", headers: { "X-Permissions": "manage_payroll", "X-Actor": "1", "Accept-Language": "en" }, body: form });
+    expect(response.status).toBe(400);
+    expect((await request("")).data.revision).toBe(3);
+  });
+  test("real attendance retrieval, template download and Excel commit preserve original attendance", async () => {
+    await pool.query(`INSERT INTO shift_definitions VALUES ('synthetic','08:00','16:00',0);
+      INSERT INTO user_shift_assignments(user_id,shift_id,assigned_at) VALUES (1,'synthetic','2026-01-01T00:00:00+03:00');
+      INSERT INTO attendance_sessions VALUES(1,1,'2026-11-01','2026-11-01T08:00:00+03:00','2026-11-01T18:00:00+03:00','2026-11-01T16:00:00+03:00');
+      INSERT INTO attendance_events VALUES(1,1,1,'check_in','2026-11-01T08:00:00+03:00'),(2,1,1,'check_out','2026-11-01T18:00:00+03:00');`);
+    const before = await pool.query("SELECT * FROM attendance_events ORDER BY id");
+    const preview = await request("/preview", "POST", { revision: 3, kind: "attendance", replaceManual: true });
+    expect(preview.status).toBe(200);
+    expect(preview.data.entries.find((e: PayrollEntry) => e.userId === 1).days[0]).toMatchObject({ minutes: 600, source: "attendance" });
+    expect(preview.data.entries.find((e: PayrollEntry) => e.userId === 2).days[0].status).toBe("rest");
+    const fileResponse = await fetch(`${origin}/2026-11/template`, { headers: { "X-Permissions": "view_payroll" } });
+    expect(fileResponse.status).toBe(200);
+    const book = new ExcelJS.Workbook(); await book.xlsx.load(Buffer.from(await fileResponse.arrayBuffer()) as never);
+    book.getWorksheet("Employees")!.getCell("D2").value = "600.00";
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(await book.xlsx.writeBuffer())]), "payroll.xlsx");
+    form.append("revision", "3");
+    const imported = await fetch(`${origin}/2026-11/import-preview`, {
+      method: "POST", headers: { "X-Permissions": "manage_payroll", "X-Actor": "1", "Accept-Language": "en" }, body: form,
+    });
+    expect(imported.status).toBe(200);
+    const candidate = await imported.json() as { id: string };
+    expect((await request("")).data.entries[0].food).toBe("500.00");
+    expect((await request("/commit", "POST", { previewId: candidate.id })).data.entries[0].food).toBe("600.00");
+    expect((await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows).toEqual(before.rows);
+  });
+});

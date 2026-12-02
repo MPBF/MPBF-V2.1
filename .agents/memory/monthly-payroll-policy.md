@@ -24,3 +24,13 @@ The user approved a fixed monthly food allowance without automatic proration. Ap
 **Why:** The user explicitly approved the proposed payroll design including these safeguards.
 
 **How to apply:** Show daily detail and import previews, flag incomplete attendance rather than inventing hours, and preserve original attendance records.
+
+Changing a worked day's input source must preserve its trusted scheduled versus
+unscheduled designation; editing money, hours or review notes alone must not
+invent a shortfall deduction for unscheduled attendance.
+
+**Why:** an unchanged spreadsheet round-trip otherwise treated two hours of
+unscheduled work as a scheduled day and introduced six hours of deductions.
+
+**How to apply:** verify calculated deductions and net pay across import/export
+and manual review, not only preservation of visible salary and hour fields.
