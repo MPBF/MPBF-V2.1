@@ -9,7 +9,7 @@ Add an HR tab named «مسير الرواتب الشهري» supporting actual-a
 
 **How to apply:** Keep payroll inputs separate from original attendance records. The earlier restriction against introducing monetary payroll is superseded for this requested feature.
 
-Net salary is basic salary + food allowance + overtime pay − absence deduction. Divide basic salary by 30 to value a day. Eight work hours count as one day; hours above eight are overtime. Calculate each day separately, not by netting hours across the month. Overtime hourly pay is 1.5 times the ordinary hourly rate. Deduct partial-day shortfall hours as well as full-day absence.
+Net salary is basic salary + food allowance + other monthly allowances + overtime pay − absence deduction. Divide basic salary by 30 to value a day. Eight work hours count as one day; hours above eight are overtime. Calculate each day separately, not by netting hours across the month. Overtime hourly pay is 1.5 times the ordinary hourly rate. Deduct partial-day shortfall hours as well as full-day absence.
 
 **Why:** The user explicitly selected a monthly salary, daily calculation, a 30-day divisor, and an overtime multiplier of 1.5.
 
@@ -40,3 +40,17 @@ Payroll approval and locking must be explicit, never automatic. Reopening requir
 **Why:** The user explicitly required protecting approved payroll while keeping financial revisions independent from attendance.
 
 **How to apply:** Do not make saving, importing or attendance synchronization implicitly approve a payroll month; preserve safe recovery of an already committed save without treating recovery as a new edit.
+
+The user approved a separate «رواتب المستخدمين» register for basic salary,
+food allowance and other monthly allowances, linked to new payroll entries.
+These are default suggestions, not live references from saved monthly payroll.
+Allowances are fixed monthly additions; overtime and deduction rates still use
+the basic salary only.
+
+**Why:** The user selected linking salary profiles to new payroll and approved
+leaving existing saved or approved payroll amounts unchanged.
+
+**How to apply:** Use defaults only when initializing a new employee entry.
+Missing other allowance in historical snapshots means zero, never the current
+salary profile amount. Old four-column Excel files must preserve existing
+other allowances rather than clear them or borrow today's defaults.

@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { Worker } from "node:worker_threads";
-import type { PayrollEmployee, PayrollEntry } from "@shared/payroll";
+import type { PayrollEmployee, PayrollEntry, SalaryProfile } from "@shared/payroll";
 import { monthDays, payrollError, validateEntries } from "./payroll-engine";
 
 /** Bound expanded ZIP size before handing an XLSX archive to the parser. */
@@ -67,19 +67,19 @@ async function workbookRows(buffer: Buffer): Promise<Record<string, unknown[][]>
   });
 }
 
-export async function createPayrollTemplate(month: string, employees: PayrollEmployee[], entries: PayrollEntry[]) {
+export async function createPayrollTemplate(month: string, employees: PayrollEmployee[], entries: PayrollEntry[], defaults: Record<string, SalaryProfile> = {}) {
   const book = new ExcelJS.Workbook();
   book.creator = "Modern Plastic Bag Factory";
   const help = book.addWorksheet("Instructions");
   [
     ["مصنع أكياس البلاستيك الحديث | Modern Plastic Bag Factory"],
     ["مسير الرواتب الشهري | Monthly payroll", month],
-    ["Employees: UserId, Name, BasicSalary, FoodAllowance. One row per employee; decimal money, no formulas."],
+    ["Employees: UserId, Name, BasicSalary, FoodAllowance, OtherAllowance. One row per employee; decimal money, no formulas."],
     ["Days: UserId, Date (YYYY-MM-DD), NetHours (HH:mm), Status, Note. One row per employee/date."],
     ["Status: worked / absent / paid_leave / unpaid_leave / rest / pending"],
     ["Pending: blank hours; all non-work statuses: 00:00. Worked: verified net hours excluding breaks."],
-    ["Salary / 30 / 8; overtime above 8 hours per day at 1.5. Food allowance is fixed."],
-    ["الأساسي ÷ 30 ÷ 8؛ الإضافي اليومي × 1.5، وتخصم ساعات النقص. بدل الطعام ثابت."],
+    ["Salary / 30 / 8; overtime above 8 hours per day at 1.5. Food and other allowances are fixed."],
+    ["الأساسي ÷ 30 ÷ 8؛ الإضافي اليومي × 1.5، وتخصم ساعات النقص من الأساسي فقط. بدلا الطعام والبدلات الأخرى ثابتة."],
     ["الموظفون: صف واحد لكل موظف. الأيام: صف لكل تاريخ. الساعات الصافية HH:mm بعد الاستراحة."],
     ["الإجازة المعتمدة تحتاج تحديد paid_leave أو unpaid_leave. pending تعني بحاجة للمراجعة."],
     ["New import overwrites only listed employee/date values after preview and confirmation."],
@@ -87,14 +87,15 @@ export async function createPayrollTemplate(month: string, employees: PayrollEmp
   ].forEach(row => help.addRow(row));
   help.getColumn(1).width = 110;
   const employeeSheet = book.addWorksheet("Employees");
-  employeeSheet.addRow(["UserId", "Name", "BasicSalary", "FoodAllowance"]);
+  employeeSheet.addRow(["UserId", "Name", "BasicSalary", "FoodAllowance", "OtherAllowance"]);
   const daySheet = book.addWorksheet("Days");
   daySheet.addRow(["UserId", "Date", "NetHours", "Status", "Note"]);
   for (const employee of employees) {
-    const entry = entries.find(row => row.userId === employee.id);
-    employeeSheet.addRow([employee.id, employee.nameAr || employee.nameEn || employee.username || employee.id, entry?.salary ?? "0.00", entry?.food ?? "0.00"]);
+    const entry = entries.find(row => row.userId === employee.id) ?? defaults[employee.id];
+    employeeSheet.addRow([employee.id, employee.nameAr || employee.nameEn || employee.username || employee.id,
+      entry?.salary ?? "0.00", entry?.food ?? "0.00", entry?.other ?? "0.00"]);
     for (const date of monthDays(month)) {
-      const day = entry?.days.find(day => day.date === date);
+      const day = entries.find(row => row.userId === employee.id)?.days.find(day => day.date === date);
       const minutes = day?.minutes;
       const hours = minutes == null ? "" : `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
       daySheet.addRow([employee.id, date, hours, day?.status ?? "pending", day?.note ?? ""]);
@@ -109,19 +110,27 @@ export async function createPayrollTemplate(month: string, employees: PayrollEmp
   return Buffer.from(await book.xlsx.writeBuffer());
 }
 
-export async function parsePayrollWorkbook(buffer: Buffer, month: string, allowed: Set<number>, before: PayrollEntry[]) {
+export async function parsePayrollWorkbook(buffer: Buffer, month: string, allowed: Set<number>, before: PayrollEntry[], defaults: Record<string, SalaryProfile> = {}) {
   const rows = await workbookRows(buffer);
   const expectHeader = (name: string, headers: string[]) => {
     if (headers.some((header, i) => rows[name]?.[0]?.[i] !== header)) payrollError(`Invalid ${name} worksheet headers. Download the template.`);
   };
   expectHeader("Employees", ["UserId", "Name", "BasicSalary", "FoodAllowance"]);
+  const allowanceHeader = rows.Employees[0][4];
+  if (allowanceHeader !== undefined && allowanceHeader !== "" && allowanceHeader !== "OtherAllowance") {
+    payrollError("Invalid Employees worksheet headers. Download the template.");
+  }
+  const hasOtherAllowance = allowanceHeader === "OtherAllowance";
   expectHeader("Days", ["UserId", "Date", "NetHours", "Status", "Note"]);
   const imported = new Map<number, PayrollEntry>();
   for (const [i, row] of rows.Employees.slice(1).entries()) {
     const id = Number(row[0]);
     if (!Number.isSafeInteger(id) || id < 1 || !allowed.has(id)) payrollError(`Employees row ${i + 2}: unknown employee ID.`);
     if (imported.has(id)) payrollError(`Employees row ${i + 2}: duplicate employee.`);
-    imported.set(id, { userId: id, salary: String(row[2]), food: String(row[3]), days: [] });
+    const existing = before.find(entry => entry.userId === id);
+    imported.set(id, { userId: id, salary: String(row[2]), food: String(row[3]),
+      other: hasOtherAllowance ? String(row[4] ?? "") : existing ? existing.other ?? "0.00" : defaults[id]?.other ?? "0.00",
+      days: [] });
   }
   if (!imported.size) payrollError("The Employees worksheet is empty.");
   for (const [i, row] of rows.Days.slice(1).entries()) {

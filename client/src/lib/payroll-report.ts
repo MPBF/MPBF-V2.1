@@ -80,6 +80,7 @@ function rowHtml(line: PayrollLine, language: Language) {
   return `<td>${lineName(line.employee, language, line.entry.userId)}</td>
     <td><bdi>${escape(money(line.entry.salary, language))}</bdi></td>
     <td><bdi>${escape(money(line.entry.food, language))}</bdi></td>
+    <td><bdi>${escape(money(line.entry.other ?? "0.00", language))}</bdi></td>
     <td><bdi>${escape(money(line.totals?.overtime, language))}</bdi></td>
     <td><bdi>${escape(money(line.totals?.deduction, language))}</bdi></td>
     <td><bdi>${escape(money(line.totals?.net, language))}</bdi></td>`;
@@ -116,6 +117,7 @@ function grandRow(lines: PayrollLine[], language: Language) {
   const values = [
     totalMoney(lines.map(line => line.entry.salary), language),
     totalMoney(lines.map(line => line.entry.food), language),
+    totalMoney(lines.map(line => line.entry.other ?? "0.00"), language),
     totalMoney(lines.map(line => line.totals?.overtime), language),
     totalMoney(lines.map(line => line.totals?.deduction), language),
     totalMoney(lines.map(line => line.totals?.net), language),
@@ -159,7 +161,7 @@ export function payrollReportHtml(report: PayrollMonth, branding: ReportBranding
   <table class="payroll-table"><colgroup><col style="width:24%">${Array.from({ length: 5 }, () => '<col style="width:15.2%">').join("")}</colgroup>
   <thead><tr>${[
     label(language, "الموظف", "Employee"), label(language, "الراتب", "Salary"),
-    label(language, "الطعام", "Food"), label(language, "الإضافي", "Overtime"),
+    label(language, "الطعام", "Food"), label(language, "بدلات أخرى", "Other allowances"), label(language, "الإضافي", "Overtime"),
     label(language, "الخصومات", "Deductions"), label(language, "الصافي", "Net"),
   ].map(text => `<th>${text}</th>`).join("")}</tr></thead><tbody></tbody><tfoot></tfoot></table>
   <footer class="payroll-footer"><span>${label(language, "تاريخ الإصدار (الرياض)", "Generated (Riyadh)")}: <bdi>${escape(generated)}</bdi></span>
@@ -300,6 +302,7 @@ export function payrollPayslipHtml(slip: PayrollPayslip, branding: ReportBrandin
   const rows = [
     [label(language, "الراتب الأساسي الشهري", "Monthly base salary"), money(slip.entry.salary, language)],
     [label(language, "بدل الطعام الشهري الثابت", "Fixed monthly food allowance"), money(slip.entry.food, language)],
+    [label(language, "بدلات أخرى شهرية", "Other monthly allowances"), money(slip.entry.other ?? "0.00", language)],
     [label(language, "ساعات الإضافي (ساعة:دقيقة)", "Overtime hours (h:mm)"), duration(slip.totals.overtimeMinutes)],
     [label(language, "قيمة الإضافي", "Overtime pay"), money(slip.totals.overtime, language)],
     [label(language, "ساعات الخصم (ساعة:دقيقة)", "Deducted hours (h:mm)"), duration(slip.totals.deductionMinutes)],

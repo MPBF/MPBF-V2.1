@@ -79,7 +79,7 @@ router.get("/:month/payslips/:userId", route(async (req, res) => {
 }));
 router.get("/:month/template", route(async (req, res) => {
   const current = await readPayrollMonth(req.params.month);
-  const workbook = await createPayrollTemplate(current.month, current.employees, current.entries);
+  const workbook = await createPayrollTemplate(current.month, current.employees, current.entries, current.salaryDefaults);
   res.type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   res.set("Content-Disposition", `attachment; filename="payroll-${current.month}.xlsx"`);
   res.send(workbook);
@@ -114,7 +114,7 @@ router.post("/:month/import-preview", write, (req, res, next) => {
   const current = await readPayrollMonth(month);
   assertPayrollEditable(current.status);
   if (base !== current.revision) payrollError("Payroll changed. Reload the month.", 409);
-  const entries = await parsePayrollWorkbook(req.file.buffer, month, new Set(current.employees.map(employee => employee.id)), current.entries);
+  const entries = await parsePayrollWorkbook(req.file.buffer, month, new Set(current.employees.map(employee => employee.id)), current.entries, current.salaryDefaults);
   res.json(await savePreview(month, base, entries, req.user!.id));
 }));
 router.post("/:month/commit", write, route(async (req, res) => {

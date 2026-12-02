@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { jest, describe, test, expect, beforeAll, afterAll } from "@jest/globals";
 import type { Server } from "node:http";
 import express from "express";
@@ -19,6 +20,7 @@ jest.mock("../db", () => {
 });
 import { pool } from "../db";
 import router from "../payroll";
+import salariesRouter from "../salaries";
 
 const month = "2026-11";
 const day = (date: string, minutes: number, status: PayrollEntry["days"][number]["status"] = "worked"): PayrollEntry["days"][number] => ({
@@ -35,6 +37,14 @@ const timeline = (id: number, date: string, start: string, endDate: string, end:
 ];
 
 describe("daily payroll rules", () => {
+  test("other monthly allowance increases net without changing overtime or deductions; old entries mean zero", () => {
+    const old = calculatePayroll(entry(), month);
+    const next = calculatePayroll({ ...entry(), other: "125.25" }, month);
+    expect(next).toEqual({ ...old, net: "2735.25" });
+    expect(calculatePayroll({ ...entry(), other: "0.00" }, month)).toEqual(old);
+    expect(() => validateEntries(month, [{ ...entry(), other: "-1.00" }], new Set([1]))).toThrow();
+    expect(() => validateEntries(month, [{ ...entry(), other: "12.345" }], new Set([1]))).toThrow();
+  });
   test("10h and 6h give overtime30 and deduction20, never monthly netting", () => {
     const result = calculatePayroll(entry(), month);
     expect(result).toMatchObject({ overtime: "30.00", deduction: "20.00", net: "2610.00", pending: 28, ready: false });
@@ -139,6 +149,26 @@ describe("actual attendance extraction", () => {
 
 describe("Excel template and parser", () => {
   const people = [{ id: 1, nameAr: "اختبار", nameEn: "Synthetic", username: "synthetic" }];
+  test("other allowances round-trip and legacy four-column files preserve existing allowances", async () => {
+    const value = { ...fullEntry(), other: "125.25" };
+    value.days[0] = { ...day(`${month}-01`, 120), scheduled: false };
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await createPayrollTemplate(month, people, [value]) as never);
+    expect(book.getWorksheet("Employees")!.getCell("E1").value).toBe("OtherAllowance");
+    let imported = await parsePayrollWorkbook(Buffer.from(await book.xlsx.writeBuffer()), month, new Set([1]), [value]);
+    expect(imported[0].other).toBe("125.25");
+    expect(calculatePayroll(imported[0], month)).toEqual(calculatePayroll(value, month));
+    book.getWorksheet("Employees")!.spliceColumns(5, 1);
+    book.getWorksheet("Employees")!.getCell("D2").value = "300.00";
+    imported = await parsePayrollWorkbook(Buffer.from(await book.xlsx.writeBuffer()), month, new Set([1]), [value]);
+    expect(imported[0].other).toBe("125.25");
+    expect(calculatePayroll(imported[0], month)).toMatchObject({ deduction: "0.00", net: "2825.25" });
+    const legacy = fullEntry();
+    imported = await parsePayrollWorkbook(Buffer.from(await book.xlsx.writeBuffer()), month, new Set([1]), [legacy], {
+      "1": { userId: 1, salary: "9999.00", food: "999.00", other: "500.00", revision: 1, updatedAt: new Date().toISOString() },
+    });
+    expect(imported[0].other).toBe("0.00"); // Old saved payroll never borrows live defaults.
+  });
   test("generated template round-trips exact financial text and daily minutes", async () => {
     const value = fullEntry(); value.days[0] = day(`${month}-01`, 600);
     const buffer = await createPayrollTemplate(month, people, [value]);
@@ -191,9 +221,17 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     });
     return { status: response.status, data: await response.json() };
   };
+  const salaryRequest = async (path = "", body?: unknown, permissions = "manage_payroll", actor = 1) => {
+    const response = await fetch(`${origin}/salaries${path}`, {
+      method: body === undefined ? "GET" : "PUT",
+      headers: { "Content-Type": "application/json", "Accept-Language": "en", "X-Permissions": permissions, "X-Actor": String(actor) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, data: await response.json(), cache: response.headers.get("Cache-Control") };
+  };
   beforeAll(async () => {
     await pool.query(`CREATE TABLE users (id integer PRIMARY KEY, username text, display_name text, display_name_ar text,
-      status text DEFAULT 'active', include_in_attendance boolean DEFAULT true, service_start_date date, created_at timestamp DEFAULT now());
+      status text DEFAULT 'active', include_in_attendance boolean DEFAULT true, is_system_user boolean DEFAULT false, service_start_date date, created_at timestamp DEFAULT now());
       INSERT INTO users (id,username,service_start_date) VALUES (1,'synthetic1','2026-01-01'),(2,'synthetic2','2026-01-01');
       CREATE TABLE shift_definitions (id text PRIMARY KEY,start_time text,end_time text,late_checkout_minutes integer);
       CREATE TABLE user_shift_assignments (id serial,user_id integer,shift_id text,assigned_at timestamptz,unassigned_at timestamptz);
@@ -201,12 +239,15 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       CREATE TABLE attendance_events (id integer,user_id integer,session_id integer,action text,occurred_at timestamptz);
       CREATE TABLE administrative_requests (user_id integer,type text,status text,leave_start_date date,leave_end_date date);
       ${readFileSync("migrations/0029_monthly_payroll.sql", "utf8")}
-      ${readFileSync("migrations/0030_payroll_approval.sql", "utf8")}`);
+      ${readFileSync("migrations/0030_payroll_approval.sql", "utf8")}
+      ${readFileSync("migrations/0031_employee_salaries.sql", "utf8")}`);
     const app = express(); app.use(express.json({ limit: "10mb" }));
     app.use((req, _res, next) => {
+      if (req.get("X-Actor") === "0") { next(); return; }
       req.user = { id: Number(req.get("X-Actor") || 1), permissions: (req.get("X-Permissions") || "").split(",") } as typeof req.user;
       next();
     });
+    app.use("/salaries", salariesRouter);
     app.use(router);
     server = app.listen(0, "127.0.0.1");
     await new Promise<void>(resolve => server.once("listening", resolve));
@@ -415,5 +456,91 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       expect(after.entries[0].food).toBe("888.00");
       expect(after.reviews.at(-1).action).toBe("save");
     }
+  });
+  test("salary register protects financial reads/writes and rejects invalid money or system accounts", async () => {
+    const input = { revision: 0, requestId: randomUUID(), salary: "2400.00", food: "200.00", other: "125.25" };
+    expect((await salaryRequest("", undefined, "manage_payroll", 0)).status).toBe(401);
+    for (const permission of ["", "manage_hr", "manage_attendance", "reopen_payroll"]) {
+      expect((await salaryRequest("", undefined, permission)).status).toBe(403);
+      expect((await salaryRequest("/1", input, permission)).status).toBe(403);
+    }
+    for (const permission of ["view_payroll", "manage_payroll", "admin"]) {
+      const response = await salaryRequest("", undefined, permission);
+      expect(response.status).toBe(200);
+      expect(response.cache).toBe("private, no-store");
+    }
+    expect((await salaryRequest("/1", input, "view_payroll")).status).toBe(403);
+    for (const values of [
+      { salary: "0.00" }, { salary: "abc" }, { salary: "-1" }, { food: "-1" },
+      { other: "3.141" }, { other: "1e3" }, { other: "1000000000" }, { revision: -1 }, { total: "99999" },
+    ]) expect((await salaryRequest("/1", { ...input, ...values })).status).toBe(400);
+    await pool.query("INSERT INTO users(id,username,is_system_user,status,include_in_attendance) VALUES(3,'synthetic-system',true,'active',false),(4,'synthetic-old',false,'inactive',false),(5,'synthetic-exempt',false,'active',false)");
+    expect((await salaryRequest("/3", input)).status).toBe(404);
+    expect((await salaryRequest("/4", input)).status).toBe(404);
+    expect((await salaryRequest("/9999", input)).status).toBe(404);
+    expect((await salaryRequest("")).data.employees.map((e: { id: number }) => e.id)).toEqual([1, 2, 5]);
+    expect((await pool.query("SELECT count(*)::int AS count FROM employee_salaries")).rows[0].count).toBe(0);
+  });
+  test("salary saves persist exactly, recover lost replies once, and reject stale concurrent edits", async () => {
+    const before = (await request("")).data;
+    const originalAttendance = (await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows;
+    const input = { revision: 0, requestId: randomUUID(), salary: "2400", food: "200.0", other: "125.25" };
+    const first = await salaryRequest("/1", input);
+    expect(first.status).toBe(200);
+    expect(first.data.profile).toMatchObject({ userId: 1, revision: 1, salary: "2400.00", food: "200.00", other: "125.25" });
+    expect((await salaryRequest("/1", input)).data).toEqual(first.data);
+    expect((await salaryRequest("/1", input, "manage_payroll", 2)).status).toBe(409);
+    expect((await salaryRequest("/1", { ...input, other: "0.00" })).status).toBe(409);
+    const results = await Promise.all(["150.00", "175.00"].map(other =>
+      salaryRequest("/1", { ...input, revision: 1, requestId: randomUUID(), salary: "3000.00", other })));
+    expect(results.map(result => result.status).sort()).toEqual([200, 409]);
+    expect((await salaryRequest("/1", input)).status).toBe(409);
+    const row = (await salaryRequest("", undefined, "view_payroll")).data.employees.find((e: { id: number }) => e.id === 1);
+    expect(row.profile).toMatchObject({ salary: "3000.00", revision: 2 });
+    const after = (await request("")).data;
+    expect(after.entries).toEqual(before.entries);
+    expect(after.totals).toEqual(before.totals);
+    expect(after.revision).toBe(before.revision);
+    expect(after.reviews).toEqual(before.reviews);
+    expect((await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows).toEqual(originalAttendance);
+  });
+  test("defaults initialize new attendance/manual/template entries, never overwrite saved or locked amounts", async () => {
+    const headers = { "Content-Type": "application/json", "X-Permissions": "manage_payroll", "X-Actor": "1", "Accept-Language": "en" };
+    const readFuture = async (month: string) => (await fetch(`${origin}/${month}`, { headers })).json();
+    const previewFuture = async (month: string, revision: number) => {
+      const response = await fetch(`${origin}/${month}/preview`, { method: "POST", headers, body: JSON.stringify({ revision, kind: "attendance" }) });
+      expect(response.status).toBe(200); return response.json();
+    };
+    const getTemplate = async (month: string) => {
+      const response = await fetch(`${origin}/${month}/template`, { headers });
+      expect(response.status).toBe(200);
+      const book = new ExcelJS.Workbook(); await book.xlsx.load(Buffer.from(await response.arrayBuffer()) as never);
+      return book.getWorksheet("Employees")!;
+    };
+    const profile = (await salaryRequest("")).data.employees.find((e: { id: number }) => e.id === 1).profile;
+    expect((await readFuture("2026-12")).entries).toEqual([]);
+    expect((await readFuture("2026-12")).salaryDefaults["1"]).toEqual(profile);
+    const template = await getTemplate("2026-12");
+    expect(template.getCell("C2").value).toBe("3000.00");
+    expect(template.getCell("E2").value).toBe(profile.other);
+    const candidate = await previewFuture("2026-12", 0);
+    expect(candidate.entries.find((e: PayrollEntry) => e.userId === 1)).toMatchObject({ salary: "3000.00", food: "200.00", other: profile.other });
+    const response = await fetch(`${origin}/2026-12/commit`, { method: "POST", headers, body: JSON.stringify({ previewId: candidate.id }) });
+    expect(response.status).toBe(200);
+    const saved = await response.json();
+    expect((await salaryRequest("/1", { revision: 2, requestId: randomUUID(), salary: "4000.00", food: "300.00", other: "250.00" })).status).toBe(200);
+    expect((await readFuture("2026-12")).entries).toEqual(saved.entries);
+    const refreshed = await previewFuture("2026-12", saved.revision);
+    expect(refreshed.entries.find((e: PayrollEntry) => e.userId === 1)).toMatchObject({ salary: "3000.00", food: "200.00", other: profile.other });
+    expect((await getTemplate("2026-12")).getCell("C2").value).toBe("3000.00");
+    expect((await getTemplate("2026-12")).getCell("E2").value).toBe(profile.other);
+    expect((await previewFuture("2027-01", 0)).entries.find((e: PayrollEntry) => e.userId === 1)).toMatchObject({ salary: "4000.00", food: "300.00", other: "250.00" });
+    const before = (await request("")).data;
+    if (before.status === "draft") expect((await request("/approve", "POST", { revision: before.revision })).status).toBe(200);
+    const locked = (await request("")).data;
+    expect((await salaryRequest("/1", { revision: 3, requestId: randomUUID(), salary: "5000.00", food: "300.00", other: "350.00" })).status).toBe(200);
+    expect((await request("")).data).toMatchObject({ status: "approved", revision: locked.revision, entries: locked.entries, totals: locked.totals });
+    expect((await salaryRequest("/5", { revision: 0, requestId: randomUUID(), salary: "1000.00", food: "0.00", other: "0.00" })).status).toBe(200);
+    expect((await readFuture("2027-01")).employees.some((e: { id: number }) => e.id === 5)).toBe(true);
   });
 });

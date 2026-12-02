@@ -183,6 +183,17 @@ export const attendance_events = pgTable(
   ],
 );
 
+export const employee_salaries = pgTable("employee_salaries", {
+  user_id: integer("user_id").primaryKey().references(() => users.id),
+  salary: decimal("salary", { precision: 11, scale: 2 }).notNull(),
+  food: decimal("food", { precision: 11, scale: 2 }).notNull().default("0.00"),
+  other: decimal("other", { precision: 11, scale: 2 }).notNull().default("0.00"),
+  revision: integer("revision").notNull().default(1),
+  last_request_id: varchar("last_request_id", { length: 36 }).notNull(),
+  updated_by: integer("updated_by").notNull().references(() => users.id),
+  updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const payroll_months = pgTable("payroll_months", {
   month: varchar("month", { length: 7 }).primaryKey(),
   revision: integer("revision").notNull().default(0),

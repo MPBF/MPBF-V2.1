@@ -1,6 +1,6 @@
 import i18n, { intlLocale, localizedName, translate } from "../i18n";
 import { hrApi as api } from "../lib/hr-api";
-import { Check, ClipboardList, Clock3, Edit3, FileSpreadsheet, LocateFixed, MapPin, Plus, Search, ShieldAlert, Trash2, UserRoundCheck, UsersRound, X } from "lucide-react";
+import { Check, ClipboardList, Clock3, Edit3, FileSpreadsheet, LocateFixed, MapPin, Plus, Search, ShieldAlert, Trash2, UserRoundCheck, UsersRound, X, WalletCards } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useAccessibleDialog } from "../lib/use-accessible-dialog";
 
@@ -9,6 +9,7 @@ import SelfServiceAdmin from "./SelfServiceAdmin";
 import PageHero from "../components/PageHero";
 import "./human-resources.css";
 const MonthlyPayroll = lazy(() => import("./MonthlyPayroll"));
+const UserSalaries = lazy(() => import("./UserSalaries"));
 
 type Shift = {
   id: string; name_ar: string; name_en: string | null; start_time: string; end_time: string;
@@ -52,9 +53,10 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [tab, setTab] = useState<"shifts" | "audit" | "report" | "violations" | "requests" | "payroll">(canManageHr ? "shifts" : "payroll");
+  const [tab, setTab] = useState<"shifts" | "audit" | "report" | "violations" | "requests" | "payroll" | "salaries">(canManageHr ? "shifts" : "payroll");
   const [refreshToken, setRefreshToken] = useState(0);
   const [payrollDirty, setPayrollDirty] = useState(false);
+  const [salaryDirty, setSalaryDirty] = useState(false);
   const geoRequest = useRef(0);
   useEffect(() => () => { geoRequest.current++; }, []);
   const closeShift = () => {
@@ -74,8 +76,9 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
   }, [canManageHr]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    if (!canManageHr) setTab("payroll");
+    if (!canManageHr && tab !== "payroll" && tab !== "salaries") setTab("payroll");
     else if (!canViewPayroll && tab === "payroll") setTab("shifts");
+    else if (!canViewPayroll && tab === "salaries") setTab("shifts");
   }, [canManageHr, canViewPayroll, tab]);
 
   const visibleUsers = useMemo(() => {
@@ -155,8 +158,8 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
     <PageHero kicker={translate("الموارد البشرية · التشغيل")} title={translate("الموارد البشرية")} description="إدارة الورديات والحضور والتقارير والمخالفات من مركز واحد." onRefresh={() => { void load(); setRefreshToken((token) => token + 1); }} refreshing={loading || !!busy} />
     <div className="hr-tabs" role="tablist" aria-label={translate("الموارد البشرية")} onClickCapture={event => {
       const button = event.target instanceof Element ? event.target.closest("button") : null;
-      if (tab === "payroll" && payrollDirty && button?.id !== "hr-tab-payroll" &&
-        !window.confirm(i18n.language === "en" ? "Discard the unsaved payroll draft or preview?" : "تجاهل مسودة أو معاينة المسير غير المحفوظة؟")) {
+      if ((payrollDirty || salaryDirty) && button?.id !== `hr-tab-${tab}` &&
+        !window.confirm(i18n.language === "en" ? "Discard unsaved payroll or salary changes?" : "تجاهل تغييرات الرواتب غير المحفوظة؟")) {
         event.preventDefault(); event.stopPropagation();
       }
     }}>
@@ -168,6 +171,7 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
       {canReviewRequests && <button id="hr-tab-requests" aria-controls="hr-panel-requests" className={tab === "requests" ? "active" : ""} role="tab" aria-selected={tab === "requests"} onClick={() => setTab("requests")}><ClipboardList size={17} />{" "}{translate("الطلبات الإدارية")}</button>}
       </>}
       {canViewPayroll && <button id="hr-tab-payroll" aria-controls="hr-panel-payroll" className={tab === "payroll" ? "active" : ""} role="tab" aria-selected={tab === "payroll"} onClick={() => setTab("payroll")}><FileSpreadsheet size={17} />{" "}{i18n.language === "en" ? "Monthly payroll" : "مسير الرواتب الشهري"}</button>}
+      {canViewPayroll && <button id="hr-tab-salaries" aria-controls="hr-panel-salaries" className={tab === "salaries" ? "active" : ""} role="tab" aria-selected={tab === "salaries"} onClick={() => setTab("salaries")}><WalletCards size={17} />{" "}{i18n.language === "en" ? "Employee salaries" : "رواتب المستخدمين"}</button>}
     </div>
     {error && <div className="hr-alert error" role="alert">{error}</div>}{notice && <div className="hr-alert success" role="status"><Check size={16} />{notice}</div>}
 
@@ -194,7 +198,8 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
 
     {tab === "requests" && canReviewRequests && <SelfServiceAdmin mode="requests" refreshToken={refreshToken} />}
     {tab === "payroll" && canViewPayroll && <Suspense fallback={<p role="status">{i18n.language === "en" ? "Loading payroll…" : "جارٍ تحميل المسير…"}</p>}><MonthlyPayroll canManage={canManagePayroll} refreshToken={refreshToken} onDirtyChange={setPayrollDirty} /></Suspense>}
-    {canManageHr && tab !== "shifts" && tab !== "requests" && tab !== "payroll" && <HumanResourcesOperations tab={tab} employees={data.users} refreshToken={refreshToken} />}
+    {tab === "salaries" && canViewPayroll && <Suspense fallback={<p role="status">{i18n.language === "en" ? "Loading salary register…" : "جارٍ تحميل سجل الرواتب…"}</p>}><UserSalaries canManage={canManagePayroll} refreshToken={refreshToken} onDirtyChange={setSalaryDirty} /></Suspense>}
+    {canManageHr && tab !== "shifts" && tab !== "requests" && tab !== "payroll" && tab !== "salaries" && <HumanResourcesOperations tab={tab} employees={data.users} refreshToken={refreshToken} />}
     </div>
 
     {draft && <div className="hr-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && closeShift()}><form ref={shiftDialog} className="hr-modal" role="dialog" aria-modal="true" aria-labelledby="shift-dialog-title" tabIndex={-1} onSubmit={saveShift}><header><div><span>SHIFT DEFINITION</span><h3 id="shift-dialog-title">{editingId ? translate("تعديل الوردية") : translate("إضافة وردية")}</h3></div><button type="button" disabled={busy === "shift"} onClick={closeShift} aria-label={translate("إغلاق")}><X /></button></header><div className="hr-form-grid">

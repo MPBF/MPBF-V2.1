@@ -62,7 +62,7 @@ export function attendancePayroll(
       conflictingDays.add(spans[i].date); conflictingDays.add(spans[j].date);
     }
     return {
-      userId: employee.id, salary: old?.salary ?? "0.00", food: old?.food ?? "0.00",
+      userId: employee.id, salary: old?.salary ?? "0.00", food: old?.food ?? "0.00", other: old?.other ?? "0.00",
       days: dates.map(date => {
         const hired = employee.serviceStart || (employee.createdAt ? localDay(employee.createdAt) : null);
         if (hired && date < hired) return emptyDay(date, "rest", "Before employment");

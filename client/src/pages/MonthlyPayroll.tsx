@@ -20,7 +20,7 @@ const monthDays = (month: string) => {
   return new Date(year, mm, 0).getDate();
 };
 const dateFor = (month: string, day: number) => `${month}-${String(day).padStart(2, "0")}`;
-const zeroEntry = (userId: number): PayrollEntry => ({ userId, salary: "0", food: "0", days: [] });
+const zeroEntry = (userId: number): PayrollEntry => ({ userId, salary: "0", food: "0", other: "0", days: [] });
 const cloneEntries = (entries: PayrollEntry[]) => entries.map((entry) => ({ ...entry, days: entry.days.map((day) => ({ ...day })) }));
 const isArLanguage = () => (i18n.language || "en").toLowerCase().startsWith("ar");
 const textForCurrentLanguage = (arabic: string, english: string) => isArLanguage() ? arabic : english;
@@ -170,7 +170,13 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     setDraft((current) => {
       const list = current || cloneEntries(data?.entries || []);
       const index = list.findIndex((entry) => entry.userId === userId);
-      if (index < 0) return [...list, update(zeroEntry(userId))];
+      if (index < 0) {
+        const profile = data?.salaryDefaults?.[String(userId)];
+        const fresh: PayrollEntry = profile
+          ? { userId, salary: profile.salary, food: profile.food, other: profile.other, days: [] }
+          : zeroEntry(userId);
+        return [...list, update(fresh)];
+      }
       return list.map((entry, itemIndex) => itemIndex === index ? update(entry) : entry);
     });
     setPreview(null); setError("");
@@ -336,7 +342,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     try { parsed = JSON.parse(raw); } catch { return raw || "—"; }
     const labels: Record<string, string> = {
       userId: tx("معرّف الموظف", "Employee ID"), salary: tx("الراتب الأساسي", "Base salary"),
-      food: tx("بدل الطعام", "Food allowance"), days: tx("الأيام", "Days"),
+      food: tx("بدل الطعام", "Food allowance"), other: tx("البدل الشهري الآخر", "Other monthly allowance"), days: tx("الأيام", "Days"),
       date: tx("التاريخ", "Date"), status: tx("الحالة", "Status"),
       minutes: tx("الدقائق", "Minutes"), source: tx("المصدر", "Source"),
       note: tx("الملاحظة", "Note"),
@@ -358,7 +364,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           .join("\n");
       }
       if (value === null || value === undefined || value === "") return "—";
-      if (key === "salary" || key === "food") return money(String(value));
+      if (key === "salary" || key === "food" || key === "other") return money(String(value));
       if (typeof value === "boolean") return value ? tx("نعم", "Yes") : tx("لا", "No");
       return String(value);
     };
@@ -447,7 +453,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       <span>{tx("اليوم = الأساسي ÷ 30", "Day = base ÷ 30")}</span>
       <span>{tx("الساعة = الأساسي ÷ 240", "Hour = base ÷ 240")}</span>
       <span>{tx("الإضافي × 1.5 بعد 8 ساعات", "Overtime × 1.5 after 8h")}</span>
-      <span>{tx("بدل الطعام ثابت · قيد المراجعة ليس نهائيًا", "Food allowance is fixed · pending is not final")}</span>
+      <span>{tx("البدلات الشهرية ثابتة · قيد المراجعة ليس نهائيًا", "Monthly allowances are fixed · pending is not final")}</span>
     </div>
     {error && <div className="mp-alert error" role="alert">{error}</div>}
     {notice && <div className="mp-alert success" role="status">{notice}</div>}
@@ -473,6 +479,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
         <div className="mp-total-strip">
           <div className="mp-total"><span>{tx("إجمالي الأساسي", "Base salary total")}</span><strong className="mp-money">{money(entries.reduce((sum, entry) => sum + Number(entry.salary || 0), 0))}</strong></div>
           <div className="mp-total"><span>{tx("إجمالي بدل الطعام", "Food allowance total")}</span><strong className="mp-money">{money(entries.reduce((sum, entry) => sum + Number(entry.food || 0), 0))}</strong></div>
+          <div className="mp-total"><span>{tx("إجمالي البدلات الأخرى", "Other allowances total")}</span><strong className="mp-money">{money(entries.reduce((sum, entry) => sum + Number(entry.other || 0), 0))}</strong></div>
           <div className="mp-total"><span>{tx("إجمالي الإضافي · د", "Overtime total · min")}</span><strong>{needsRecalc ? "—" : formatMinutes(totals.overtimeMinutes)}</strong></div>
           <div className="mp-total"><span>{tx("قيمة الإضافي", "Overtime value")}</span><strong className="mp-money">{needsRecalc ? "—" : money(totals.overtime)}</strong></div>
           <div className="mp-total"><span>{tx("إجمالي الخصم · د", "Deduction total · min")}</span><strong>{needsRecalc ? "—" : formatMinutes(totals.deductionMinutes)}</strong></div>
@@ -483,7 +490,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
         <div className="mp-table-scroll" role="region" aria-label={tx("جدول الرواتب — يمكن تمريره أفقيًا", "Payroll table — scroll horizontally")} tabIndex={0}>
           <table className="mp-table">
             <thead><tr>
-              <th scope="col">{tx("الموظف", "Employee")}</th><th scope="col">{tx("الأساسي", "Base")}</th><th scope="col">{tx("بدل الطعام", "Food")}</th>
+              <th scope="col">{tx("الموظف", "Employee")}</th><th scope="col">{tx("الأساسي", "Base")}</th><th scope="col">{tx("بدل الطعام", "Food")}</th><th scope="col">{tx("بدلات أخرى", "Other allowance")}</th>
               <th scope="col">{tx("الإضافي · د", "Overtime · min")}</th><th scope="col">{tx("قيمة الإضافي", "Overtime value")}</th>
               <th scope="col">{tx("الخصم · د", "Deduction · min")}</th><th scope="col">{tx("قيمة الخصم", "Deduction value")}</th>
               <th scope="col">{tx("الصافي", "Net")}</th><th scope="col">{tx("الجاهزية", "Readiness")}</th><th scope="col">{tx("التفاصيل", "Details")}</th>
@@ -494,7 +501,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
               const ready = !needsRecalc && !!entryTotals?.ready;
               return <tr key={entry.userId}>
                 <td><span className="mp-name">{employeeName(person)}</span><small className="mp-sub">ID {number.format(entry.userId)}</small></td>
-                <td className="mp-money">{money(entry.salary)}</td><td className="mp-money">{money(entry.food)}</td>
+                <td className="mp-money">{money(entry.salary)}</td><td className="mp-money">{money(entry.food)}</td><td className="mp-money">{money(entry.other || "0")}</td>
                 <td>{needsRecalc ? "—" : formatMinutes(entryTotals?.overtimeMinutes || 0)}</td><td className="mp-money">{needsRecalc ? "—" : money(entryTotals?.overtime)}</td>
                 <td>{needsRecalc ? "—" : formatMinutes(entryTotals?.deductionMinutes || 0)}</td><td className="mp-money">{needsRecalc ? "—" : money(entryTotals?.deduction)}</td><td className="mp-money"><strong>{needsRecalc ? "—" : money(entryTotals?.net)}</strong></td>
                 <td><span className={`mp-ready ${ready ? "yes" : "no"}`}>{needsRecalc ? tx("تحتاج معاينة", "Preview needed") : ready ? tx("جاهز", "Ready") : `${number.format(entryTotals?.pending || 0)} ${tx("معلّق", "pending")}`}</span></td>
@@ -558,6 +565,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
         <div className="mp-employee-fields">
           <label className="mp-field">{tx("الراتب الأساسي الشهري", "Monthly base salary")}<input aria-label={tx("الراتب الأساسي الشهري", "Monthly base salary")} type="number" min="0" step="0.01" disabled={!canManage} value={selectedEntry.salary} onChange={(event) => updateEntry(selectedId!, (entry) => ({ ...entry, salary: event.target.value }))} /></label>
           <label className="mp-field">{tx("بدل الطعام الشهري الثابت", "Fixed monthly food allowance")}<input aria-label={tx("بدل الطعام الشهري الثابت", "Fixed monthly food allowance")} type="number" min="0" step="0.01" disabled={!canManage} value={selectedEntry.food} onChange={(event) => updateEntry(selectedId!, (entry) => ({ ...entry, food: event.target.value }))} /></label>
+          <label className="mp-field">{tx("البدل الشهري الآخر الثابت", "Fixed other monthly allowance")}<input aria-label={tx("البدل الشهري الآخر الثابت", "Fixed other monthly allowance")} type="number" min="0" step="0.01" disabled={!canManage} value={selectedEntry.other ?? "0"} onChange={(event) => updateEntry(selectedId!, (entry) => ({ ...entry, other: event.target.value }))} /></label>
         </div>
         <div className="mp-section-head" style={{ paddingInline: 0, borderTop: "1px solid var(--mp-line)" }}>
           <div><h3>{tx("أيام الشهر", "Daily entries")}</h3><p>{tx("أدخل وقتًا بصيغة س:د أو عدد الدقائق. الأيام الناقصة تظهر قيد المراجعة ولا تُعامل كصفر.", "Enter HH:mm or minutes. Missing days remain pending and are never treated as confirmed zero.")}</p></div>

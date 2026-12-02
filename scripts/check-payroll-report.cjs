@@ -24,7 +24,7 @@ const path = require("node:path");
     const size = info.match(/Page size:\s+([\d.]+) x ([\d.]+)/);
     assert.ok(Math.abs(+size[1] - 595.28) < 1 && Math.abs(+size[2] - 841.89) < 1, "downloaded payslip A4 portrait");
     const text = execFileSync("pdftotext", ["-layout", filename, "-"], { encoding: "utf8" }).replace(/[\u200e\u200f\u202a-\u202e]/g, "").normalize("NFKC");
-    assert.ok(text.includes("Modern Plastic Bag Factory") && text.includes("Employee 001") && text.includes("2,610.02 SAR"), "payslip names and amounts are searchable");
+    assert.ok(text.includes("Modern Plastic Bag Factory") && text.includes("Employee 001") && text.includes("2,735.27 SAR") && text.includes("125.25 SAR"), "payslip names and all allowances are searchable");
     if (language === "ar") assert.ok(text.includes("الموظف التجريبي"), "payslip Arabic name is copyable");
     assert.equal(text.includes(language === "en" ? "PRELIMINARY" : "قسيمة أولية"), preliminary);
     assert.ok(!text.includes("Employee 002") && !text.includes("PRIVATE_NOTE_MUST_NOT_EXPORT"), "payslip excludes colleagues and private notes");
@@ -37,7 +37,7 @@ const path = require("node:path");
     try {
       const content = await (await parsed.getPage(1)).getTextContent();
       const copied = content.items.map(item => item.str || "").join(" ").normalize("NFKC");
-      assert.ok(copied.includes("Employee 001") && copied.includes("2,610.02 SAR"), "PDF.js copies payslip names and amounts");
+      assert.ok(copied.includes("Employee 001") && copied.includes("2,735.27 SAR") && copied.includes("125.25 SAR"), "PDF.js copies payslip names and all allowances");
       if (language === "ar") assert.ok(copied.includes("الموظف التجريبي"), "PDF.js searches Arabic payslip");
     } finally { await parsed.destroy(); }
   };
@@ -56,9 +56,9 @@ const path = require("node:path");
       window.fixture=(count,pending=false)=>({month:'2026-11',revision:3,status:'draft',canReopen:false,reviews:[],
         employees:Array.from({length:count},(_,i)=>({id:i+1,nameAr:'الموظف التجريبي '+(i+1),
           nameEn:'Employee '+String(i+1).padStart(3,'0')+(i===0?' long employee name for wrapping boundaries':''),username:'worker'})),
-        entries:Array.from({length:count},(_,i)=>({userId:i+1,salary:'2400.01',food:'200.00',
+        entries:Array.from({length:count},(_,i)=>({userId:i+1,salary:'2400.01',food:'200.00',other:'125.25',
           days:Array.from({length:30},(_,d)=>({date:'2026-11-'+String(d+1).padStart(2,'0'),status:pending&&d===0?'pending':'rest',minutes:pending&&d===0?null:0,source:'manual',note:'PRIVATE_NOTE_MUST_NOT_EXPORT'}))})),
-        totals:Object.fromEntries(Array.from({length:count},(_,i)=>[i+1,{overtimeMinutes:120,deductionMinutes:120,overtime:'30.01',deduction:'20.00',net:'2610.02',pending:pending?1:0,ready:!pending}]))});
+        totals:Object.fromEntries(Array.from({length:count},(_,i)=>[i+1,{overtimeMinutes:120,deductionMinutes:120,overtime:'30.01',deduction:'20.00',net:'2735.27',pending:pending?1:0,ready:!pending}]))});
       window.saved=fixture(2);window.requests=[];window.failReport=false;
       window.slip=(pending=false)=>{const p=fixture(2,pending);return {month:p.month,revision:p.revision,status:p.status,employee:p.employees[0],entry:p.entries[0],totals:p.totals[1]}};
       const nativeFetch=window.fetch.bind(window);
@@ -149,7 +149,7 @@ const path = require("node:path");
           prepared.dispose();return{pages,html};
         })()`);
         assert.equal(result.pages.reduce((sum, page) => sum + page.rows, 0), count);
-        assert.ok(result.pages.every(page => page.rows > 0 && page.fits && page.logo && page.headers === 6), "rows/headers/footers fit");
+        assert.ok(result.pages.every(page => page.rows > 0 && page.fits && page.logo && page.headers === 7), "rows/headers/footers fit");
         // Actual browser PDFs at EVERY measured boundary, not just continuous print CSS.
         const tree = await send("Page.getFrameTree", {}, printSession);
         await send("Page.setDocumentContent", { frameId: tree.frameTree.frame.id, html: "<!doctype html>" + result.html }, printSession);
@@ -169,7 +169,7 @@ const path = require("node:path");
         }
         const all = texts.join("\n").replace(/[\u200e\u200f\u202a-\u202e]/g, "");
         for (let i = 1; i <= count; i++) assert.equal((all.match(new RegExp("Employee " + String(i).padStart(3, "0"), "g")) || []).length, 1, "each employee printed once");
-        assert.ok(all.includes((2610.02 * count).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })), "exact grand net");
+        assert.ok(all.includes((2735.27 * count).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })), "exact grand net including other allowances");
         // Exercise the actual download implementation, not just browser printing.
         await evaluate(`report.downloadPayrollPdf(fixture(${count},true),lang)`);
         const downloaded = path.join(output, `${language === "en" ? "payroll" : "مسير-الرواتب"}-2026-11-r3.pdf`);
@@ -193,11 +193,11 @@ const path = require("node:path");
           const text = extractedPages[pageIndex];
           assert.ok(text.includes("Modern Plastic Bag Factory"), "download repeats searchable factory name");
           assert.ok(text.includes(language === "en" ? "PRELIMINARY" : "أولي"), "download repeats searchable nonfinal warning");
-          assert.ok(text.includes("2,400.01") && text.includes("2,610.02"), "money digits remain ordered");
+          assert.ok(text.includes("2,400.01") && text.includes("2,735.27") && text.includes("125.25"), "money digits and allowance remain ordered");
           assert.equal((text.match(/Employee \d{3}/g) || []).length, result.pages[pageIndex].rows, "same complete rows on each downloaded page");
         }
         for (let i = 1; i <= count; i++) assert.equal((extracted.match(new RegExp("Employee " + String(i).padStart(3, "0"), "g")) || []).length, 1, "each employee downloadable and searchable once");
-        assert.ok(extracted.includes((2610.02 * count).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })), "exact downloaded grand net");
+        assert.ok(extracted.includes((2735.27 * count).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })), "exact downloaded grand net including other allowances");
         if (language === "ar") assert.ok(extracted.includes("الموظف التجريبي"), "logical Arabic name is copyable");
         // Firefox/PDF.js consumes the glyph Unicode map, while Poppler also
         // consumes ActualText. Verify both paths rather than trusting one reader.
@@ -206,7 +206,7 @@ const path = require("node:path");
           for (let pageNumber = 1; pageNumber <= parsedPdf.numPages; pageNumber++) {
             const content = await (await parsedPdf.getPage(pageNumber)).getTextContent();
             const copied = content.items.map(item => item.str || "").join(" ").normalize("NFKC");
-            assert.ok(copied.includes("Modern Plastic Bag Factory") && copied.includes("2,610.02 SAR"), "PDF.js can copy factory and amounts");
+            assert.ok(copied.includes("Modern Plastic Bag Factory") && copied.includes("2,735.27 SAR") && copied.includes("125.25 SAR"), "PDF.js can copy factory and allowance amounts");
             if (language === "ar") assert.ok(copied.includes("الموظف التجريبي"), "PDF.js can search normalized Arabic glyph text");
           }
         } finally { await parsedPdf.destroy(); }
@@ -260,7 +260,7 @@ const path = require("node:path");
       assert.equal(payslip.images, 1, "employee text cannot inject HTML");
       assert.equal(payslip.rejects, 2);
       assert.ok(!payslip.text.includes("Employee 002"), "no colleague");
-      assert.ok(payslip.text.includes("2,610.02") && payslip.text.includes("2:00"));
+      assert.ok(payslip.text.includes("2,735.27") && payslip.text.includes("125.25") && payslip.text.includes("2:00"));
       assert.ok(payslip.text.includes(language === "en" ? "PRELIMINARY" : "قسيمة أولية"));
       assert.ok(payslip.approved.includes(language === "en" ? "Payroll approved / locked" : "المسير معتمد / مقفل"));
       const slipTree = await send("Page.getFrameTree", {}, printSession);

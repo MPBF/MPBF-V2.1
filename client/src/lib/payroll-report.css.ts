@@ -72,7 +72,8 @@ body[dir="ltr"] { direction: ltr; text-align: left; }
 .payroll-table th:nth-child(3), .payroll-table td:nth-child(3),
 .payroll-table th:nth-child(4), .payroll-table td:nth-child(4),
 .payroll-table th:nth-child(5), .payroll-table td:nth-child(5),
-.payroll-table th:nth-child(6), .payroll-table td:nth-child(6) { width: 15.2%; }
+.payroll-table th:nth-child(6), .payroll-table td:nth-child(6),
+.payroll-table th:nth-child(7), .payroll-table td:nth-child(7) { width: 12.66%; }
 .payroll-table td { text-align: start; }
 .payroll-table td:nth-child(n + 2) { text-align: center; font-variant-numeric: tabular-nums; }
 .payroll-table tbody tr, .payroll-table tfoot tr { break-inside: avoid; page-break-inside: avoid; }

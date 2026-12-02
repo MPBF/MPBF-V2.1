@@ -12,6 +12,8 @@ export type PayrollEntry = {
   userId: number;
   salary: string;
   food: string;
+  /** Older saved snapshots predate this allowance and mean zero, never a live default. */
+  other?: string;
   days: PayrollDay[];
 };
 export type PayrollTotals = {
@@ -29,6 +31,16 @@ export type PayrollEmployee = {
   nameEn: string | null;
   username: string | null;
 };
+export type SalaryProfile = {
+  userId: number;
+  salary: string;
+  food: string;
+  other: string;
+  revision: number;
+  updatedAt: string;
+};
+export type EmployeeSalary = PayrollEmployee & { active: boolean; profile: SalaryProfile | null };
+export type SalaryRegister = { employees: EmployeeSalary[] };
 export type PayrollMonth = {
   month: string;
   revision: number;
@@ -36,6 +48,8 @@ export type PayrollMonth = {
   canReopen: boolean;
   reviews: PayrollReview[];
   employees: PayrollEmployee[];
+  /** Suggestions for new entries only. Saved entries always own their amounts. */
+  salaryDefaults?: Record<string, SalaryProfile>;
   entries: PayrollEntry[];
   totals: Record<string, PayrollTotals>;
 };
