@@ -6,7 +6,7 @@ build outputs. Their reviewed sources live alongside them:
 - `deepmerge-safe`: deepmerge's merge contract with safe own-data-property writes
   fixing GHSA-gcqx-w48m-w2h4, for which upstream has no patched release.
 - `minimatch-legacy`: a callable CommonJS API adapter delegating all parsing to
-  patched minimatch 11.0.4. This lets older ESLint, glob, and archive consumers
+  patched minimatch 11.0.10. This lets older ESLint, glob, and archive consumers
   retain their API without retaining the vulnerable minimatch implementations.
 
 Root direct file dependencies anchor the replacements; overrides reuse those

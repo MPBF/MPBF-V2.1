@@ -1,6 +1,7 @@
 # Legacy minimatch API adapter
 
-Minimatch 11.0.4 fixes GHSA-g3hv-75wg-m249, but old ESLint plugins,
+Minimatch 11.0.10 includes the wildcard compilation, escaping, and cache
+exhaustion security fixes, but old ESLint plugins,
 glob 7, and test-exclude expect a callable CommonJS export. This adapter
 delegates all matching and parsing to the patched upstream implementation and
 preserves its helpers, `Minimatch`, `GLOBSTAR`, and callable `defaults()`.
