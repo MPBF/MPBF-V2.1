@@ -10,7 +10,8 @@ export function monthDays(month: string): string[] {
   return Array.from({ length: new Date(Date.UTC(year, part, 0)).getUTCDate() },
     (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`);
 }
-const money = z.string().regex(/^(0|[1-9]\d{0,8})(\.\d{1,2})?$/);
+export const payrollMoneySchema = z.string().regex(/^(0|[1-9]\d{0,8})(\.\d{1,2})?$/);
+const money = payrollMoneySchema;
 const daySchema = z.object({
   date: z.string(),
   status: z.enum(["worked", "absent", "paid_leave", "unpaid_leave", "rest", "pending"]),
@@ -29,6 +30,7 @@ export const entriesSchema = z.array(z.object({
   userId: z.number().int().positive(),
   salary: money,
   food: money,
+  other: money.optional(),
   days: z.array(daySchema).max(31),
 }).strict()).max(1000);
 
@@ -50,14 +52,15 @@ export function validateEntries(month: string, value: unknown, allowed: Set<numb
     entry.days.sort((a, b) => a.date.localeCompare(b.date));
     entry.salary = formatCents(cents(entry.salary));
     entry.food = formatCents(cents(entry.food));
+    entry.other = formatCents(cents(entry.other ?? "0"));
   }
   return parsed.data.sort((a, b) => a.userId - b.userId);
 }
-const cents = (value: string) => {
+export const cents = (value: string) => {
   const [whole, frac = ""] = value.split(".");
   return BigInt(whole) * 100n + BigInt(frac.padEnd(2, "0"));
 };
-function formatCents(value: bigint) {
+export function formatCents(value: bigint) {
   const sign = value < 0n ? "-" : "";
   const absolute = value < 0n ? -value : value;
   return `${sign}${absolute / 100n}.${String(absolute % 100n).padStart(2, "0")}`;
@@ -77,27 +80,39 @@ export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTot
     if (day.status === "absent" || day.status === "unpaid_leave") deductionMinutes += 480;
   }
   // Exact integer cents × rational rate. Round only monthly components, not hours.
-  const basic = cents(entry.salary), food = cents(entry.food);
+  const basic = cents(entry.salary), food = cents(entry.food), other = cents(entry.other ?? "0");
   const overtime = roundRatio(basic * BigInt(overtimeMinutes) * 3n, 28800n);
   const deduction = roundRatio(basic * BigInt(deductionMinutes), 14400n);
   return {
     overtimeMinutes, deductionMinutes, pending, ready: pending === 0 && basic > 0n,
     overtime: formatCents(overtime), deduction: formatCents(deduction),
-    net: formatCents(basic + food + overtime - deduction),
+    net: formatCents(basic + food + other + overtime - deduction),
   };
 }
 export const payrollTotals = (entries: PayrollEntry[], month: string) =>
   Object.fromEntries(entries.map(entry => [entry.userId, calculatePayroll(entry, month)]));
+
+export function assertPayrollEditable(status: string = "draft") {
+  if (status !== "draft") payrollError("Payroll is locked. An authorized reopening is required.", 409);
+}
+
+export function assertPayrollReady(entries: PayrollEntry[], month: string) {
+  // A deliberately selected payroll roster is valid; do not add employees or alter money.
+  if (!entries.length || entries.some(entry => !calculatePayroll(entry, month).ready)) {
+    payrollError("Payroll is incomplete. Resolve pending days and enter a positive basic salary for every entry.", 409);
+  }
+}
 
 export function payrollChanges(before: PayrollEntry[], after: PayrollEntry[]): PayrollChange[] {
   const changes: PayrollChange[] = [];
   const old = new Map(before.map(entry => [entry.userId, entry]));
   for (const entry of after) {
     const previous = old.get(entry.userId);
-    if (previous?.salary !== entry.salary || previous?.food !== entry.food) changes.push({
+    if (previous?.salary !== entry.salary || previous?.food !== entry.food ||
+        (previous?.other ?? "0.00") !== (entry.other ?? "0.00")) changes.push({
       userId: entry.userId, date: null,
-      before: JSON.stringify(previous ? { salary: previous.salary, food: previous.food } : null),
-      after: JSON.stringify({ salary: entry.salary, food: entry.food }),
+      before: JSON.stringify(previous ? { salary: previous.salary, food: previous.food, other: previous.other ?? "0.00" } : null),
+      after: JSON.stringify({ salary: entry.salary, food: entry.food, other: entry.other ?? "0.00" }),
     });
     const oldDays = new Map(previous?.days.map(day => [day.date, day]) ?? []);
     const newDays = new Map(entry.days.map(day => [day.date, day]));

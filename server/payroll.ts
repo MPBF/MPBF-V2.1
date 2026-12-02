@@ -3,10 +3,10 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import multer from "multer";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { payroll_months, payroll_previews } from "@shared/schema";
+import { payroll_months, payroll_previews, payroll_reviews } from "@shared/schema";
 import type { PayrollEntry, PayrollPreview } from "@shared/payroll";
 import { db } from "./db";
-import { markManualChanges, mergeAttendance, monthDays, payrollChanges, payrollError, payrollTotals, validateEntries } from "./payroll-engine";
+import { assertPayrollEditable, assertPayrollReady, markManualChanges, mergeAttendance, monthDays, payrollChanges, payrollError, payrollTotals, validateEntries } from "./payroll-engine";
 import { actualPayrollMonth, readPayrollMonth } from "./payroll-store";
 import { createPayrollTemplate, parsePayrollWorkbook } from "./payroll-excel";
 import { arabicPayrollError } from "./payroll-errors";
@@ -20,6 +20,8 @@ const permission = (...required: string[]) => (req: Request, res: Response, next
   return res.status(403).json({ message: english ? "You do not have payroll permission." : "لا تملك صلاحية مسير الرواتب." });
 };
 const write = permission("manage_payroll", "admin");
+const canReopen = (req: Request) => (req.user?.permissions ?? []).some(key => ["reopen_payroll", "admin", "*"].includes(key));
+const readMonth = async (month: string, req: Request) => ({ ...await readPayrollMonth(month), canReopen: canReopen(req) });
 // Mount independently of hr.ts: attendance access is not a financial grant.
 router.use(permission("view_payroll", "manage_payroll", "admin"));
 router.use((_req, res, next) => { res.set("Cache-Control", "private, no-store"); next(); });
@@ -34,18 +36,50 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 3 *
 
 async function savePreview(month: string, base: number, entries: PayrollEntry[], actor: number): Promise<PayrollPreview> {
   const current = await readPayrollMonth(month);
+  assertPayrollEditable(current.status);
   if (current.revision !== base) payrollError("Payroll changed. Reload the month before previewing.", 409);
   const allowed = new Set(current.employees.map(employee => employee.id));
   entries = validateEntries(month, entries, allowed);
   const id = randomUUID(), expires = new Date(Date.now() + 15 * 60000);
-  await db.insert(payroll_previews).values({ id, month, revision: base, actor_id: actor, entries, expires_at: expires });
+  await db.transaction(async tx => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(18502, ${Number(month.replace("-", ""))})`);
+    const [latest] = await tx.select().from(payroll_months).where(eq(payroll_months.month, month));
+    assertPayrollEditable(latest?.status);
+    if ((latest?.revision ?? 0) !== base) payrollError("Payroll changed. Reload the month before previewing.", 409);
+    await tx.insert(payroll_previews).values({ id, month, revision: base, actor_id: actor, entries, expires_at: expires });
+  });
   return { id, month, revision: base, entries, totals: payrollTotals(entries, month),
     changes: payrollChanges(current.entries, entries), expiresAt: expires.toISOString() };
 }
-router.get("/:month", route(async (req, res) => res.json(await readPayrollMonth(req.params.month))));
+router.get("/:month", route(async (req, res) => res.json(await readMonth(req.params.month, req))));
+// Export only committed server snapshots, never a preview or client-submitted money.
+router.get("/:month/report", route(async (req, res) => {
+  const current = await readMonth(req.params.month, req);
+  if (current.revision < 1 || current.entries.length === 0) {
+    return res.status(409).json({ message: req.get("Accept-Language")?.startsWith("en")
+      ? "Save a payroll with employees before printing or downloading PDF."
+      : "احفظ مسيرًا يحتوي على موظفين قبل الطباعة أو تنزيل PDF." });
+  }
+  res.json(current);
+}));
+// Same financial grants as the month report; this is not an employee self-service API.
+router.get("/:month/payslips/:userId", route(async (req, res) => {
+  const userId = z.coerce.number().int().positive().parse(req.params.userId);
+  const current = await readPayrollMonth(req.params.month);
+  const english = req.get("Accept-Language")?.startsWith("en");
+  if (current.revision < 1) return res.status(409).json({ message: english
+    ? "Save payroll before issuing a payslip." : "احفظ المسير قبل إصدار قسيمة راتب." });
+  const entry = current.entries.find(item => item.userId === userId);
+  if (!entry) return res.status(404).json({ message: english
+    ? "The employee has no saved payroll entry for this month." : "لا يوجد بند راتب محفوظ لهذا الموظف في الشهر المختار." });
+  const employee = current.employees.find(item => item.id === userId) ??
+    { id: userId, nameAr: null, nameEn: null, username: null };
+  res.json({ month: current.month, revision: current.revision, status: current.status,
+    employee, entry, totals: current.totals[String(userId)] });
+}));
 router.get("/:month/template", route(async (req, res) => {
   const current = await readPayrollMonth(req.params.month);
-  const workbook = await createPayrollTemplate(current.month, current.employees, current.entries);
+  const workbook = await createPayrollTemplate(current.month, current.employees, current.entries, current.salaryDefaults);
   res.type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   res.set("Content-Disposition", `attachment; filename="payroll-${current.month}.xlsx"`);
   res.send(workbook);
@@ -53,6 +87,7 @@ router.get("/:month/template", route(async (req, res) => {
 router.post("/:month/preview", write, route(async (req, res) => {
   const input = previewInput.parse(req.body), month = req.params.month;
   const current = await readPayrollMonth(month);
+  assertPayrollEditable(current.status);
   if (current.revision !== input.revision) payrollError("Payroll changed. Reload the month.", 409);
   let entries: PayrollEntry[];
   if (input.kind === "attendance") {
@@ -77,8 +112,9 @@ router.post("/:month/import-preview", write, (req, res, next) => {
     payrollError("An XLSX file and a valid month revision are required.");
   }
   const current = await readPayrollMonth(month);
+  assertPayrollEditable(current.status);
   if (base !== current.revision) payrollError("Payroll changed. Reload the month.", 409);
-  const entries = await parsePayrollWorkbook(req.file.buffer, month, new Set(current.employees.map(employee => employee.id)), current.entries);
+  const entries = await parsePayrollWorkbook(req.file.buffer, month, new Set(current.employees.map(employee => employee.id)), current.entries, current.salaryDefaults);
   res.json(await savePreview(month, base, entries, req.user!.id));
 }));
 router.post("/:month/commit", write, route(async (req, res) => {
@@ -97,6 +133,7 @@ router.post("/:month/commit", write, route(async (req, res) => {
     if (preview.committed_revision != null) {
       return { recovered: true, revision: preview.committed_revision };
     }
+    assertPayrollEditable(current?.status);
     if (preview.expires_at.getTime() < Date.now()) payrollError("Preview expired. Create a new preview.", 409);
     if ((current?.revision ?? 0) !== preview.revision) payrollError("Payroll changed after this preview. Reload and review again.", 409);
     const nextRevision = preview.revision + 1;
@@ -106,9 +143,53 @@ router.post("/:month/commit", write, route(async (req, res) => {
       revision: nextRevision, entries: preview.entries, last_commit_id: previewId, updated_by: req.user!.id, updated_at: new Date(),
     } });
     await tx.update(payroll_previews).set({ committed_revision: nextRevision }).where(eq(payroll_previews.id, previewId));
+    await tx.insert(payroll_reviews).values({
+      month, revision: nextRevision, action: "save", actor_id: req.user!.id, entries: preview.entries, totals: payrollTotals(preview.entries, month),
+    });
     return { recovered: false, revision: nextRevision };
   });
-  res.json({ ...await readPayrollMonth(month), committedRevision: result.revision, recovered: result.recovered });
+  res.json({ ...await readMonth(month, req), committedRevision: result.revision, recovered: result.recovered });
+}));
+
+// Approval, reopening and saves share the same month lock and revision sequence.
+// Reopening changes only the financial state, never the stored amounts or attendance.
+router.post("/:month/approve", write, route(async (req, res) => {
+  const input = z.object({ revision }).strict().parse(req.body);
+  const month = req.params.month;
+  monthDays(month);
+  await db.transaction(async tx => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(18502, ${Number(month.replace("-", ""))})`);
+    const [current] = await tx.select().from(payroll_months).where(eq(payroll_months.month, month));
+    assertPayrollEditable(current?.status);
+    if ((current?.revision ?? 0) !== input.revision) payrollError("Payroll changed. Reload the month.", 409);
+    const entries = validateEntries(month, current?.entries ?? [], new Set((current?.entries ?? []).map(entry => entry.userId)));
+    assertPayrollReady(entries, month);
+    const nextRevision = current!.revision + 1;
+    await tx.update(payroll_months).set({ status: "approved", revision: nextRevision,
+      updated_by: req.user!.id, updated_at: new Date() }).where(eq(payroll_months.month, month));
+    await tx.insert(payroll_reviews).values({
+      month, revision: nextRevision, action: "approve", actor_id: req.user!.id, entries: current!.entries, totals: payrollTotals(current!.entries, month),
+    });
+  });
+  res.json(await readMonth(month, req));
+}));
+router.post("/:month/reopen", permission("reopen_payroll", "admin"), route(async (req, res) => {
+  const input = z.object({ revision, reason: z.string().trim().min(1).max(1000) }).strict().parse(req.body);
+  const month = req.params.month;
+  monthDays(month);
+  await db.transaction(async tx => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(18502, ${Number(month.replace("-", ""))})`);
+    const [current] = await tx.select().from(payroll_months).where(eq(payroll_months.month, month));
+    if (!current || current.status !== "approved") payrollError("Payroll is not approved.", 409);
+    if (current.revision !== input.revision) payrollError("Payroll changed. Reload the month.", 409);
+    const nextRevision = current.revision + 1;
+    await tx.update(payroll_months).set({ status: "draft", revision: nextRevision,
+      updated_by: req.user!.id, updated_at: new Date() }).where(eq(payroll_months.month, month));
+    await tx.insert(payroll_reviews).values({
+      month, revision: nextRevision, action: "reopen", actor_id: req.user!.id, reason: input.reason, entries: current.entries, totals: payrollTotals(current.entries, month),
+    });
+  });
+  res.json(await readMonth(month, req));
 }));
 // Keep English mode free of Arabic validation/permission fallback text.
 router.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {

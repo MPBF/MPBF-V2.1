@@ -15,11 +15,18 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
   const root = path.resolve("dist/public");
   await fs.access(path.join(root, "index.html"));
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), "payroll-ui-"));
-  let lang = "ar", permissions = ["manage_payroll"], revision = 0, entries = [];
+  let lang = "ar", permissions = ["manage_payroll"], revision = 0, entries = [], status = "draft", reviews = [];
   const employees = [{ id: 41, nameAr: "موظف تجريبي", nameEn: "Synthetic employee", username: "payroll-fixture" }];
+  const salaryEmployees = [...employees, { id: 42, nameAr: "موظف ثان تجريبي", nameEn: "Second synthetic employee", username: "second-fixture" }];
+  const salaryProfiles = new Map(), salaryRequests = [];
+  let loseSalaryReply = false, salaryWrites = 0;
   const previews = new Map(), errors = [], requests = [];
   let loseResponse = false, allowDialog = false, dialogs = 0, commitCalls = 0;
-  const current = month => ({ month, revision, entries, employees, totals: payrollTotals(entries, month) });
+  const current = month => ({ month, revision, status, reviews, canReopen: permissions.includes("reopen_payroll"),
+    entries, employees: salaryEmployees, salaryDefaults: Object.fromEntries(salaryProfiles),
+    totals: payrollTotals(entries, month) });
+  const record = (month, action, reason = "") => reviews.push({ id: reviews.length + 1, revision, action, reason,
+    actorId: 999, createdAt: new Date().toISOString(), entries: structuredClone(entries), totals: payrollTotals(entries, month) });
   const json = (res, value, status = 200) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://fixture.invalid");
@@ -39,18 +46,38 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
       }
       if (url.pathname === "/api/public-branding") return json(res, { companyNameAr: "مصنع تجريبي", companyNameEn: "Synthetic factory", defaultLanguage: lang });
       if (url.pathname === "/api/notifications/internal/unread-count") return json(res, { count: 0 });
+      if (url.pathname === "/api/hr/salaries") return json(res, {
+        employees: salaryEmployees.map(person => ({ ...person, active: true, profile: salaryProfiles.get(person.id) || null })),
+      });
+      const salaryId = /^\/api\/hr\/salaries\/(\d+)$/.exec(url.pathname);
+      if (salaryId) {
+        assert.equal(req.method, "PUT");
+        assert.ok(permissions.includes("manage_payroll"));
+        assert.equal(req.headers["content-type"], "application/json");
+        const input = JSON.parse(await bodyText(req)), id = Number(salaryId[1]), old = salaryProfiles.get(id);
+        salaryRequests.push(input);
+        assert.ok(salaryEmployees.some(person => person.id === id));
+        await new Promise(resolve => setTimeout(resolve, 300));
+        if (old?.requestId === input.requestId) return json(res, { profile: old });
+        if ((old?.revision || 0) !== input.revision) return json(res, { message: "Salary changed." }, 409);
+        const profile = { userId: id, salary: Number(input.salary).toFixed(2), food: Number(input.food).toFixed(2),
+          other: Number(input.other).toFixed(2), revision: input.revision + 1, requestId: input.requestId, updatedAt: new Date().toISOString() };
+        salaryProfiles.set(id, profile); salaryWrites++;
+        if (loseSalaryReply) { loseSalaryReply = false; return json(res, { message: "Synthetic response unavailable after save." }, 503); }
+        return json(res, { profile });
+      }
       const match = /^\/api\/hr\/payroll\/(\d{4}-\d{2})(\/.*)?$/.exec(url.pathname);
       if (!match) throw Error(`Unexpected API request: ${req.method} ${url.pathname}`);
       const month = match[1], action = match[2] || "";
       if (req.method === "GET" && !action) return json(res, current(month));
       if (action === "/template") {
         res.writeHead(200, { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-        return res.end(await createPayrollTemplate(month, employees, entries));
+        return res.end(await createPayrollTemplate(month, salaryEmployees, entries, Object.fromEntries(salaryProfiles)));
       }
       if (action === "/import-preview") {
         const { buffer, base } = await multipart(req);
         assert.equal(Number(base), revision);
-        const next = await parsePayrollWorkbook(buffer, month, new Set([41]), entries);
+        const next = await parsePayrollWorkbook(buffer, month, new Set([41, 42]), entries, Object.fromEntries(salaryProfiles));
         const preview = { id: randomUUID(), month, revision, entries: next, totals: payrollTotals(next, month),
           changes: payrollChanges(entries, next), expiresAt: new Date(Date.now() + 900000).toISOString() };
         previews.set(preview.id, preview);
@@ -62,7 +89,7 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
         assert.equal(input.revision, revision);
         let next;
         if (input.kind === "manual") {
-          next = validateEntries(month, input.entries, new Set([41])); markManualChanges(entries, next);
+          next = validateEntries(month, input.entries, new Set([41, 42])); markManualChanges(entries, next);
         } else {
           next = [{ userId: 41, salary: "2400.00", food: "200.00", days: monthDays(month).map((date, i) => ({
             date, status: "worked", minutes: i === 0 ? 600 : i === 1 ? 360 : 480,
@@ -78,8 +105,22 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
         commitCalls++;
         const { previewId } = JSON.parse(await bodyText(req)), preview = previews.get(previewId);
         assert.ok(preview);
-        if (!preview.committed) { entries = preview.entries; revision++; preview.committed = true; }
+        if (!preview.committed) { entries = preview.entries; revision++; preview.committed = true; record(month, "save"); }
         if (loseResponse) { loseResponse = false; return json(res, { message: "Synthetic unavailable response after a committed save." }, 503); }
+        return json(res, current(month));
+      }
+      if (action === "/approve" || action === "/reopen") {
+        const input = JSON.parse(await bodyText(req));
+        assert.equal(input.revision, revision);
+        if (action === "/approve") {
+          assert.equal(status, "draft");
+          assert.ok(Object.values(payrollTotals(entries, month)).every(total => total.ready));
+          status = "approved"; revision++; record(month, "approve");
+        } else {
+          assert.ok(permissions.includes("reopen_payroll")); assert.ok(input.reason.trim());
+          assert.equal(status, "approved");
+          status = "draft"; revision++; record(month, "reopen", input.reason);
+        }
         return json(res, current(month));
       }
       throw Error(`Unexpected payroll request: ${action}`);
@@ -182,6 +223,7 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
     await button("مراجعة الأيام");
     await wait("!!document.querySelector('.mp-employee-fields input')");
     check("saved salary reopened", await evaluate("document.querySelector('.mp-employee-fields input').value"), "2400.00");
+    check("pending payroll cannot be approved", await evaluate("[...document.querySelectorAll('.monthly-payroll button')].find(b=>b.textContent.includes('اعتماد وإقفال')).disabled"));
     await value(".mp-employee-fields input", "2500");
     const beforeDialogs = dialogs;
     await value(".mp-month", "2026-10");
@@ -190,12 +232,12 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
     await pointer(".flag-language-selector__trigger");
     await wait("!!document.querySelector('[role=menuitemradio]')");
     await click('[role=menuitemradio][data-language=en]');
-    await wait("document.documentElement.lang==='en'");
+    await wait("document.documentElement.lang==='en'&&!document.querySelector('.flag-language-selector__trigger').disabled&&!document.querySelector('[role=menuitemradio]')");
     check("language switch preserves salary draft and selected employee", await evaluate("document.querySelector('.mp-employee-fields input').value"), "2500");
     await pointer(".flag-language-selector__trigger");
     await wait("!!document.querySelector('[role=menuitemradio]')");
     await click('[role=menuitemradio][data-language=ar]');
-    await wait("document.documentElement.lang==='ar'");
+    await wait("document.documentElement.lang==='ar'&&!document.querySelector('.flag-language-selector__trigger').disabled&&!document.querySelector('[role=menuitemradio]')");
     for (const width of [390, 768, 1440]) {
       await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
       check(`Arabic layout stays within ${width}px`, await evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1"));
@@ -236,6 +278,99 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
     check("confirmed Excel import saved edited food", entries[0].food, "300.00");
     await open();
     check("Excel result survived reloading", await evaluate("document.querySelector('.mp-table tbody tr').textContent.includes('300')"));
+    check("complete saved payroll can be approved", await evaluate("![...document.querySelectorAll('.monthly-payroll button')].find(b=>b.textContent.includes('Approve and lock')).disabled"));
+    const savedEntries = structuredClone(entries), savedRevision = revision;
+    allowDialog = true;
+    await button("Approve and lock payroll");
+    await wait("document.querySelector('.monthly-payroll').textContent.includes('Payroll approved and locked')");
+    check("explicit approval increments revision once", revision, savedRevision + 1);
+    check("approval leaves all money and hours unchanged", entries, savedEntries);
+    check("locked payroll hides all input and import actions", await evaluate("![...document.querySelectorAll('.monthly-payroll button')].some(b=>/Preview actual|Preview manual|Preview import|Add to draft/.test(b.textContent))"));
+    check("manager without reopening grant has no reopen action", await evaluate("!document.querySelector('.monthly-payroll').textContent.includes('Authorized reopening')"));
+    await button("Review days");
+    await wait("!!document.querySelector('.mp-employee-fields input')");
+    check("locked payroll is readonly for manager", await evaluate("document.querySelector('.mp-employee-fields input').disabled"));
+    check("review history has one approval", reviews.filter(review => review.action === "approve").length, 1);
+    await click(".mp-panel[aria-label='Payroll approval and review history'] > details > summary");
+    await click(".mp-panel > details > details > summary");
+    check("review history displays recorded financial totals", await evaluate("(()=>{const p=[...document.querySelectorAll('.mp-panel p')].find(p=>p.textContent.includes('Recorded net payroll'));return !!p&&p.checkVisibility()})()"));
+    await evaluate("document.querySelector('.mp-panel').scrollIntoView({block:'start'})");
+    await snapshot("approved-en");
+    lang = "ar"; permissions = ["manage_payroll", "reopen_payroll"]; await open();
+    check("locked Arabic state is visible", await evaluate("document.querySelector('.monthly-payroll').textContent.includes('معتمد ومقفل')"));
+    check("blank reason blocks reopening", await evaluate("[...document.querySelectorAll('.monthly-payroll button')].find(b=>b.textContent.includes('إعادة فتح مصرح بها')).disabled"));
+    await value(".mp-panel[aria-label='اعتماد المسير وسجل المراجعات'] .mp-actions input", "   ");
+    check("whitespace reason blocks reopening", await evaluate("[...document.querySelectorAll('.monthly-payroll button')].find(b=>b.textContent.includes('إعادة فتح مصرح بها')).disabled"));
+    await value(".mp-panel[aria-label='اعتماد المسير وسجل المراجعات'] .mp-actions input", "Synthetic financial correction");
+    await evaluate("document.querySelector('.mp-panel').scrollIntoView({block:'start'})");
+    await snapshot("approved-ar");
+    await button("إعادة فتح مصرح بها");
+    await wait("document.querySelector('.monthly-payroll').textContent.includes('أعيد فتح المسير')");
+    check("authorized reopening records mandatory reason", reviews.at(-1).reason, "Synthetic financial correction");
+    check("reopening does not alter financial entries", entries, savedEntries);
+    check("reopened payroll restores attendance input", await evaluate("[...document.querySelectorAll('.monthly-payroll button')].some(b=>b.textContent.includes('معاينة الحضور'))"));
+    const originalPayroll = JSON.stringify(entries);
+    check("salary register is fetched lazily", requests.includes("GET /api/hr/salaries"), false);
+    permissions = ["manage_payroll"]; lang = "ar"; await open();
+    await click("#hr-tab-salaries");
+    await wait("!!document.querySelector('.user-salaries .us-fields input')");
+    check("financial-only user can stay on salary tab", await evaluate("document.querySelector('#hr-tab-salaries').getAttribute('aria-selected')"), "true");
+    const salaryInput = ".us-fields .us-field:nth-child(1) input";
+    const foodInput = ".us-fields .us-field:nth-child(2) input";
+    const otherInput = ".us-fields .us-field:nth-child(3) input";
+    await value(salaryInput, "0"); await click(".us-save");
+    check("salary validation marks the offending field", await evaluate("document.querySelector('.us-fields input').getAttribute('aria-invalid')"), "true");
+    await pointer(".flag-language-selector__trigger"); await wait("!!document.querySelector('[role=menuitemradio]')");
+    await click('[role=menuitemradio][data-language=en]');
+    await wait("document.documentElement.lang==='en'&&!document.querySelector('.flag-language-selector__trigger').disabled&&!document.querySelector('[role=menuitemradio]')");
+    check("salary validation switches language without clearing input", await evaluate("!/[\\u0600-\\u06ff]/.test(document.querySelector('.user-salaries').innerText)&&document.querySelector('.us-fields input').value==='0'"));
+    await value(salaryInput, "3500"); await value(foodInput, "200"); await value(otherInput, "125.25");
+    check("salary register shows sum of all three components", await evaluate("document.querySelector('.us-total').textContent.includes('3,825.25')"));
+    loseSalaryReply = true; allowDialog = false; await click(".us-save");
+    await wait("document.querySelector('.us-save').disabled&&document.querySelector('.us-fields input').disabled");
+    await wait("!!document.querySelector('.us-alert.error')&&!document.querySelector('.us-save').disabled");
+    check("salary error retained all input values", await evaluate("document.querySelectorAll('.us-fields input')[2].value"), "125.25");
+    await click(".us-save"); await wait("!!document.querySelector('.us-alert.success')");
+    check("salary retry reused operation key", salaryRequests[0].requestId, salaryRequests[1].requestId);
+    check("salary retry wrote only one profile revision", salaryWrites, 1);
+    check("salary profile did not change saved payroll", JSON.stringify(entries), originalPayroll);
+    await value(otherInput, "999");
+    const unsavedDialogs = dialogs;
+    await evaluate("document.querySelectorAll('.us-person')[1].click()");
+    check("declining employee switch retains draft", await evaluate("document.querySelectorAll('.us-fields input')[2].value"), "999");
+    await click("#hr-tab-payroll");
+    check("declining HR tab switch retains salary editor", await evaluate("!!document.querySelector('.user-salaries')"));
+    check("salary draft guards employee and tab switches", dialogs >= unsavedDialogs + 2);
+    await value(otherInput, "125.25");
+    for (const language of ["en", "ar"]) {
+      if (language === "ar") {
+        await pointer(".flag-language-selector__trigger"); await wait("!!document.querySelector('[role=menuitemradio]')");
+        await click('[role=menuitemradio][data-language=ar]');
+        await wait("document.documentElement.lang==='ar'&&!document.querySelector('.flag-language-selector__trigger').disabled&&!document.querySelector('[role=menuitemradio]')");
+      }
+      for (const width of [390, 768, 1440]) {
+        await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
+        check(`${language} salary editor fits ${width}px`, await evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1"));
+        await evaluate("document.querySelector('.us-editor').scrollIntoView({block:'start'})");
+        await snapshot(`salaries-${language}-${width}`);
+      }
+    }
+    await evaluate("document.querySelectorAll('.us-person')[1].click()");
+    await value(salaryInput, "2800"); await value(foodInput, "100"); await value(otherInput, "50");
+    await click(".us-save"); await wait("!!document.querySelector('.us-alert.success')");
+    await click("#hr-tab-payroll"); await wait("!!document.querySelector('.mp-month')&&!document.querySelector('.mp-skeleton')");
+    await value(".mp-add-row select", "42"); await button("إضافة للمسودة");
+    await wait("!!document.querySelector('.mp-employee-fields input')");
+    check("adding employee uses salary register defaults", await evaluate("[...document.querySelectorAll('.mp-employee-fields input')].map(e=>e.value)"), ["2800.00", "100.00", "50.00"]);
+    await button("معاينة الإدخال اليدوي"); await wait("!!document.querySelector('.mp-preview')");
+    check("new employee preview includes other allowance", [...previews.values()].at(-1).totals["42"].net, "2950.00");
+    await click(".mp-preview .mp-btn.primary"); await wait("!!document.querySelector('.mp-alert.success')");
+    check("new employee save retains other allowance", entries.find(e => e.userId === 42).other, "50.00");
+    check("adding employee never changes saved colleague amounts", JSON.stringify(entries.find(e => e.userId === 41)), JSON.stringify(JSON.parse(originalPayroll)[0]));
+    permissions = ["view_payroll"]; lang = "en"; await open();
+    await click("#hr-tab-salaries"); await wait("!!document.querySelector('.us-fields input')");
+    check("salary readonly blocks all three financial inputs", await evaluate("[...document.querySelectorAll('.us-fields input')].every(e=>e.disabled)&&!document.querySelector('.us-save')"));
+    check("no attendance data permission was needed", requests.includes("GET /api/hr/data"), false);
     check("no browser or unhandled API errors", errors, []);
     console.log(`${checks} payroll UI checks passed using synthetic fixtures.`);
   } finally {

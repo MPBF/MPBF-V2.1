@@ -168,3 +168,12 @@ Escape key works in the operating system's browser prompt.
 **How to apply:** trigger the real prompt with pointer events, verify its type
 and message, dismiss/accept through the browser protocol, and test application
 Escape separately with keyboard input. State this boundary in test reports.
+
+Wait for language persistence to finish before reopening the language selector.
+
+**Why:** The document language changes optimistically while the selector remains
+disabled during the preference save. Clicking as soon as the language changes
+can produce a false dropdown failure even though the save succeeds.
+
+**How to apply:** synchronize on both the intended language and an enabled,
+closed selector before the next language interaction.

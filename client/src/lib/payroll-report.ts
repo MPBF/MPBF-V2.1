@@ -1,0 +1,398 @@
+import type { PayrollMonth, PayrollPayslip } from "../../../shared/payroll";
+import { loadReportBranding, type ReportBranding } from "./hr-monthly-report";
+import { payrollReportCss } from "./payroll-report.css";
+import { payrollPayslipCss } from "./payroll-payslip.css";
+
+type Language = "ar" | "en";
+type PayrollLine = {
+  employee: PayrollMonth["employees"][number] | undefined;
+  entry: PayrollMonth["entries"][number];
+  totals: PayrollMonth["totals"][string] | undefined;
+};
+
+const escape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g,
+  character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" })[character]!);
+const label = (language: Language, ar: string, en: string) => language === "en" ? en : ar;
+const timeout = async <T>(work: Promise<T>, stage = "assets"): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout>;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Payroll report ${stage} timed out`)), 15000);
+    })]);
+  } finally { clearTimeout(timer!); }
+};
+
+function validate(report: PayrollMonth, branding: ReportBranding) {
+  if (!Number.isInteger(report.revision) || report.revision < 1) {
+    throw new Error("Payroll report requires a saved revision.");
+  }
+  if (!Array.isArray(report.entries) || report.entries.length === 0) {
+    throw new Error("Payroll report has no saved entries.");
+  }
+  if (!branding || !branding.companyNameAr?.trim() || !branding.companyNameEn?.trim() || !branding.logoSrc?.trim()) {
+    throw new Error("Payroll report requires the factory logo and both factory names.");
+  }
+}
+
+/** Parse decimal currency text without floating-point arithmetic. */
+function cents(value: unknown): number | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const text = String(value).trim();
+  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(text);
+  if (!match) return null;
+  const amount = Number(match[2]) * 100 + Number((match[3] ?? "").padEnd(2, "0"));
+  return Number.isSafeInteger(amount) ? (match[1] ? -amount : amount) : null;
+}
+
+function formatCents(amount: number, language: Language) {
+  const sign = amount < 0 ? "−" : "";
+  const absolute = Math.abs(amount);
+  const integer = Math.floor(absolute / 100).toLocaleString(language === "en" ? "en-GB" : "ar-SA-u-ca-gregory-nu-latn");
+  return `${sign}${integer}.${String(absolute % 100).padStart(2, "0")} SAR`;
+}
+
+function money(value: unknown, language: Language) {
+  const amount = cents(value);
+  return amount === null ? "—" : formatCents(amount, language);
+}
+
+function totalMoney(values: unknown[], language: Language) {
+  const parsed = values.map(cents);
+  if (parsed.some(value => value === null)) return "—";
+  const sum = (parsed as number[]).reduce((total, value) => total + value, 0);
+  return Number.isSafeInteger(sum) ? formatCents(sum, language) : "—";
+}
+
+function lineName(employee: PayrollLine["employee"], language: Language, userId: number) {
+  const isEnglishSafe = (value: string | null | undefined) =>
+    Boolean(value?.trim()) && !/[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]/u.test(value!);
+  const englishCandidate = isEnglishSafe(employee?.nameEn)
+    ? employee!.nameEn!.trim()
+    : isEnglishSafe(employee?.username) ? employee!.username!.trim() : "";
+  const english = englishCandidate || `Employee ${userId}`;
+  const arabic = employee?.nameAr?.trim() || employee?.nameEn?.trim() || employee?.username?.trim() || `الموظف ${userId}`;
+  return language === "en"
+    ? `<strong lang="en" dir="ltr">${escape(english)}</strong>`
+    : `<strong lang="ar" dir="rtl">${escape(arabic)}</strong><small lang="en" dir="ltr">${escape(english)}</small>`;
+}
+
+function rowHtml(line: PayrollLine, language: Language) {
+  return `<td>${lineName(line.employee, language, line.entry.userId)}</td>
+    <td><bdi>${escape(money(line.entry.salary, language))}</bdi></td>
+    <td><bdi>${escape(money(line.entry.food, language))}</bdi></td>
+    <td><bdi>${escape(money(line.entry.other ?? "0.00", language))}</bdi></td>
+    <td><bdi>${escape(money(line.totals?.overtime, language))}</bdi></td>
+    <td><bdi>${escape(money(line.totals?.deduction, language))}</bdi></td>
+    <td><bdi>${escape(money(line.totals?.net, language))}</bdi></td>`;
+}
+
+function hasCompleteUniqueMonthDays(days: unknown, month: string) {
+  const match = /^(\d{4})-(\d{2})$/.exec(month);
+  if (!match || !Array.isArray(days)) return false;
+  const year = Number(match[1]);
+  const monthNumber = Number(match[2]);
+  if (monthNumber < 1 || monthNumber > 12) return false;
+  const expectedCount = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+  const dates = days.map(day => day && typeof day === "object" ? (day as { date?: unknown }).date : null);
+  if (dates.length !== expectedCount || dates.some(date => typeof date !== "string")) return false;
+  const expected = new Set(Array.from({ length: expectedCount }, (_, index) =>
+    `${match[1]}-${match[2]}-${String(index + 1).padStart(2, "0")}`));
+  const actual = dates as string[];
+  return actual.every(date => expected.has(date)) && new Set(actual).size === expectedCount;
+}
+
+function warningNeeded(lines: PayrollLine[], month: string) {
+  return lines.some(({ totals, entry }) =>
+    !totals || totals.ready !== true || (Number.isFinite(totals.pending) && totals.pending > 0) ||
+    !hasCompleteUniqueMonthDays(entry.days, month) ||
+    (Array.isArray(entry.days) && entry.days.some(day => day?.status === "pending")));
+}
+
+function pendingCount(lines: PayrollLine[]) {
+  if (lines.some(({ totals }) => !totals || !Number.isFinite(totals.pending))) return "—";
+  return String(lines.reduce((sum, { totals }) => sum + totals!.pending, 0));
+}
+
+function grandRow(lines: PayrollLine[], language: Language) {
+  const values = [
+    totalMoney(lines.map(line => line.entry.salary), language),
+    totalMoney(lines.map(line => line.entry.food), language),
+    totalMoney(lines.map(line => line.entry.other ?? "0.00"), language),
+    totalMoney(lines.map(line => line.totals?.overtime), language),
+    totalMoney(lines.map(line => line.totals?.deduction), language),
+    totalMoney(lines.map(line => line.totals?.net), language),
+  ];
+  return `<th scope="row" colspan="1">${label(language, "الإجمالي الكلي", "Grand totals")}</th>${values.map(value =>
+    `<td><bdi>${escape(value)}</bdi></td>`).join("")}`;
+}
+
+export function payrollReportHtml(report: PayrollMonth, branding: ReportBranding, language: Language) {
+  validate(report, branding);
+  const pending = pendingCount(report.entries.map(entry => ({
+    entry, totals: report.totals?.[String(entry.userId)],
+    employee: report.employees?.find(person => person.id === entry.userId),
+  })));
+  const generated = new Date().toLocaleString(language === "en" ? "en-GB" : "ar-SA-u-ca-gregory-nu-latn", {
+    timeZone: "Asia/Riyadh",
+  });
+  const preliminary = warningNeeded(report.entries.map(entry => ({
+    entry, totals: report.totals?.[String(entry.userId)],
+    employee: report.employees?.find(person => person.id === entry.userId),
+  })), report.month);
+  return `<!doctype html><html lang="${language}" dir="${language === "en" ? "ltr" : "rtl"}">
+  <head><meta charset="utf-8"><title>${escape(label(language, "مسير الرواتب", "Payroll report"))} — ${escape(report.month)}</title>
+  <style>${payrollReportCss}</style></head><body><main class="payroll-document">
+  <section class="payroll-page"><header class="payroll-header">
+  <img class="payroll-logo" alt="${label(language, "شعار المصنع", "Factory logo")}" src="${escape(branding.logoSrc)}">
+  <div class="payroll-factory"><strong lang="ar" dir="rtl">${escape(branding.companyNameAr)}</strong>
+  <span lang="en" dir="ltr">${escape(branding.companyNameEn)}</span></div></header>
+  <div class="payroll-heading"><h1>${label(language, "مسير الرواتب الشهري", "Monthly payroll report")}</h1>
+  <span class="payroll-month">${label(language, "الشهر", "Month")}: <bdi>${escape(report.month)}</bdi>
+  &nbsp; · &nbsp; ${label(language, "المراجعة", "Revision")}: <bdi>${escape(report.revision)}</bdi></span></div>
+  <div class="payroll-meta"><span class="payroll-status">${preliminary
+    ? label(language, "أولي / غير معتمد", "Preliminary / unapproved")
+    : report.status === "approved"
+      ? label(language, "معتمد / مقفل", "Approved / locked")
+      : label(language, "مراجَع / غير معتمد", "Reviewed / unapproved")}</span>
+  <span>${label(language, "عدد المعلّق", "Pending count")}: <bdi>${escape(pending)}</bdi></span></div>
+  ${preliminary ? `<div class="payroll-warning" role="note">${label(language,
+    "تنبيه: هذا كشف أولي وغير نهائي؛ توجد إجماليات غير جاهزة أو مفقودة، أو أيام ناقصة/مكررة، أو عناصر معلّقة. راجع القيم قبل استخدامها.",
+    "PRELIMINARY — NON-FINAL: totals are missing or not ready, dates are missing or duplicated, or items remain pending. Review amounts before use.")}</div>` : ""}
+  <table class="payroll-table"><colgroup><col style="width:24%">${Array.from({ length: 5 }, () => '<col style="width:15.2%">').join("")}</colgroup>
+  <thead><tr>${[
+    label(language, "الموظف", "Employee"), label(language, "الراتب", "Salary"),
+    label(language, "الطعام", "Food"), label(language, "بدلات أخرى", "Other allowances"), label(language, "الإضافي", "Overtime"),
+    label(language, "الخصومات", "Deductions"), label(language, "الصافي", "Net"),
+  ].map(text => `<th>${text}</th>`).join("")}</tr></thead><tbody></tbody><tfoot></tfoot></table>
+  <footer class="payroll-footer"><span>${label(language, "تاريخ الإصدار (الرياض)", "Generated (Riyadh)")}: <bdi>${escape(generated)}</bdi></span>
+  <span class="payroll-page-number"></span></footer></section></main></body></html>`;
+}
+
+/** Shared measured pagination for printed pages and PDF exports. */
+export async function preparePayrollReport(report: PayrollMonth, branding: ReportBranding, language: Language) {
+  validate(report, branding);
+  const lines: PayrollLine[] = report.entries.map(entry => ({
+    entry,
+    employee: report.employees?.find(person => person.id === entry.userId),
+    totals: report.totals?.[String(entry.userId)],
+  }));
+  const frame = document.createElement("iframe");
+  frame.title = label(language, "مسير الرواتب", "Payroll report");
+  frame.dataset.hrPayrollReport = "";
+  frame.setAttribute("aria-hidden", "true");
+  frame.style.cssText = "position:fixed;left:-10000px;top:0;width:1123px;height:794px;border:0";
+  const loaded = new Promise<void>(resolve => { frame.onload = () => resolve(); });
+  frame.srcdoc = payrollReportHtml(report, branding, language);
+  document.body.appendChild(frame);
+  try {
+    await timeout(loaded, "frame");
+    const doc = frame.contentDocument!;
+    doc.body.getBoundingClientRect();
+    await timeout(doc.fonts.ready, "fonts");
+    if (Array.from(doc.images).some(image => !image.complete || image.naturalWidth === 0)) {
+      throw new Error(label(language, "تعذر تحميل شعار المصنع.", "The factory logo could not be loaded."));
+    }
+    // iframe load includes embedded images. Off-screen PNG decode() can await
+    // a paint indefinitely; use the same complete/naturalWidth check as HR reports.
+    const root = doc.querySelector(".payroll-document")!;
+    const template = doc.querySelector<HTMLElement>(".payroll-page")!;
+    let page = template;
+    const addPage = () => {
+      page = template.cloneNode(true) as HTMLElement;
+      page.querySelector("tbody")!.replaceChildren();
+      page.querySelector("tfoot")!.replaceChildren();
+      root.appendChild(page);
+    };
+    const fits = () => {
+      const table = page.querySelector(".payroll-table")!;
+      const footer = page.querySelector(".payroll-footer")!;
+      return table.getBoundingClientRect().bottom + 5 <= footer.getBoundingClientRect().top;
+    };
+    const total = doc.createElement("tr");
+    total.innerHTML = grandRow(lines, language);
+    for (const line of lines) {
+      const tr = doc.createElement("tr");
+      tr.innerHTML = rowHtml(line, language);
+      page.querySelector("tbody")!.appendChild(tr);
+      page.querySelector("tfoot")!.appendChild(total);
+      const fitsWithTotals = fits();
+      total.remove();
+      if (!fitsWithTotals) {
+        tr.remove();
+        if (!page.querySelector("tbody")!.children.length) {
+          throw new Error(label(language, "بيانات أحد الموظفين أكبر من مساحة الصفحة.", "An employee row exceeds the page area."));
+        }
+        addPage();
+        page.querySelector("tbody")!.appendChild(tr);
+        page.querySelector("tfoot")!.appendChild(total);
+        if (!fits()) throw new Error(label(language, "بيانات أحد الموظفين أكبر من مساحة الصفحة.", "An employee row exceeds the page area."));
+        total.remove();
+      }
+    }
+    page.querySelector("tfoot")!.appendChild(total);
+    if (!fits()) throw new Error(label(language, "تعذر احتواء إجمالي الرواتب في الصفحة.", "Grand totals do not fit on the final page."));
+    const pages = Array.from(doc.querySelectorAll<HTMLElement>(".payroll-page"));
+    pages.forEach((entry, index) => {
+      entry.querySelector(".payroll-page-number")!.textContent =
+        `${label(language, "صفحة", "Page")} ${index + 1} / ${pages.length}`;
+    });
+    return { frame, pages, dispose: () => frame.remove() };
+  } catch (error) {
+    frame.remove();
+    throw error;
+  }
+}
+
+export async function printPayrollReport(report: PayrollMonth, language: Language) {
+  const branding = await loadReportBranding(language);
+  if (!branding.companyNameAr?.trim() || !branding.companyNameEn?.trim()) {
+    throw new Error(label(language, "يلزم إدخال اسمي المصنع بالعربية والإنجليزية.", "Both Arabic and English factory names are required."));
+  }
+  const prepared = await preparePayrollReport(report, branding, language);
+  const target = prepared.frame.contentWindow!;
+  target.addEventListener("afterprint", prepared.dispose, { once: true });
+  window.setTimeout(prepared.dispose, 300000);
+  target.focus();
+  target.print();
+}
+
+export async function downloadPayrollPdf(report: PayrollMonth, language: Language) {
+  const branding = await loadReportBranding(language);
+  if (!branding.companyNameAr?.trim() || !branding.companyNameEn?.trim()) {
+    throw new Error(label(language, "يلزم إدخال اسمي المصنع بالعربية والإنجليزية.", "Both Arabic and English factory names are required."));
+  }
+  const prepared = await preparePayrollReport(report, branding, language);
+  try {
+    const [{ jsPDF }, { loadPayrollPdfFonts, paintPayrollPdfPage }] = await Promise.all([
+      import("jspdf"), import("./payroll-pdf"),
+    ]);
+    const fonts = await loadPayrollPdfFonts();
+    const pdf = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4", compress: true });
+    fonts.forEach(({ name, data }, index) => {
+      pdf.addFileToVFS(name, data);
+      pdf.addFont(name, "Payroll", index ? "bold" : "normal");
+    });
+    pdf.setProperties({
+      title: `${label(language, "مسير الرواتب", "Payroll report")} — ${report.month} — revision ${report.revision}`,
+      author: branding.companyNameAr,
+    });
+    for (const [index, page] of prepared.pages.entries()) {
+      if (index) pdf.addPage();
+      paintPayrollPdfPage(pdf, page);
+    }
+    pdf.save(`${language === "en" ? "payroll" : "مسير-الرواتب"}-${report.month}-r${report.revision}.pdf`);
+  } finally {
+    prepared.dispose();
+  }
+}
+
+/** A payslip consumes only its employee-scoped, committed server payload. */
+export function payrollPayslipHtml(slip: PayrollPayslip, branding: ReportBranding, language: Language) {
+  if (!Number.isInteger(slip.revision) || slip.revision < 1 ||
+      !Number.isInteger(slip.entry?.userId) || slip.entry.userId !== slip.employee?.id ||
+      !/^\d{4}-(0[1-9]|1[0-2])$/.test(slip.month) || !slip.totals) {
+    throw new Error(label(language, "يلزم بند راتب محفوظ وصالح للموظف.", "A valid saved employee payroll entry is required."));
+  }
+  if (!branding?.companyNameAr?.trim() || !branding.companyNameEn?.trim() || !branding.logoSrc?.trim()) {
+    throw new Error(label(language, "يلزم شعار المصنع واسماه بالعربية والإنجليزية.", "The factory logo and both factory names are required."));
+  }
+  const preliminary = warningNeeded([{ entry: slip.entry, employee: slip.employee, totals: slip.totals }], slip.month);
+  const duration = (value: number) => Number.isSafeInteger(value) && value >= 0
+    ? `${Math.floor(value / 60).toLocaleString(language === "en" ? "en-GB" : "ar-SA-u-nu-latn")}:${String(value % 60).padStart(2, "0")}` : "—";
+  const rows = [
+    [label(language, "الراتب الأساسي الشهري", "Monthly base salary"), money(slip.entry.salary, language)],
+    [label(language, "بدل الطعام الشهري الثابت", "Fixed monthly food allowance"), money(slip.entry.food, language)],
+    [label(language, "بدلات أخرى شهرية", "Other monthly allowances"), money(slip.entry.other ?? "0.00", language)],
+    [label(language, "ساعات الإضافي (ساعة:دقيقة)", "Overtime hours (h:mm)"), duration(slip.totals.overtimeMinutes)],
+    [label(language, "قيمة الإضافي", "Overtime pay"), money(slip.totals.overtime, language)],
+    [label(language, "ساعات الخصم (ساعة:دقيقة)", "Deducted hours (h:mm)"), duration(slip.totals.deductionMinutes)],
+    [label(language, "الخصومات", "Deductions"), money(slip.totals.deduction, language)],
+    [label(language, "صافي الراتب", "Net salary"), money(slip.totals.net, language)],
+  ];
+  const generated = new Date().toLocaleString(language === "en" ? "en-GB" : "ar-SA-u-ca-gregory-nu-latn", { timeZone: "Asia/Riyadh" });
+  return `<!doctype html><html lang="${language}" dir="${language === "en" ? "ltr" : "rtl"}"><head>
+  <meta charset="utf-8"><title>${label(language, "قسيمة راتب", "Payslip")} — ${escape(slip.month)} — ${escape(slip.employee.id)}</title>
+  <style>${payrollPayslipCss}</style></head><body><main class="payslip-document"><section class="payslip-page">
+  <header class="payroll-header"><img class="payroll-logo" alt="${label(language, "شعار المصنع", "Factory logo")}" src="${escape(branding.logoSrc)}">
+  <div class="payroll-factory"><strong lang="ar" dir="rtl">${escape(branding.companyNameAr)}</strong>
+  <span lang="en" dir="ltr">${escape(branding.companyNameEn)}</span></div></header>
+  <div class="payroll-heading"><h1>${label(language, "قسيمة الراتب الشهرية", "Monthly payslip")}</h1>
+  <span class="payroll-month">${label(language, "الشهر", "Month")}: <bdi>${escape(slip.month)}</bdi> ·
+  ${label(language, "المراجعة المحفوظة", "Saved revision")}: <bdi>${escape(slip.revision)}</bdi></span></div>
+  <div class="payslip-employee">${lineName(slip.employee, language, slip.entry.userId)}
+  <small>${label(language, "معرّف الموظف", "Employee ID")}: <bdi>${escape(slip.employee.id)}</bdi></small></div>
+  <div class="payroll-meta"><span class="payroll-status">${preliminary
+    ? label(language, "أولي / غير نهائي", "Preliminary / non-final")
+    : label(language, "مراجَع", "Reviewed")}</span>
+  <span>${slip.status === "approved" ? label(language, "المسير معتمد / مقفل", "Payroll approved / locked")
+    : label(language, "المسير غير معتمد", "Payroll unapproved")}</span>
+  <span>${label(language, "أيام معلّقة", "Pending days")}: <bdi>${escape(Number.isFinite(slip.totals.pending) ? slip.totals.pending : "—")}</bdi></span></div>
+  ${preliminary ? `<div class="payroll-warning">${label(language,
+    "قسيمة أولية وغير نهائية: توجد أيام غير مكتملة أو معلّقة أو قيم تحتاج المراجعة. لا تعتمد الصافي قبل إتمام المراجعة.",
+    "PRELIMINARY — NON-FINAL: incomplete or pending days or amounts need review. Do not rely on net salary until review is complete.")}</div>` : ""}
+  <table class="payslip-table"><thead><tr><th scope="col">${label(language, "البند", "Item")}</th><th scope="col">${label(language, "القيمة", "Value")}</th></tr></thead><tbody>
+  ${rows.map(([title, value], index) => `<tr${index === rows.length - 1 ? ' class="payslip-net"' : ""}><th scope="row">${title}</th><td><bdi>${escape(value)}</bdi></td></tr>`).join("")}
+  </tbody></table><p class="payslip-note">${label(language,
+    "صادرة من مسير محفوظ. هذه القسيمة ليست إثبات دفع أو تحويل بنكي.",
+    "Issued from saved payroll. This payslip is not proof of payment or bank transfer.")}</p>
+  <footer class="payroll-footer"><span>${label(language, "تاريخ الإصدار (الرياض)", "Generated (Riyadh)")}: <bdi>${escape(generated)}</bdi></span>
+  <span>${label(language, "صفحة", "Page")} 1 / 1</span></footer></section></main></body></html>`;
+}
+
+export async function preparePayrollPayslip(slip: PayrollPayslip, branding: ReportBranding, language: Language) {
+  const html = payrollPayslipHtml(slip, branding, language);
+  const frame = document.createElement("iframe");
+  frame.title = label(language, "قسيمة الراتب", "Payslip");
+  frame.dataset.hrPayrollPayslip = "";
+  frame.setAttribute("aria-hidden", "true");
+  frame.style.cssText = "position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0";
+  const loaded = new Promise<void>(resolve => { frame.onload = () => resolve(); });
+  frame.srcdoc = html;
+  document.body.appendChild(frame);
+  try {
+    await timeout(loaded, "frame");
+    const doc = frame.contentDocument!;
+    await timeout(doc.fonts.ready, "fonts");
+    if (Array.from(doc.images).some(image => !image.complete || image.naturalWidth === 0)) {
+      throw new Error(label(language, "تعذر تحميل شعار المصنع.", "The factory logo could not be loaded."));
+    }
+    const page = doc.querySelector<HTMLElement>(".payslip-page")!;
+    const footer = page.querySelector(".payroll-footer")!;
+    const note = page.querySelector(".payslip-note")!;
+    if (note.getBoundingClientRect().bottom + 5 > footer.getBoundingClientRect().top ||
+        page.scrollHeight > page.clientHeight + 1) {
+      throw new Error(label(language, "بيانات القسيمة أكبر من مساحة الصفحة.", "Payslip content exceeds the page area."));
+    }
+    return { frame, page, dispose: () => frame.remove() };
+  } catch (cause) { frame.remove(); throw cause; }
+}
+
+export async function printPayrollPayslip(slip: PayrollPayslip, language: Language) {
+  const prepared = await preparePayrollPayslip(slip, await loadReportBranding(language), language);
+  try {
+    const target = prepared.frame.contentWindow!;
+    target.addEventListener("afterprint", prepared.dispose, { once: true });
+    window.setTimeout(prepared.dispose, 300000);
+    target.focus();
+    target.print();
+  } catch (cause) { prepared.dispose(); throw cause; }
+}
+
+export async function downloadPayrollPayslipPdf(slip: PayrollPayslip, language: Language) {
+  const branding = await loadReportBranding(language);
+  const prepared = await preparePayrollPayslip(slip, branding, language);
+  try {
+    const [{ jsPDF }, { loadPayrollPdfFonts, paintPayrollPdfPage }] = await Promise.all([
+      import("jspdf"), import("./payroll-pdf"),
+    ]);
+    const fonts = await loadPayrollPdfFonts();
+    const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4", compress: true });
+    fonts.forEach(({ name, data }, index) => {
+      pdf.addFileToVFS(name, data);
+      pdf.addFont(name, "Payroll", index ? "bold" : "normal");
+    });
+    pdf.setProperties({ title: `Payslip — ${slip.month} — ${slip.employee.id} — r${slip.revision}`, author: branding.companyNameEn });
+    paintPayrollPdfPage(pdf, prepared.page);
+    pdf.save(`payslip-${slip.month}-${slip.employee.id}-r${slip.revision}-${language}.pdf`);
+  } finally { prepared.dispose(); }
+}

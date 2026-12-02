@@ -60,7 +60,7 @@
 .mp-total span { color: var(--mp-muted); font-size: 10px; font-weight: 800; }
 .mp-total strong { font-size: 15px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .mp-table-scroll { width: 100%; min-width: 0; overflow: auto; overscroll-behavior-inline: contain; }
-.mp-table { width: 100%; min-width: 1020px; border-collapse: collapse; font-size: 12px; }
+.mp-table { width: 100%; min-width: 1110px; border-collapse: collapse; font-size: 12px; }
 .mp-table th { position: sticky; top: 0; z-index: 1; background: #eaf3ef; color: var(--mp-deep); font-size: 10px; font-weight: 900; }
 .mp-table th, .mp-table td { padding: 10px 9px; text-align: center; border-bottom: 1px solid #e3ece8; white-space: nowrap; }
 .mp-table td:first-child, .mp-table th:first-child { text-align: start; padding-inline-start: 15px; }

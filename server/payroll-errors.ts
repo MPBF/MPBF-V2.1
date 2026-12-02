@@ -5,6 +5,9 @@ export function arabicPayrollError(message: string) {
   const row = message.match(/row (\d+)/)?.[1];
   const suffix = [employee ? `الموظف ${employee}` : "", at, row ? `الصف ${row}` : ""].filter(Boolean).join(" · ");
   const rules: [RegExp, string][] = [
+    [/locked/i, "المسير معتمد ومقفل. تلزم إعادة فتح مصرح بها قبل التعديل."],
+    [/incomplete/i, "المسير غير مكتمل. عالج الأيام المعلقة وأدخل راتبًا أساسيًا موجبًا لكل موظف."],
+    [/not approved/i, "المسير غير معتمد؛ لا يمكن إعادة فتحه."],
     [/changed/i, "تغير المسير منذ تحميله. حدّث الشهر ثم راجع التغييرات مجددًا."],
     [/expired/i, "انتهت صلاحية المعاينة. أنشئ معاينة جديدة قبل الحفظ."],
     [/Preview was not found/i, "المعاينة غير موجودة أو لا تخص المستخدم الحالي."],

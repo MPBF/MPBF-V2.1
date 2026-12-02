@@ -183,9 +183,21 @@ export const attendance_events = pgTable(
   ],
 );
 
+export const employee_salaries = pgTable("employee_salaries", {
+  user_id: integer("user_id").primaryKey().references(() => users.id),
+  salary: decimal("salary", { precision: 11, scale: 2 }).notNull(),
+  food: decimal("food", { precision: 11, scale: 2 }).notNull().default("0.00"),
+  other: decimal("other", { precision: 11, scale: 2 }).notNull().default("0.00"),
+  revision: integer("revision").notNull().default(1),
+  last_request_id: varchar("last_request_id", { length: 36 }).notNull(),
+  updated_by: integer("updated_by").notNull().references(() => users.id),
+  updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const payroll_months = pgTable("payroll_months", {
   month: varchar("month", { length: 7 }).primaryKey(),
   revision: integer("revision").notNull().default(0),
+  status: varchar("status", { length: 16 }).$type<"draft" | "approved">().notNull().default("draft"),
   entries: jsonb("entries").$type<import("./payroll").PayrollEntry[]>().notNull().default([]),
   last_commit_id: varchar("last_commit_id", { length: 36 }),
   updated_by: integer("updated_by").references(() => users.id),
@@ -201,6 +213,18 @@ export const payroll_previews = pgTable("payroll_previews", {
   expires_at: timestamp("expires_at", { withTimezone: true }).notNull(),
   committed_revision: integer("committed_revision"),
 }, table => [index("idx_payroll_previews_expiry").on(table.expires_at)]);
+
+export const payroll_reviews = pgTable("payroll_reviews", {
+  id: serial("id").primaryKey(),
+  month: varchar("month", { length: 7 }).notNull().references(() => payroll_months.month),
+  revision: integer("revision").notNull(),
+  action: varchar("action", { length: 16 }).$type<"save" | "approve" | "reopen">().notNull(),
+  actor_id: integer("actor_id").notNull().references(() => users.id),
+  reason: text("reason").notNull().default(""),
+  entries: jsonb("entries").$type<import("./payroll").PayrollEntry[]>().notNull(),
+  totals: jsonb("totals").$type<Record<string, import("./payroll").PayrollTotals>>().notNull(),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [uniqueIndex("idx_payroll_reviews_revision").on(table.month, table.revision)]);
 
 export const internal_messages = pgTable(
   "internal_messages",

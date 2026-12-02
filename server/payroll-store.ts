@@ -1,25 +1,35 @@
 import { and, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import {
-  administrative_requests, attendance_events, attendance_sessions, payroll_months,
+  administrative_requests, attendance_events, attendance_sessions, payroll_months, payroll_reviews,
   shift_definitions, user_shift_assignments, users,
 } from "@shared/schema";
 import type { PayrollEntry, PayrollMonth } from "@shared/payroll";
 import { db } from "./db";
 import { attendancePayroll } from "./payroll-attendance";
 import { monthDays, payrollTotals } from "./payroll-engine";
+import { readSalaryDefaults } from "./salary-store";
 
 export async function readPayrollMonth(month: string): Promise<PayrollMonth> {
   monthDays(month);
-  const [snapshot] = await db.select().from(payroll_months).where(eq(payroll_months.month, month));
+  const [[snapshot], salaryDefaults] = await Promise.all([
+    db.select().from(payroll_months).where(eq(payroll_months.month, month)),
+    readSalaryDefaults(),
+  ]);
   const entries = snapshot?.entries ?? [];
   const roster = await db.select({
     id: users.id, nameAr: users.display_name_ar, nameEn: users.display_name, username: users.username,
   }).from(users).where(or(
-    and(eq(users.status, "active"), eq(users.include_in_attendance, true)),
+    and(eq(users.status, "active"), or(eq(users.include_in_attendance, true),
+      sql`EXISTS (SELECT 1 FROM employee_salaries es WHERE es.user_id = ${users.id})`)),
     // Saved historic employees remain visible even if they are now inactive.
     entries.length ? sql`${users.id} IN (${sql.join(entries.map(entry => sql`${entry.userId}`), sql`, `)})` : sql`false`,
   )).orderBy(users.id);
-  return { month, revision: snapshot?.revision ?? 0, employees: roster, entries, totals: payrollTotals(entries, month) };
+  const reviews = await db.select().from(payroll_reviews).where(eq(payroll_reviews.month, month)).orderBy(payroll_reviews.revision);
+  return { month, revision: snapshot?.revision ?? 0, status: snapshot?.status === "approved" ? "approved" : "draft",
+    canReopen: false,
+    reviews: reviews.map(review => ({ id: review.id, revision: review.revision, action: review.action, totals: review.totals,
+      actorId: review.actor_id, reason: review.reason, createdAt: review.created_at.toISOString(), entries: review.entries })),
+    employees: roster, salaryDefaults, entries, totals: payrollTotals(entries, month) };
 }
 
 export async function actualPayrollMonth(month: string, previous: PayrollEntry[]) {
@@ -64,5 +74,11 @@ export async function actualPayrollMonth(month: string, previous: PayrollEntry[]
         or(isNull(administrative_requests.leave_start_date), isNull(administrative_requests.leave_end_date),
           and(sql`${administrative_requests.leave_start_date} <= ${last}`, gte(administrative_requests.leave_end_date, first))))),
   ]);
-  return attendancePayroll(month, employees, assignments, sessions, events, leaves, previous);
+  const initialValues = roster.employees.map(employee =>
+    previous.find(entry => entry.userId === employee.id) ?? {
+      userId: employee.id, salary: roster.salaryDefaults?.[employee.id]?.salary ?? "0.00",
+      food: roster.salaryDefaults?.[employee.id]?.food ?? "0.00",
+      other: roster.salaryDefaults?.[employee.id]?.other ?? "0.00", days: [],
+    });
+  return attendancePayroll(month, employees, assignments, sessions, events, leaves, initialValues);
 }
