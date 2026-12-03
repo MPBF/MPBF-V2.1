@@ -68,15 +68,19 @@ const ExcelJS = require("exceljs");
         const month = match[1], action = match[2] || "", current = state(month);
         if (failNext?.action === action) { const failure = failNext; failNext = null; return respond(res, action, { message: failure.message }, failure.status); }
         if (!action) return respond(res, action, payload(month));
-        if (action === "/excel") {
+        const reviewExport = /^\/reviews\/(\d+)\/excel$/.exec(action);
+        if (action === "/excel" || reviewExport) {
           exported.push(action);
           const language = req.headers["accept-language"] === "ar" ? "ar" : "en";
-          const buffer = await createSavedPayrollWorkbook(payload(month), language, {
+          const review = reviewExport ? current.reviews.find(item => item.revision === Number(reviewExport[1])) : null;
+          if (reviewExport && !review) return json(res, { message: "Saved revision not found." }, 404);
+          const saved = review ? { ...review, month, employees: people, status: review.action === "approve" ? "approved" : "draft" } : payload(month);
+          const buffer = await createSavedPayrollWorkbook(saved, language, {
             nameAr: "مصنع الاختبار", nameEn: "Test Factory",
             logo: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGpsAAAAASUVORK5CYII=",
           });
           res.writeHead(200, { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "Content-Disposition": `attachment; filename="payroll-saved-${month}-r${current.revision}-${language}.xlsx"` });
+            "Content-Disposition": `attachment; filename="payroll-saved-${month}-r${saved.revision}-${language}.xlsx"` });
           return res.end(buffer);
         }
         if (action === "/template") {
@@ -358,6 +362,35 @@ const ExcelJS = require("exceljs");
       check(`view-only saved Excel download in ${language}`, await evaluate("window.downloads.at(-1)"),
         `payroll-saved-${month}-r${state(month).revision}-${language}.xlsx`);
     }
+    // Historical downloads must remain independent of the current month, draft and salary suggestions.
+    const historical = structuredClone(state(month).reviews[0]);
+    check("history has a revision older than current", historical.revision < state(month).revision);
+    for (const language of ["ar", "en"]) {
+      await mount(language, false);
+      await click(".mp-history > summary");
+      await click(".mp-history .mp-change > summary");
+      const selector = tid(`review-excel-${historical.revision}`);
+      // Open the selected revision rather than assuming newest-first order.
+      await evaluate(`document.querySelector(${JSON.stringify(selector)}).closest('details').open=true`);
+      check(`historical Excel label in ${language}`, await evaluate(`document.querySelector(${JSON.stringify(selector)}).getAttribute('aria-label')`),
+        `${language === "ar" ? "تنزيل Excel للمراجعة" : "Download Excel for revision"} ${historical.revision}`);
+      const count = await evaluate("window.downloads.length");
+      await click(selector);
+      await wait(`window.downloads.length===${count + 1}&&!document.querySelector(${JSON.stringify(selector)}).disabled`);
+      check(`view-only historical download targets selected revision in ${language}`, exported.at(-1), `/reviews/${historical.revision}/excel`);
+      check(`historical filename identifies revision in ${language}`, await evaluate("window.downloads.at(-1)"),
+        `payroll-saved-${month}-r${historical.revision}-${language}.xlsx`);
+    }
+    await mount("en", true);
+    await value(".mp-inline-input", "11.25");
+    const historySelector = tid(`review-excel-${historical.revision}`);
+    check("unsaved changes do not block historical saved data", await evaluate(`!document.querySelector(${JSON.stringify(historySelector)}).disabled`));
+    const historicalCount = await evaluate("window.downloads.length");
+    await click(historySelector);
+    await wait(`window.downloads.length===${historicalCount + 1}`);
+    check("historical download preserves local draft", await evaluate("document.querySelector('.mp-inline-input').value"), "11.25");
+    check("historical download does not write payroll", state(month).reviews[0], historical);
+    await mount("en", false);
     const exportsBefore = exported.length;
     failNext = { action: "/excel", status: 403, message: "Payroll permission was removed." };
     await click(tid("export-excel")); await wait("!!document.querySelector('.mp-alert.error')");

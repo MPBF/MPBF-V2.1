@@ -337,12 +337,16 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       if (requestId.current === request && currentMonth.current === targetMonth) setError((cause as Error).message || tx("تعذر تجهيز كشف الرواتب.", "Could not prepare the payroll report."));
     } finally { if (requestId.current === request && currentMonth.current === targetMonth) setBusy(""); }
   };
-  const exportExcel = async () => {
-    if (busy || loading || protectedDraft || !data?.entries.length || data.revision < 1) return;
+  const exportExcel = async (selectedRevision?: number) => {
+    if (busy || loading || !data) return;
+    if (selectedRevision == null ? protectedDraft || !data.entries.length || data.revision < 1
+      : !data.reviews.some(review => review.revision === selectedRevision && review.entries.length > 0)) return;
     const request = requestId.current, targetMonth = month;
-    setBusy("excel"); setError(""); setNotice("");
+    const busyKey = selectedRevision == null ? "excel" : `excel-${selectedRevision}`;
+    setBusy(busyKey); setError(""); setNotice("");
     try {
-      const response = await fetch(`/api/hr/payroll/${encodeURIComponent(targetMonth)}/excel`, {
+      const path = selectedRevision == null ? "/excel" : `/reviews/${selectedRevision}/excel`;
+      const response = await fetch(`/api/hr/payroll/${encodeURIComponent(targetMonth)}${path}`, {
         credentials: "include", headers: { "Accept-Language": ar ? "ar" : "en" },
       });
       if (!response.ok) {
@@ -354,7 +358,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       const filename = /filename="(payroll-saved-[\w.-]+\.xlsx)"/.exec(response.headers.get("Content-Disposition") || "")?.[1];
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
-      anchor.href = url; anchor.download = filename || `payroll-saved-${targetMonth}.xlsx`; anchor.click();
+      anchor.href = url; anchor.download = filename || `payroll-saved-${targetMonth}${selectedRevision == null ? "" : `-r${selectedRevision}`}-${ar ? "ar" : "en"}.xlsx`; anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (cause) {
       if (requestId.current === request && currentMonth.current === targetMonth) setError((cause as Error).message || tx("تعذر تصدير المسير المحفوظ.", "Could not export saved payroll."));
@@ -652,6 +656,12 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           <summary>{tx("مراجعة", "Revision")} {number.format(review.revision)} · {review.action === "save" ? tx("حفظ", "Saved") : review.action === "approve" ? tx("اعتماد وإقفال", "Approved and locked") : tx("إعادة فتح", "Reopened")} · {tx("المستخدم", "User")} {number.format(review.actorId)} · {new Intl.DateTimeFormat(intlLocale(), { calendar: "gregory", dateStyle: "medium", timeStyle: "short" }).format(new Date(review.createdAt))}</summary>
           {review.reason && <p>{tx("السبب", "Reason")}: {review.reason}</p>}
           <p>{tx("صافي الرواتب المسجل", "Recorded net payroll")}: {money(Object.values(review.totals).reduce((sum, item) => sum + Number(item.net), 0))}</p>
+          <button type="button" className="mp-btn" data-testid={`payroll-review-excel-${review.revision}`}
+            disabled={loading || !!busy || !review.entries.length}
+            aria-label={`${tx("تنزيل Excel للمراجعة", "Download Excel for revision")} ${number.format(review.revision)}`}
+            title={tx("ينزّل بيانات هذه المراجعة المحفوظة فقط، دون التعديلات غير المحفوظة.", "Downloads only this saved revision, without unsaved changes.")}
+            onClick={() => void exportExcel(review.revision)}><FileDown size={15} aria-hidden="true" />
+            {busy === `excel-${review.revision}` ? tx("جارٍ التنزيل…", "Downloading…") : tx("تنزيل Excel لهذه المراجعة", "Download this revision as Excel")}</button>
           <pre>{displayRaw(JSON.stringify(review.entries))}</pre>
         </details>)}
       </details>
