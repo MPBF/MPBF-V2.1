@@ -204,6 +204,50 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
       const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 75, captureBeyondViewport: false });
       await fs.writeFile(`generated-artifacts/payroll/${name}.jpg`, Buffer.from(shot.data, "base64"));
     };
+    if (process.argv.includes("--payroll-spacing-only")) {
+      entries = [{ userId: 41, salary: "3000.00", food: "400.00", other: "200.00",
+        calculationVersion: 2, days: [], monthlySummary: { overtimeHours: 10, absenceDays: 2 } }];
+      const baseline = process.argv.includes("--spacing-baseline");
+      const metrics = [];
+      for (const language of ["ar", "en"]) {
+        lang = language;
+        await open();
+        for (const width of [390, 768, 1440]) {
+          await send("Emulation.setDeviceMetricsOverride", { width, height: 930, deviceScaleFactor: 1, mobile: false });
+          await evaluate("window.scrollTo(0,0)");
+          check(`${language}/${width} payroll page stays within viewport`, await evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1"));
+          check(`${language}/${width} preserves all seven columns`, await evaluate("document.querySelector('.mp-table tbody tr').cells.length"), 7);
+          check(`${language}/${width} keeps named inputs and keyboard focus`, await evaluate(`(()=>{
+            const input=document.querySelector('.mp-inline-input');input.focus();
+            return !!input.getAttribute('aria-label')&&getComputedStyle(input).outlineStyle!=='none';
+          })()`));
+          const metric = await evaluate(`(()=>{
+            const table=document.querySelector('.mp-table'), row=table.querySelector('tbody tr'),
+              cell=row.querySelector('td'), hero=document.querySelector('.hr-page>.page-hero');
+            return {tableTop:Math.round(table.getBoundingClientRect().top+scrollY),
+              heroHeight:Math.round(hero.getBoundingClientRect().height),rowHeight:Math.round(row.getBoundingClientRect().height),
+              cellPadding:getComputedStyle(cell).padding,outerGap:getComputedStyle(document.querySelector('.hr-page')).rowGap};
+          })()`);
+          metrics.push({ language, width, ...metric });
+          if (!baseline) {
+            check(`${language}/${width} gives employee rows more breathing room`, metric.rowHeight >= 90);
+            check(`${language}/${width} reduces space around the payroll workspace`, parseFloat(metric.outerGap) < 18);
+            check(`${language}/${width} compacts the HR header only for payroll`, metric.heroHeight < (width === 1440 ? 148 : width === 768 ? 190 : 212));
+          }
+          await evaluate(`{
+            const body=document.querySelector('.mp-table tbody'), row=body.firstElementChild;
+            for(let i=0;i<20;i++){const copy=row.cloneNode(true);copy.dataset.layoutProbe='true';body.append(copy);}
+            window.scrollTo(0,0);
+          }`);
+          await snapshot(`spacing-${baseline ? "before" : "after"}-${language}-${width}`);
+          await evaluate("document.querySelectorAll('[data-layout-probe]').forEach(row=>row.remove())");
+        }
+      }
+      check("spacing checks never wrote payroll or salary data", requests.every(request=>request.startsWith("GET ")));
+      console.log("SPACING_METRICS", JSON.stringify(metrics));
+      console.log(`PASS ${checks} payroll spacing checks`);
+      return;
+    }
     if (process.argv.includes("--salary-navigation-only")) {
       const navigate = async (path, ready) => {
         await evaluate("window.__oldPayrollDocument=true");
