@@ -9,7 +9,7 @@ const path = require("node:path");
 const WebSocket = require("ws");
 const { randomUUID } = require("node:crypto");
 const { payrollTotals, payrollChanges, validateEntries, monthDays } = require("../server/payroll-engine.ts");
-const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payroll-excel.ts");
+const { createPayrollTemplate, createSavedPayrollWorkbook, parsePayrollWorkbook } = require("../server/payroll-excel.ts");
 const ExcelJS = require("exceljs");
 
 (async () => {
@@ -68,6 +68,17 @@ const ExcelJS = require("exceljs");
         const month = match[1], action = match[2] || "", current = state(month);
         if (failNext?.action === action) { const failure = failNext; failNext = null; return respond(res, action, { message: failure.message }, failure.status); }
         if (!action) return respond(res, action, payload(month));
+        if (action === "/excel") {
+          exported.push(action);
+          const language = req.headers["accept-language"] === "ar" ? "ar" : "en";
+          const buffer = await createSavedPayrollWorkbook(payload(month), language, {
+            nameAr: "مصنع الاختبار", nameEn: "Test Factory",
+            logo: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGpsAAAAASUVORK5CYII=",
+          });
+          res.writeHead(200, { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Content-Disposition": `attachment; filename="payroll-saved-${month}-r${current.revision}-${language}.xlsx"` });
+          return res.end(buffer);
+        }
         if (action === "/template") {
           const buffer = await createPayrollTemplate(month, people, current.entries, profiles);
           if (holdNext === action) { holdNext = null; await new Promise(release => held.push({ action, release })); }
@@ -193,6 +204,7 @@ const ExcelJS = require("exceljs");
     await wait("window.ready&&!!document.querySelector('.mp-table')&&!document.querySelector('.mp-skeleton')");
     const month = await evaluate("document.querySelector('.mp-month').value");
     check("starts with empty month, not the entire user roster", await evaluate("document.querySelectorAll('.mp-table tbody tr').length"), 0);
+    check("Excel export disabled on an unsaved month", await evaluate(`document.querySelector(${JSON.stringify(tid("export-excel"))}).disabled`));
     check("exact requested seven headings", await evaluate("[...document.querySelectorAll('.mp-table thead th')].map(e=>e.textContent.trim())"),
       ["م", "المستخدم", "أيام حضور", "س. إضافي", "أيام غياب", "قيمة إضافي", "صافي الراتب"]);
     await add(3, 0, 0);
@@ -212,6 +224,7 @@ const ExcelJS = require("exceljs");
     check("blank save has no preview", await evaluate("!!document.querySelector('.mp-preview')"), false);
     await value(tid("row-overtime-1"), "10"); await value(tid("row-absence-1"), "2");
     check("inline edit instantly changes final amount", await evaluate("document.querySelector('.mp-table tbody tr').cells[6].textContent"), "3,547.5");
+    check("Excel export disabled for a local draft", await evaluate(`document.querySelector(${JSON.stringify(tid("export-excel"))}).disabled`));
     await evaluate("window.language('en')");
     check("language switch preserves inline totals", await evaluate(`document.querySelector(${JSON.stringify(tid("row-overtime-1"))}).value`), "10");
     check("language switch changes headers", await text(".mp-table thead th"), "No.");
@@ -221,6 +234,7 @@ const ExcelJS = require("exceljs");
     await click(tid("save-preview")); await wait("!!document.querySelector('.mp-preview')");
     check("server preview agrees with immediate money", await evaluate("document.querySelector('.mp-table tbody tr').cells[6].textContent"), "3,547.5");
     check("preview does not commit", state(month).revision, 0);
+    check("Excel export disabled for an uncommitted preview", await evaluate(`document.querySelector(${JSON.stringify(tid("export-excel"))}).disabled`));
     lostCommit = true;
     await click(tid("commit-preview")); await wait("!!document.querySelector('.mp-alert.error')&&!document.querySelector('[data-testid=payroll-commit-preview]').disabled");
     check("lost reply keeps retryable preview", await evaluate("!!document.querySelector('.mp-preview')"));
@@ -320,10 +334,24 @@ const ExcelJS = require("exceljs");
     await mount("en", false);
     check("read-only role cannot edit inline payroll", await evaluate("[...document.querySelectorAll('.mp-inline-input')].every(e=>e.disabled)"));
     check("read-only role cannot import or add", await evaluate(`document.querySelector(${JSON.stringify(tid("import-opener"))}).disabled&&document.querySelector(${JSON.stringify(tid("add-employee-opener"))}).disabled`));
+    for (const language of ["ar", "en"]) {
+      await evaluate(`window.language(${JSON.stringify(language)})`);
+      const count = await evaluate("window.downloads.length");
+      await click(tid("export-excel"));
+      await wait(`window.downloads.length===${count + 1}&&!document.querySelector(${JSON.stringify(tid("export-excel"))}).disabled`);
+      check(`view-only saved Excel download in ${language}`, await evaluate("window.downloads.at(-1)"),
+        `payroll-saved-${month}-r${state(month).revision}-${language}.xlsx`);
+    }
+    const exportsBefore = exported.length;
+    failNext = { action: "/excel", status: 403, message: "Payroll permission was removed." };
+    await click(tid("export-excel")); await wait("!!document.querySelector('.mp-alert.error')");
+    check("Excel permission failure is visible", await text(".mp-alert.error"), "Payroll permission was removed.");
+    check("failed export creates no file", exported.length, exportsBefore);
     await mount("en", true);
     await button("Approve and lock payroll"); await wait("document.querySelector('.mp-status-tag').textContent.includes('Approved')");
     check("approved month blocks inline edits", await evaluate("[...document.querySelectorAll('.mp-inline-input')].every(e=>e.disabled)"));
     check("approved month disables import", await evaluate(`document.querySelector(${JSON.stringify(tid("import-opener"))}).disabled`));
+    check("approved month still allows saved Excel", await evaluate(`!document.querySelector(${JSON.stringify(tid("export-excel"))}).disabled`));
     check("original attendance module was never called", requests.every(r => r.includes("/payroll/")));
     check("no browser or fixture errors", errors, []);
     console.log(`PASS ${checks} payroll-workspace checks`);

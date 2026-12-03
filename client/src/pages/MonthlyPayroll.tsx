@@ -337,6 +337,29 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       if (requestId.current === request && currentMonth.current === targetMonth) setError((cause as Error).message || tx("تعذر تجهيز كشف الرواتب.", "Could not prepare the payroll report."));
     } finally { if (requestId.current === request && currentMonth.current === targetMonth) setBusy(""); }
   };
+  const exportExcel = async () => {
+    if (busy || loading || protectedDraft || !data?.entries.length || data.revision < 1) return;
+    const request = requestId.current, targetMonth = month;
+    setBusy("excel"); setError(""); setNotice("");
+    try {
+      const response = await fetch(`/api/hr/payroll/${encodeURIComponent(targetMonth)}/excel`, {
+        credentials: "include", headers: { "Accept-Language": ar ? "ar" : "en" },
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.message || tx("تعذر تصدير المسير المحفوظ.", "Could not export saved payroll."));
+      }
+      const blob = await response.blob();
+      if (requestId.current !== request || currentMonth.current !== targetMonth) return;
+      const filename = /filename="(payroll-saved-[\w.-]+\.xlsx)"/.exec(response.headers.get("Content-Disposition") || "")?.[1];
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url; anchor.download = filename || `payroll-saved-${targetMonth}.xlsx`; anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (cause) {
+      if (requestId.current === request && currentMonth.current === targetMonth) setError((cause as Error).message || tx("تعذر تصدير المسير المحفوظ.", "Could not export saved payroll."));
+    } finally { if (requestId.current === request && currentMonth.current === targetMonth) setBusy(""); }
+  };
   const exportPayslip = async (userId: number, kind: "print" | "pdf") => {
     if (busy || loading || protectedDraft || !data || data.revision < 1 || !data.entries.some((entry) => entry.userId === userId)) return;
     const request = requestId.current, targetMonth = month, languageCode = ar ? "ar" : "en";
@@ -476,6 +499,9 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
         </button>
         <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("print")}><Printer size={15} aria-hidden="true" />{busy === "print" ? tx("جارٍ التجهيز…", "Preparing…") : tx("طباعة المسير المحفوظ", "Print saved payroll")}</button>
         <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("pdf")}><FileDown size={15} aria-hidden="true" />{busy === "pdf" ? tx("جارٍ التجهيز…", "Preparing…") : tx("تنزيل PDF", "Download PDF")}</button>
+        <button type="button" data-testid="payroll-export-excel" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1}
+          title={tx("يصدّر المراجعة المحفوظة فقط، وليس نموذج الإدخال أو المعاينة.", "Exports the saved revision only, not the input template or preview.")}
+          onClick={() => void exportExcel()}><FileDown size={15} aria-hidden="true" />{busy === "excel" ? tx("جارٍ التنزيل…", "Downloading…") : tx("تصدير المسير المحفوظ Excel", "Export saved payroll Excel")}</button>
       </div>
     </header>
     {protectedDraft && <p className="mp-policy">{tx("المعاينة لا تحفظ شيئًا؛ راجعها ثم أكّد الحفظ. إلغاء المعاينة لا يمس المسودة.", "Preview saves nothing. Review it, then confirm. Closing the preview keeps your draft safe.")}</p>}

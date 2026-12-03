@@ -1,7 +1,93 @@
 import ExcelJS from "exceljs";
 import { Worker } from "node:worker_threads";
-import type { PayrollEmployee, PayrollEntry, SalaryProfile } from "@shared/payroll";
+import type { PayrollEmployee, PayrollEntry, PayrollSavedReport, SalaryProfile } from "@shared/payroll";
 import { calculatePayroll, payrollError, validateEntries } from "./payroll-engine";
+
+type PayrollBranding = { nameAr: string; nameEn: string; logo: string };
+const containsArabic = (value: string) => /[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]/u.test(value);
+// ExcelJS serializes strings as text, not formula objects. Prefix dangerous
+// leading characters as well, so spreadsheet conversions remain safe.
+const reportText = (value: string) => /^[\s\uFEFF]*[=+@-]/u.test(value) ? `'${value}` : value;
+const englishText = (value: string | null | undefined) => value?.trim() && !containsArabic(value) ? value.trim() : "";
+
+/** A calculated report, intentionally separate from the three-column input template. */
+export async function createSavedPayrollWorkbook(snapshot: PayrollSavedReport, language: "ar" | "en", branding: PayrollBranding) {
+  if (snapshot.revision < 1 || !snapshot.entries.length) payrollError("Save payroll before exporting Excel.", 409);
+  const ar = language === "ar";
+  const tx = (arabic: string, english: string) => ar ? arabic : english;
+  const logo = /^data:image\/(png|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)$/.exec(branding.logo);
+  if (!logo) payrollError("Factory logo must be PNG or JPEG.");
+  const factory = ar ? branding.nameAr : englishText(branding.nameEn) || "Modern Plastic Bag Factory";
+  const book = new ExcelJS.Workbook();
+  book.creator = factory;
+  const sheet = book.addWorksheet(tx("المسير المحفوظ", "Saved payroll"), {
+    views: [{ state: "frozen", ySplit: 6, rightToLeft: ar }],
+    pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: "1:6" },
+  });
+  sheet.columns = [8, 38, 22, 22, 22, 24, 26].map(width => ({ width }));
+  for (const row of [1, 2, 3, 4, 5]) sheet.mergeCells(row, 1, row, 7);
+  sheet.getCell("A1").value = reportText(factory);
+  sheet.getCell("A2").value = tx("مسير الرواتب المحفوظ", "Saved monthly payroll");
+  sheet.getCell("A3").value = `${tx("الشهر", "Month")}: ${snapshot.month} · ${tx("المراجعة", "Revision")}: ${snapshot.revision}`;
+  sheet.getCell("A4").value = snapshot.status === "approved"
+    ? tx("معتمد ومقفل", "Approved and locked") : tx("محفوظ — غير معتمد", "Saved — not approved");
+  const incomplete = snapshot.entries.some(entry => !snapshot.totals[String(entry.userId)]?.ready);
+  sheet.getCell("A5").value = incomplete
+    ? tx("تنبيه: توجد بيانات غير مكتملة؛ القيم المحفوظة أدناه تحتاج مراجعة.", "Warning: incomplete payroll data; saved values below require review.")
+    : tx("القيم من المراجعة المحفوظة؛ ليس نموذج إدخال. المبالغ بالريال السعودي.", "Values from the saved revision; not an input template. Amounts in SAR.");
+  sheet.getRow(1).height = 48;
+  sheet.getRow(2).height = 28;
+  sheet.getRow(5).height = 30;
+  const imageId = book.addImage({ base64: branding.logo, extension: logo[1] === "png" ? "png" : "jpeg" });
+  sheet.addImage(imageId, { tl: { col: ar ? 6 : 0, row: 0 }, ext: { width: 60, height: 60 } });
+  sheet.getRow(6).values = ar
+    ? ["م", "المستخدم", "أيام الحضور", "ساعات الإضافي", "أيام الغياب", "مبلغ الإضافي", "صافي الراتب"]
+    : ["No.", "User", "Attendance days", "Overtime hours", "Absence days", "Overtime pay", "Net salary"];
+  const sums = [0, 0, 0];
+  let overtimeCents = 0n, netCents = 0n;
+  const exactCents = (value: string) => {
+    if (!/^-?\d+(?:\.\d{1,2})?$/.test(value)) payrollError("Invalid saved payroll amount.");
+    const negative = value.startsWith("-");
+    const [whole, fraction = ""] = value.replace(/^-/, "").split(".");
+    return (BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"))) * (negative ? -1n : 1n);
+  };
+  const numericMoney = (value: bigint) => {
+    if (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER)) payrollError("Saved payroll amount exceeds Excel precision.");
+    return Number(value) / 100;
+  };
+  const people = new Map(snapshot.employees.map(person => [person.id, person]));
+  snapshot.entries.forEach((entry, index) => {
+    const totals = snapshot.totals[String(entry.userId)];
+    if (!totals) payrollError("Missing saved payroll totals.");
+    const absence = entry.monthlySummary?.absenceDays ?? totals.deductionMinutes / 480;
+    const overtime = entry.monthlySummary?.overtimeHours ?? totals.overtimeMinutes / 60;
+    const attendance = 30 - absence;
+    if (![absence, overtime, attendance].every(Number.isFinite)) payrollError("Invalid saved payroll quantities.");
+    const person = people.get(entry.userId);
+    const name = ar
+      ? person?.nameAr?.trim() || person?.nameEn?.trim() || person?.username?.trim() || `الموظف ${entry.userId}`
+      : englishText(person?.nameEn) || englishText(person?.username) || `Employee ${entry.userId}`;
+    const pay = exactCents(totals.overtime), net = exactCents(totals.net);
+    sheet.addRow([index + 1, reportText(name), attendance, overtime, absence, numericMoney(pay), numericMoney(net)]);
+    sums[0] += attendance; sums[1] += overtime; sums[2] += absence;
+    overtimeCents += pay; netCents += net;
+  });
+  const total = sheet.addRow(["", tx("الإجمالي", "Total"), ...sums, numericMoney(overtimeCents), numericMoney(netCents)]);
+  for (let column = 3; column <= 7; column++) sheet.getColumn(column).numFmt = "#,##0.00";
+  sheet.getColumn(2).numFmt = "@";
+  sheet.eachRow(row => {
+    row.font = { name: "Arial", size: 11, bold: row.number <= 6 || row.number === total.number };
+    row.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+    if (row.number > 6) row.height = 30;
+  });
+  for (const row of [sheet.getRow(6), total]) {
+    row.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF12645E" } };
+    row.font = { ...row.font, color: { argb: "FFFFFFFF" }, bold: true };
+  }
+  sheet.autoFilter = { from: "A6", to: `G${total.number - 1}` };
+  sheet.pageSetup.printArea = `A1:G${total.number}`;
+  return Buffer.from(await book.xlsx.writeBuffer());
+}
 
 /** Bound expanded ZIP size before handing an XLSX archive to the parser. */
 export function validateWorkbookArchive(buffer: Buffer) {
