@@ -1,7 +1,7 @@
 export const payrollReportCss = String.raw`
 @font-face { font-family: Payroll; src: url("/fonts/payroll/DejaVuSans.ttf") format("truetype"); font-weight: 400; font-display: block; }
 @font-face { font-family: Payroll; src: url("/fonts/payroll/DejaVuSans-Bold.ttf") format("truetype"); font-weight: 600 900; font-display: block; }
-@page { size: A4 landscape; margin: 10mm; }
+@page { size: A4 landscape; margin: 5mm 10mm; }
 :root {
   color-scheme: light;
   --report-ink: #263a37;
@@ -24,7 +24,7 @@ body[dir="rtl"] { direction: rtl; text-align: right; }
 body[dir="ltr"] { direction: ltr; text-align: left; }
 .payroll-document { width: 277mm; margin: 0 auto; }
 .payroll-page {
-  position: relative; display: flex; flex-direction: column; width: 277mm; height: 177mm;
+  position: relative; display: flex; flex-direction: column; width: 277mm; height: 200mm;
   margin: 0 auto; padding: 0 0 9mm; break-after: page; page-break-after: always;
 }
 .payroll-page:last-child { break-after: auto; page-break-after: auto; }
@@ -71,14 +71,9 @@ body[dir="ltr"] { direction: ltr; text-align: left; }
   padding-top: 2mm; padding-bottom: 2mm; border-color: var(--report-rule-strong); background: var(--report-tint);
   color: #304942; font-size: 9px; font-weight: 700; text-align: center;
 }
-.payroll-table th:first-child, .payroll-table td:first-child { width: 24%; }
-.payroll-table th:nth-child(2), .payroll-table td:nth-child(2),
-.payroll-table th:nth-child(3), .payroll-table td:nth-child(3),
-.payroll-table th:nth-child(4), .payroll-table td:nth-child(4),
-.payroll-table th:nth-child(5), .payroll-table td:nth-child(5),
-.payroll-table th:nth-child(6), .payroll-table td:nth-child(6),
-.payroll-table th:nth-child(7), .payroll-table td:nth-child(7) { width: 12.66%; }
 .payroll-table td { text-align: start; }
+.payroll-table td.payroll-employee-name { text-align: center; font-weight: 700; }
+.payroll-table td.payroll-employee-name :is(strong, small) { font-weight: 700; }
 .payroll-table td:nth-child(n + 2) { text-align: center; font-variant-numeric: tabular-nums; }
 .payroll-table tbody tr, .payroll-table tfoot tr { break-inside: avoid; page-break-inside: avoid; }
 .payroll-table tbody tr:nth-child(even) { background: #f8faf8; }
@@ -100,8 +95,8 @@ bdi, .payroll-month, .payroll-table td:nth-child(n + 2) { font-variant-numeric: 
   .payroll-page { margin: 10mm auto; background: var(--report-paper); box-shadow: 0 2mm 8mm rgb(38 58 55 / 12%); }
 }
 @media print {
-  html, body { width: 277mm; min-height: 177mm; margin: 0; background: var(--report-paper); }
-  .payroll-document, .payroll-page { width: 277mm; height: 177mm; margin: 0; }
+  html, body { width: 277mm; min-height: 200mm; margin: 0; background: var(--report-paper); }
+  .payroll-document, .payroll-page { width: 277mm; height: 200mm; margin: 0; }
   .payroll-page { box-shadow: none; }
   .payroll-table tr, .payroll-header, .payroll-meta, .payroll-warning, .payroll-footer { break-inside: avoid; page-break-inside: avoid; }
 }

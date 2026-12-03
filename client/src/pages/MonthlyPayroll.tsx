@@ -6,6 +6,7 @@ import { PayrollPreview } from "../components/payroll/PayrollPreview";
 import { PayrollRosterEntry, type PayrollAddDraft } from "../components/payroll/PayrollRosterEntry";
 import { PayrollRowActions } from "../components/payroll/PayrollRowActions";
 import { calculateMonthlySummary } from "../../../shared/payroll-summary";
+import { openPayrollPrintPreview } from "../lib/payroll-print-preview";
 import type { PayrollDay, PayrollDayStatus, PayrollEmployee, PayrollEntry, PayrollMonth, PayrollPayslip, PayrollPreview as PayrollPreviewData, PayrollTotals } from "../../../shared/payroll";
 import "./monthly-payroll.css";
 
@@ -342,17 +343,20 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const exportSaved = async (kind: "print" | "pdf") => {
     if (busy || loading || protectedDraft || !data?.entries.length || data.revision < 1) return;
     const request = requestId.current, targetMonth = month, languageCode = ar ? "ar" : "en";
+    let previewWindow: Window | undefined;
     setBusy(kind); setError(""); setNotice("");
     try {
+      if (kind === "print") previewWindow = openPayrollPrintPreview(languageCode);
       const [saved, report] = await Promise.all([
         hrApi<PayrollMonth>(`/payroll/${encodeURIComponent(targetMonth)}/report`, { headers: languageHeaders() }),
         import("../lib/payroll-report"),
       ]);
-      if (requestId.current !== request || currentMonth.current !== targetMonth) return;
+      if (requestId.current !== request || currentMonth.current !== targetMonth) { previewWindow?.close(); return; }
       setData(saved);
-      if (kind === "print") await report.printPayrollReport(saved, languageCode);
+      if (kind === "print") await report.printPayrollReport(saved, languageCode, previewWindow);
       else await report.downloadPayrollPdf(saved, languageCode);
     } catch (cause) {
+      previewWindow?.close();
       if (requestId.current === request && currentMonth.current === targetMonth) setError((cause as Error).message || tx("تعذر تجهيز كشف الرواتب.", "Could not prepare the payroll report."));
     } finally { if (requestId.current === request && currentMonth.current === targetMonth) setBusy(""); }
   };

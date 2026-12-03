@@ -2,6 +2,7 @@ import type { PayrollMonth, PayrollPayslip } from "../../../shared/payroll";
 import { loadReportBranding, type ReportBranding } from "./hr-monthly-report";
 import { payrollReportCss } from "./payroll-report.css";
 import { payrollPayslipCss } from "./payroll-payslip.css";
+import { openPayrollPrintPreview } from "./payroll-print-preview";
 
 type Language = "ar" | "en";
 type PayrollLine = {
@@ -99,12 +100,12 @@ function lineName(employee: PayrollLine["employee"], language: Language, userId:
 }
 
 function rowHtml(line: PayrollLine, language: Language) {
-  return `<td>${lineName(line.employee, language, line.entry.userId)}</td>
+  return `<td class="payroll-employee-name">${lineName(line.employee, language, line.entry.userId)}</td>
     <td><bdi>${escape(money(line.entry.salary, language))}</bdi></td>
     <td><bdi>${escape(money(line.entry.food, language))}</bdi></td>
     <td><bdi>${escape(money(line.entry.other ?? "0.00", language))}</bdi></td>
     <td><bdi>${escape(money(line.totals?.overtime, language))}</bdi><small class="payroll-detail">${escape(label(language, "الساعات", "Hours"))}: ${escape(quantity(overtimeHours(line), language))}</small></td>
-    <td><bdi>${escape(money(line.totals?.deduction, language))}</bdi></td>
+    <td><bdi>${escape(money(line.totals?.deduction, language))}</bdi><small class="payroll-detail payroll-absence">${escape(label(language, "أيام الغياب", "Absence days"))}: ${escape(quantity(absenceDays(line), language))}</small></td>
     <td><bdi>${escape(money(line.totals?.net, language))}</bdi></td>`;
 }
 
@@ -191,7 +192,7 @@ export function payrollReportHtml(report: PayrollMonth, branding: ReportBranding
   <p class="payroll-formulas">${label(language,
     "الإضافي: الأساسي ÷ 30 ÷ 8 × الساعات × 1.5. خصم الإصدار 1: الأساسي ÷ 30 × أيام الغياب. خصم الإصدار 2: (الأساسي + بدل الطعام + البدلات الأخرى) ÷ 30 × أيام الغياب. يعرض التقرير ساعات/أيام الملخص الشهري عند توفره، ولا يحوّلها إلى أيام حضور يومية.",
     "Overtime: base ÷ 30 ÷ 8 × hours × 1.5. Version 1 deduction: base ÷ 30 × absence days. Version 2 deduction: (base + food + other allowances) ÷ 30 × absence days. Monthly summary hours/days are shown as entered and are not converted into daily attendance records.")}</p>
-  <table class="payroll-table"><colgroup><col style="width:24%">${Array.from({ length: 5 }, () => '<col style="width:15.2%">').join("")}</colgroup>
+  <table class="payroll-table"><colgroup>${[26, 14, 10, 12, 12, 12, 14].map(width => `<col style="width:${width}%">`).join("")}</colgroup>
   <thead><tr>${[
     label(language, "الموظف", "Employee"), label(language, "الراتب", "Salary"),
     label(language, "الطعام", "Food"), label(language, "بدلات أخرى", "Other allowances"), label(language, "الإضافي", "Overtime"),
@@ -276,17 +277,39 @@ export async function preparePayrollReport(report: PayrollMonth, branding: Repor
   }
 }
 
-export async function printPayrollReport(report: PayrollMonth, language: Language) {
+export async function printPayrollReport(report: PayrollMonth, language: Language, previewWindow?: Window) {
+  const target = previewWindow || openPayrollPrintPreview(language);
+  try {
   const branding = await loadReportBranding(language);
   if (!branding.companyNameAr?.trim() || !branding.companyNameEn?.trim()) {
     throw new Error(label(language, "يلزم إدخال اسمي المصنع بالعربية والإنجليزية.", "Both Arabic and English factory names are required."));
   }
   const prepared = await preparePayrollReport(report, branding, language);
-  const target = prepared.frame.contentWindow!;
-  target.addEventListener("afterprint", prepared.dispose, { once: true });
-  window.setTimeout(prepared.dispose, 300000);
-  target.focus();
-  target.print();
+  try {
+    if (target.closed) return;
+    const doc = target.document;
+    doc.open();
+    doc.write(`<!doctype html>${prepared.frame.contentDocument!.documentElement.outerHTML}`);
+    doc.close();
+    const style = doc.createElement("style");
+    style.textContent = `.payroll-preview-tools{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:center;gap:16px;padding:12px;background:#183b3d;color:white;font:14px Payroll,sans-serif}.payroll-preview-tools button{padding:8px 24px;border:0;border-radius:4px;background:#fff;color:#183b3d;font:700 14px Payroll,sans-serif;cursor:pointer}.payroll-preview-tools button:focus-visible{outline:3px solid #b37d2e;outline-offset:3px}@media screen and (max-width:1060px){body{overflow-x:auto}.payroll-preview-tools{position:sticky;left:0;width:100vw}}@media print{.payroll-preview-tools{display:none!important}}`;
+    doc.head.append(style);
+    const toolbar = doc.createElement("nav");
+    toolbar.className = "payroll-preview-tools";
+    toolbar.setAttribute("aria-label", label(language, "أدوات المعاينة", "Preview tools"));
+    const title = doc.createElement("span");
+    title.textContent = label(language, "معاينة المسير المحفوظ", "Saved payroll preview");
+    const print = doc.createElement("button");
+    print.type = "button";
+    print.disabled = true;
+    print.textContent = label(language, "طباعة", "Print");
+    print.addEventListener("click", () => { target.focus(); target.print(); });
+    toolbar.append(title, print);
+    doc.body.prepend(toolbar);
+    await timeout(doc.fonts.ready, "preview fonts");
+    if (!target.closed) { print.disabled = false; target.focus(); }
+  } finally { prepared.dispose(); }
+  } catch (error) { if (!target.closed) target.close(); throw error; }
 }
 
 export async function downloadPayrollPdf(report: PayrollMonth, language: Language) {
