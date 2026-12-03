@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { isDeepStrictEqual } from "node:util";
 import type { PayrollChange, PayrollDay, PayrollEntry, PayrollTotals } from "@shared/payroll";
+import { calculateMonthlySummary } from "../shared/payroll-summary";
 
 export function payrollError(message: string, status = 400): never {
   throw Object.assign(new Error(message), { status });
@@ -74,6 +76,12 @@ export function formatCents(value: bigint) {
 }
 const roundRatio = (numerator: bigint, denominator: bigint) => (numerator + denominator / 2n) / denominator;
 export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTotals {
+  if (entry.monthlySummary) {
+    monthDays(month);
+    const totals = calculateMonthlySummary(entry);
+    if (!totals) payrollError("Invalid monthly payroll summary.");
+    return totals;
+  }
   let overtimeMinutes = 0, deductionMinutes = 0;
   const days = new Map(entry.days.map(day => [day.date, day]));
   let pending = 0;
@@ -86,20 +94,11 @@ export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTot
     }
     if (day.status === "absent" || day.status === "unpaid_leave") deductionMinutes += 480;
   }
-  if (entry.monthlySummary) {
-    overtimeMinutes = entry.monthlySummary.overtimeHours * 60;
-    deductionMinutes = entry.monthlySummary.absenceDays * 480;
-    pending = 0;
-  }
   // Exact integer cents × rational rate. Round only monthly components, not hours.
   const basic = cents(entry.salary), food = cents(entry.food), other = cents(entry.other ?? "0");
-  const deductionBase = entry.calculationVersion === 2 || entry.monthlySummary ? basic + food + other : basic;
-  const overtime = entry.monthlySummary
-    ? roundRatio(basic * BigInt(Math.round(entry.monthlySummary.overtimeHours * 100)) * 3n, 48000n)
-    : roundRatio(basic * BigInt(overtimeMinutes) * 3n, 28800n);
-  const deduction = entry.monthlySummary
-    ? roundRatio(deductionBase * BigInt(Math.round(entry.monthlySummary.absenceDays * 100)), 3000n)
-    : roundRatio(deductionBase * BigInt(deductionMinutes), 14400n);
+  const deductionBase = entry.calculationVersion === 2 ? basic + food + other : basic;
+  const overtime = roundRatio(basic * BigInt(overtimeMinutes) * 3n, 28800n);
+  const deduction = roundRatio(deductionBase * BigInt(deductionMinutes), 14400n);
   return {
     overtimeMinutes, deductionMinutes, pending, ready: pending === 0 && basic > 0n,
     overtime: formatCents(overtime), deduction: formatCents(deduction),
@@ -125,7 +124,7 @@ export function payrollChanges(before: PayrollEntry[], after: PayrollEntry[]): P
   const old = new Map(before.map(entry => [entry.userId, entry]));
   for (const entry of after) {
     const previous = old.get(entry.userId);
-    if (JSON.stringify(previous?.monthlySummary ?? null) !== JSON.stringify(entry.monthlySummary ?? null) ||
+    if (!isDeepStrictEqual(previous?.monthlySummary ?? null, entry.monthlySummary ?? null) ||
         (previous?.calculationVersion ?? 1) !== (entry.calculationVersion ?? 1)) changes.push({
       userId: entry.userId, date: null,
       before: JSON.stringify({ monthlySummary: previous?.monthlySummary ?? null, calculationVersion: previous?.calculationVersion ?? 1 }),
@@ -141,7 +140,7 @@ export function payrollChanges(before: PayrollEntry[], after: PayrollEntry[]): P
     const newDays = new Map(entry.days.map(day => [day.date, day]));
     for (const date of new Set([...oldDays.keys(), ...newDays.keys()])) {
       const a = oldDays.get(date), b = newDays.get(date);
-      if (JSON.stringify(a) !== JSON.stringify(b)) changes.push({
+      if (!isDeepStrictEqual(a, b)) changes.push({
         userId: entry.userId, date, before: JSON.stringify(a ?? null), after: JSON.stringify(b ?? null),
       });
     }
@@ -157,7 +156,7 @@ export function markManualChanges(before: PayrollEntry[], after: PayrollEntry[])
   const original = new Map(before.flatMap(entry => entry.days.map(day => [`${entry.userId}:${day.date}`, day] as const)));
   for (const entry of after) for (const day of entry.days) {
     const prev = original.get(`${entry.userId}:${day.date}`);
-    if (JSON.stringify(prev) === JSON.stringify(day)) continue;
+    if (isDeepStrictEqual(prev, day)) continue;
     if (!day.note && day.status !== "pending") payrollError(`A review note is required: ${entry.userId} / ${day.date}`);
     day.source = "manual";
     // Editing hours/notes does not change the stored assignment designation.
