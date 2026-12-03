@@ -471,246 +471,250 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const previewIsImport = !!preview && previewSource === "import";
   const importDiff = preview ? classifyImportChanges() : null;
 
-  return <div className="monthly-payroll" dir={ar ? "rtl" : "ltr"}>
-    <header className="mp-toolbar">
-      <div className="mp-heading">
-        <span className="mp-eyebrow">{tx("الموارد البشرية / الرواتب", "HUMAN RESOURCES / PAYROLL")}</span>
-        <h2>{tx("مسير الرواتب الشهري", "Monthly payroll")}</h2>
-        <p>{tx("إدخال شهري سريع للإضافي والغياب، دون ازدحام تفاصيل الحضور.", "A focused monthly entry for overtime and absence, without attendance clutter.")}</p>
-      </div>
-      <div className="mp-toolbar-actions">
-        <label className="mp-field">{tx("الشهر", "Payroll month")}
-          <input aria-label={tx("شهر مسير الرواتب", "Payroll month")} className="mp-month" type="month" value={month} disabled={busy === "commit" || busy === "approve" || busy === "reopen"} onChange={(event) => changeMonth(event.target.value)} />
-        </label>
-        <button type="button" className="mp-btn" disabled={!!busy || loading} onClick={() => {
-          if (protectedDraft && !window.confirm(tx("تجاهل التعديلات غير المحفوظة وتحديث المسير؟", "Discard unsaved changes and refresh payroll?"))) return;
-          setDraft(null); setPreview(null); setPreviewSource(null); clearTransient(); setRefreshNonce((value) => value + 1);
-        }}><RefreshCw size={15} aria-hidden="true" />{tx("تحديث المسير", "Refresh payroll")}</button>
-        <button type="button" className="mp-btn soft" disabled={!!busy || loading} onClick={() => void downloadTemplate()}><Download size={15} aria-hidden="true" />{busy === "template" ? tx("جارٍ التنزيل…", "Downloading…") : tx("تنزيل النموذج", "Download template")}</button>
-        <button type="button" data-testid="payroll-import-opener" className="mp-btn mp-btn-secondary" disabled={!canManage || !!busy || loading} onClick={() => {
-          setSupportOpen(true);
-          requestAnimationFrame(() => document.getElementById("mp-import-file")?.focus());
-        }}><Upload size={15} aria-hidden="true" />{tx("استيراد", "Import")}</button>
-        <button type="button" data-testid="payroll-add-employee-opener" className="mp-btn" disabled={!canManage || !!busy || loading} onClick={() => { document.getElementById("mp-add-employee")?.focus(); setRosterOpen(true); }}><Users size={15} aria-hidden="true" />{tx("إضافة موظف", "Add employee")}</button>
-        <button type="button" data-testid="payroll-save-preview" title={tx("ينشئ معاينة؛ لا يحفظ حتى تأكيدها.", "Creates a preview; does not commit until confirmed.")} className="mp-btn primary" disabled={!canManage || !!busy || loading || !dirty || !!preview} onClick={() => void createPreview("manual")}>
-          <Check size={15} aria-hidden="true" />{busy === "preview" ? tx("جارٍ إعداد المعاينة…", "Preparing preview…") : tx("حفظ", "Save")}
-        </button>
-        <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("print")}><Printer size={15} aria-hidden="true" />{busy === "print" ? tx("جارٍ التجهيز…", "Preparing…") : tx("طباعة المسير المحفوظ", "Print saved payroll")}</button>
-        <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("pdf")}><FileDown size={15} aria-hidden="true" />{busy === "pdf" ? tx("جارٍ التجهيز…", "Preparing…") : tx("تنزيل PDF", "Download PDF")}</button>
-        <button type="button" data-testid="payroll-export-excel" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1}
-          title={tx("يصدّر المراجعة المحفوظة فقط، وليس نموذج الإدخال أو المعاينة.", "Exports the saved revision only, not the input template or preview.")}
-          onClick={() => void exportExcel()}><FileDown size={15} aria-hidden="true" />{busy === "excel" ? tx("جارٍ التنزيل…", "Downloading…") : tx("تصدير المسير المحفوظ Excel", "Export saved payroll Excel")}</button>
-      </div>
-    </header>
-    {protectedDraft && <p className="mp-policy">{tx("المعاينة لا تحفظ شيئًا؛ راجعها ثم أكّد الحفظ. إلغاء المعاينة لا يمس المسودة.", "Preview saves nothing. Review it, then confirm. Closing the preview keeps your draft safe.")}</p>}
-    <div className="mp-policy" aria-label={tx("أساس الاحتساب", "Calculation basis")}>
-      <ShieldCheck size={16} aria-hidden="true" />
-      <strong>{tx("أساس راتبي", "Wage basis")}</strong>
-      <span>{tx("أيام الحضور = 30 − أيام الغياب، وليست عدد البصمات الفعلية.", "Attendance days = 30 − absence days; this is not a count of clock stamps.")}</span>
-    </div>
-    {error && <div className="mp-alert error" role="alert">{error}</div>}
-    {notice && <div className="mp-alert success" role="status">{notice}</div>}
-    {needsRecalc && <div className="mp-alert warning" role="status">{tx("المبالغ أدناه مسودة فورية وغير محفوظة؛ استخدم «حفظ» لمعاينة الحساب على الخادم.", "Values below are an instant, unsaved draft. Use “Save” to request the server preview.")}</div>}
-
-    {canManage && data && <details className="mp-supporting-tools" open={supportOpen} onToggle={(event) => {
-      if (event.currentTarget.open !== supportOpen) setSupportOpen(event.currentTarget.open);
-    }}>
-      <summary>{tx("أدوات مساندة · الاستيراد ومزامنة الحضور", "Supporting tools · import and attendance sync")}</summary>
-      <section className="mp-section" aria-label={tx("أدوات مسير الرواتب المساندة", "Supporting payroll tools")}>
-        <div className="mp-section-head"><div><span className="mp-eyebrow">{tx("إجراءات غير يومية", "SUPPORTING ACTIONS")}</span><h3>{tx("استيراد استبدالي", "Replacement import")}</h3>
-          <p>{tx("المعاينة تعرض فقط الموظفين الصالحين في الملف، وتكشف من سيضاف أو يتغير أو يزال قبل التأكيد.", "The preview includes only populated valid file employees and identifies additions, updates, and removals before confirmation.")}</p>
-        </div></div>
-        <p className="mp-supporting-note">{tx("الإضافي = الأساسي ÷ 30 ÷ 8 × الساعات × 1.5. خصم الغياب = الأساسي والبدلات ÷ 30 × أيام الغياب.", "Overtime = base ÷ 30 ÷ 8 × hours × 1.5. Absence deduction = base and allowances ÷ 30 × absence days.")}</p>
-        <div className="mp-add-row">
-          <label className="mp-field">{tx("ملف Excel للاستبدال", "Excel replacement file")}
-            <input id="mp-import-file" data-testid="payroll-import-file" aria-label={tx("ملف Excel للاستيراد", "Excel file for replacement import")} type="file" accept=".xlsx" disabled={!!busy} onChange={(event) => { setUpload(event.target.files?.[0] || null); setPreview(null); setPreviewSource(null); setError(""); }} />
-            <small>{tx("ثلاثة أعمدة: المستخدم، إجمالي ساعات الإضافي، إجمالي أيام الغياب. تُحفظ البيانات بعد تأكيد المعاينة فقط.", "Three columns: user, total overtime hours, total absence days. Data changes only after confirming the preview.")}</small>
+  return (
+    <div className="monthly-payroll" dir={ar ? "rtl" : "ltr"}>
+      <header className="mp-toolbar">
+        <div className="mp-heading">
+          <span className="mp-eyebrow">{tx("الموارد البشرية / الرواتب", "HUMAN RESOURCES / PAYROLL")}</span>
+          <h2>{tx("مسير الرواتب الشهري", "Monthly payroll")}</h2>
+          <p>{tx("إدخال شهري سريع للإضافي والغياب، دون ازدحام تفاصيل الحضور.", "A focused monthly entry for overtime and absence, without attendance clutter.")}</p>
+        </div>
+        <div className="mp-toolbar-actions">
+          <label className="mp-field">{tx("الشهر", "Payroll month")}
+            <input aria-label={tx("شهر مسير الرواتب", "Payroll month")} className="mp-month" type="month" value={month} disabled={busy === "commit" || busy === "approve" || busy === "reopen"} onChange={(event) => changeMonth(event.target.value)} />
           </label>
-          <button type="button" data-testid="payroll-import-preview" className="mp-btn" disabled={!upload || !!busy || loading} onClick={() => void createImportPreview()}><Upload size={15} aria-hidden="true" />{busy === "import" ? tx("جارٍ فحص الملف…", "Checking file…") : tx("معاينة الاستبدال", "Preview replacement")}</button>
-          <details className="mp-attendance-sync">
-            <summary>{tx("معاينة ومزامنة الحضور الفعلي", "Preview actual attendance sync")}</summary>
-            <p>{tx("مسار داعم منفصل عن الإدخال الشهري؛ لا يغيّر الحضور الأصلي.", "A supporting workflow separate from monthly entry; it does not change source attendance.")}</p>
-            <button type="button" className="mp-btn" disabled={!!busy || !!preview} onClick={() => void createPreview("attendance")}><RefreshCw size={15} aria-hidden="true" />{busy === "preview" ? tx("جارٍ تجهيز المعاينة…", "Preparing preview…") : tx("إنشاء معاينة الحضور", "Create attendance preview")}</button>
-            <label className="mp-field mp-check-field"><input type="checkbox" checked={replaceManual} disabled={!!busy} onChange={(event) => setReplaceManual(event.target.checked)} />{tx("استبدال الأيام اليدوية/المستوردة في المعاينة", "Replace manual/import days in preview")}</label>
-          </details>
+          <button type="button" className="mp-btn" disabled={!!busy || loading} onClick={() => {
+            if (protectedDraft && !window.confirm(tx("تجاهل التعديلات غير المحفوظة وتحديث المسير؟", "Discard unsaved changes and refresh payroll?"))) return;
+            setDraft(null); setPreview(null); setPreviewSource(null); clearTransient(); setRefreshNonce((value) => value + 1);
+          }}><RefreshCw size={15} aria-hidden="true" />{tx("تحديث المسير", "Refresh payroll")}</button>
+          <button type="button" className="mp-btn soft" disabled={!!busy || loading} onClick={() => void downloadTemplate()}><Download size={15} aria-hidden="true" />{busy === "template" ? tx("جارٍ التنزيل…", "Downloading…") : tx("تنزيل النموذج", "Download template")}</button>
+          <button type="button" data-testid="payroll-import-opener" className="mp-btn mp-btn-secondary" disabled={!canManage || !!busy || loading} onClick={() => {
+            setSupportOpen(true);
+            requestAnimationFrame(() => document.getElementById("mp-import-file")?.focus());
+          }}><Upload size={15} aria-hidden="true" />{tx("استيراد", "Import")}</button>
+          <button type="button" data-testid="payroll-add-employee-opener" className="mp-btn" disabled={!canManage || !!busy || loading} onClick={() => { document.getElementById("mp-add-employee")?.focus(); setRosterOpen(true); }}><Users size={15} aria-hidden="true" />{tx("إضافة موظف", "Add employee")}</button>
+          <button type="button" data-testid="payroll-save-preview" title={tx("ينشئ معاينة؛ لا يحفظ حتى تأكيدها.", "Creates a preview; does not commit until confirmed.")} className="mp-btn primary" disabled={!canManage || !!busy || loading || !dirty || !!preview} onClick={() => void createPreview("manual")}>
+            <Check size={15} aria-hidden="true" />{busy === "preview" ? tx("جارٍ إعداد المعاينة…", "Preparing preview…") : tx("حفظ", "Save")}
+          </button>
+          <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("print")}><Printer size={15} aria-hidden="true" />{busy === "print" ? tx("جارٍ التجهيز…", "Preparing…") : tx("طباعة المسير المحفوظ", "Print saved payroll")}</button>
+          <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("pdf")}><FileDown size={15} aria-hidden="true" />{busy === "pdf" ? tx("جارٍ التجهيز…", "Preparing…") : tx("تنزيل PDF", "Download PDF")}</button>
+          <button type="button" data-testid="payroll-export-excel" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1}
+            title={tx("يصدّر المراجعة المحفوظة فقط، وليس نموذج الإدخال أو المعاينة.", "Exports the saved revision only, not the input template or preview.")}
+            onClick={() => void exportExcel()}><FileDown size={15} aria-hidden="true" />{busy === "excel" ? tx("جارٍ التنزيل…", "Downloading…") : tx("تصدير المسير المحفوظ Excel", "Export saved payroll Excel")}</button>
         </div>
+      </header>
+      {protectedDraft && <p className="mp-policy">{tx("المعاينة لا تحفظ شيئًا؛ راجعها ثم أكّد الحفظ. إلغاء المعاينة لا يمس المسودة.", "Preview saves nothing. Review it, then confirm. Closing the preview keeps your draft safe.")}</p>}
+      <div className="mp-policy" aria-label={tx("أساس الاحتساب", "Calculation basis")}>
+        <ShieldCheck size={16} aria-hidden="true" />
+        <strong>{tx("أساس راتبي", "Wage basis")}</strong>
+        <span>{tx("أيام الحضور = 30 − أيام الغياب، وليست عدد البصمات الفعلية.", "Attendance days = 30 − absence days; this is not a count of clock stamps.")}</span>
+      </div>
+      {error && <div className="mp-alert error" role="alert">{error}</div>}
+      {notice && <div className="mp-alert success" role="status">{notice}</div>}
+      {needsRecalc && <div className="mp-alert warning" role="status">{tx("المبالغ أدناه مسودة فورية وغير محفوظة؛ استخدم «حفظ» لمعاينة الحساب على الخادم.", "Values below are an instant, unsaved draft. Use “Save” to request the server preview.")}</div>}
+
+      {canManage && data && <details className="mp-supporting-tools" open={supportOpen} onToggle={(event) => {
+        if (event.currentTarget.open !== supportOpen) setSupportOpen(event.currentTarget.open);
+      }}>
+        <summary>{tx("أدوات مساندة · الاستيراد ومزامنة الحضور", "Supporting tools · import and attendance sync")}</summary>
+        <section className="mp-section" aria-label={tx("أدوات مسير الرواتب المساندة", "Supporting payroll tools")}>
+          <div className="mp-section-head"><div><span className="mp-eyebrow">{tx("إجراءات غير يومية", "SUPPORTING ACTIONS")}</span><h3>{tx("استيراد استبدالي", "Replacement import")}</h3>
+            <p>{tx("المعاينة تعرض فقط الموظفين الصالحين في الملف، وتكشف من سيضاف أو يتغير أو يزال قبل التأكيد.", "The preview includes only populated valid file employees and identifies additions, updates, and removals before confirmation.")}</p>
+          </div></div>
+          <p className="mp-supporting-note">{tx("الإضافي = الأساسي ÷ 30 ÷ 8 × الساعات × 1.5. خصم الغياب = الأساسي والبدلات ÷ 30 × أيام الغياب.", "Overtime = base ÷ 30 ÷ 8 × hours × 1.5. Absence deduction = base and allowances ÷ 30 × absence days.")}</p>
+          <div className="mp-add-row">
+            <label className="mp-field">{tx("ملف Excel للاستبدال", "Excel replacement file")}
+              <input id="mp-import-file" data-testid="payroll-import-file" aria-label={tx("ملف Excel للاستيراد", "Excel file for replacement import")} type="file" accept=".xlsx" disabled={!!busy} onChange={(event) => { setUpload(event.target.files?.[0] || null); setPreview(null); setPreviewSource(null); setError(""); }} />
+              <small>{tx("ثلاثة أعمدة: المستخدم، إجمالي ساعات الإضافي، إجمالي أيام الغياب. تُحفظ البيانات بعد تأكيد المعاينة فقط.", "Three columns: user, total overtime hours, total absence days. Data changes only after confirming the preview.")}</small>
+            </label>
+            <button type="button" data-testid="payroll-import-preview" className="mp-btn" disabled={!upload || !!busy || loading} onClick={() => void createImportPreview()}><Upload size={15} aria-hidden="true" />{busy === "import" ? tx("جارٍ فحص الملف…", "Checking file…") : tx("معاينة الاستبدال", "Preview replacement")}</button>
+            <details className="mp-attendance-sync">
+              <summary>{tx("معاينة ومزامنة الحضور الفعلي", "Preview actual attendance sync")}</summary>
+              <p>{tx("مسار داعم منفصل عن الإدخال الشهري؛ لا يغيّر الحضور الأصلي.", "A supporting workflow separate from monthly entry; it does not change source attendance.")}</p>
+              <button type="button" className="mp-btn" disabled={!!busy || !!preview} onClick={() => void createPreview("attendance")}><RefreshCw size={15} aria-hidden="true" />{busy === "preview" ? tx("جارٍ تجهيز المعاينة…", "Preparing preview…") : tx("إنشاء معاينة الحضور", "Create attendance preview")}</button>
+              <label className="mp-field mp-check-field"><input type="checkbox" checked={replaceManual} disabled={!!busy} onChange={(event) => setReplaceManual(event.target.checked)} />{tx("استبدال الأيام اليدوية/المستوردة في المعاينة", "Replace manual/import days in preview")}</label>
+            </details>
+          </div>
+        </section>
+      </details>}
+
+      <section className="mp-summary" aria-label={tx("ملخص مسير الرواتب", "Payroll register")}>
+        <div className="mp-section-head">
+          <div><span className="mp-eyebrow">{tx("كشف الشهر", "MONTH REGISTER")}</span><h3>{tx("بنود الرواتب", "Payroll entries")}</h3>
+            <p>{data ? `${tx("المراجعة", "Revision")} ${number.format(data.revision)} · ${number.format(entries.length)} ${tx("موظفًا", "employees")}` : tx("بيانات الرواتب سرية وتظهر وفق الصلاحيات.", "Payroll is confidential and shown according to permissions.")}</p>
+          </div>
+          <div className="mp-status-row">
+            <span className="mp-status-tag">{data?.status === "approved" ? tx("معتمد ومقفل", "Approved and locked") : tx("مسودة مفتوحة", "Open draft")}</span>
+            <span className={`mp-ready ${ready && !anyInvalidEdit && !needsRecalc ? "yes" : "no"}`} aria-live="polite">
+              {ready && !anyInvalidEdit && !needsRecalc ? tx("المبالغ مكتملة", "Totals ready") : anyInvalidEdit ? tx("مدخلات ناقصة", "Input incomplete") : needsRecalc ? tx("مسودة غير محفوظة", "Unsaved draft") : tx("قيد المراجعة", "Review required")}
+            </span>
+          </div>
+        </div>
+        {loading ? <div aria-label={tx("جارٍ تحميل بيانات الرواتب", "Loading payroll")}><div className="mp-skeleton" /><div className="mp-skeleton" /><div className="mp-skeleton" /></div>
+          : !data ? <div className="mp-empty">{tx("تعذر عرض هذا الشهر. استخدم تحديث المسير لإعادة المحاولة.", "Could not load this month. Use Refresh payroll to try again.")}</div> : <>
+            <div className="mp-table-scroll" role="region" aria-label={tx("جدول الرواتب قابل للتمرير أفقيًا", "Payroll table; scroll horizontally")} tabIndex={0}>
+              <table className="mp-table">
+                <thead><tr>
+                  <th scope="col">{tx("م", "No.")}</th>
+                  <th scope="col" className="mp-employee-col">{tx("المستخدم", "User")}</th>
+                  <th scope="col">{tx("أيام حضور", "Attendance days")}</th>
+                  <th scope="col">{tx("س. إضافي", "OT hours")}</th>
+                  <th scope="col">{tx("أيام غياب", "Absence days")}</th>
+                  <th scope="col">{tx("قيمة إضافي", "Overtime pay")}</th>
+                  <th scope="col" className="mp-net-cell">{tx("صافي الراتب", "Net salary")}</th>
+                </tr></thead>
+                <tbody>{entries.map((entry, index) => {
+                  const person = peopleById.get(entry.userId) || { id: entry.userId, nameAr: null, nameEn: null, username: null };
+                  const name = employeeName(person), rowTotals = totalsFor(entry), input = setEntrySummaryInputs(entry);
+                  const currentMonthly = preview ? undefined : monthlyInputs[entry.userId];
+                  const hasCalculation = !!rowTotals && !(currentMonthly && (!decimalInputValid(input.overtime, 744) || !decimalInputValid(input.absence, 30)));
+                  const otHours = currentMonthly ? input.overtime : entry.monthlySummary ? String(entry.monthlySummary.overtimeHours) : "";
+                  const absenceDays = currentMonthly ? input.absence : entry.monthlySummary ? String(entry.monthlySummary.absenceDays) : "";
+                  const attendDays = currentMonthly ? decimalInputValid(input.absence, 30) ? number.format(30 - Number(input.absence)) : "—"
+                    : entry.monthlySummary ? number.format(30 - entry.monthlySummary.absenceDays) : "—";
+                  const noSavedEmployee = !data.entries.some((saved) => saved.userId === entry.userId);
+                  const exportReason = preview ? tx("القسائم لا تصدر من معاينة غير محفوظة.", "Payslips cannot be exported from an uncommitted preview.")
+                    : protectedDraft ? tx("القسائم متاحة بعد حفظ المسودة أو إلغائها.", "Payslips are available after saving or discarding the draft.")
+                      : data.revision < 1 || noSavedEmployee ? tx("لا توجد قسيمة محفوظة لهذا الموظف بعد.", "There is no saved payslip for this employee yet.") : "";
+                  return (
+                    <tr key={entry.userId}>
+                      <td className="pt-[10px] pb-[10px] pl-[10px] pr-[10px] mt-[0px] mb-[0px]">{number.format(index + 1)}</td>
+                      <th scope="row" className="mp-employee-col">
+                        <span className="mp-name">{name}</span>
+                        <small className="mp-sub">ID {number.format(entry.userId)}</small>
+                        <div className="mp-row-controls"><PayrollRowActions employee={name} ar={ar} disabled={loading || !!busy || protectedDraft || data.revision < 1 || noSavedEmployee} exportReason={exportReason}
+                          onReview={() => { setSelectedId(entry.userId); setDetailsOpen(true); }} onPrint={() => void exportPayslip(entry.userId, "print")} onDownload={() => void exportPayslip(entry.userId, "pdf")} /></div>
+                      </th>
+                      <td className="mp-numeric"><span className="mp-money" title={!entry.monthlySummary && !currentMonthly ? tx("لا تحويل تلقائي للسجل اليومي التاريخي", "Legacy daily records are not converted automatically") : undefined}>{attendDays}</span></td>
+                      <td><input data-testid={`payroll-row-overtime-${entry.userId}`} className="mp-inline-input" aria-label={`${tx("ساعات إضافي", "Overtime hours")} — ${name}`} aria-invalid={!!currentMonthly && !decimalInputValid(input.overtime, 744)} aria-describedby={currentMonthly && !decimalInputValid(input.overtime, 744) ? `mp-ot-error-${entry.userId}` : undefined} type="number" min="0" max="744" step="0.01" inputMode="decimal" value={otHours}
+                        disabled={!canManage || !!busy || !!preview} onChange={(event) => handleMonthlyInput(entry.userId, "overtime", event.target.value)} />
+                        {currentMonthly && !decimalInputValid(input.overtime, 744) && <small id={`mp-ot-error-${entry.userId}`} className="mp-field-error">{tx("أدخل قيمة من 0 إلى 744؛ الخانة الفارغة ليست صفرًا.", "Enter 0–744; blank is not zero.")}</small>}</td>
+                      <td><input data-testid={`payroll-row-absence-${entry.userId}`} className="mp-inline-input" aria-label={`${tx("أيام غياب", "Absence days")} — ${name}`} aria-invalid={!!currentMonthly && !decimalInputValid(input.absence, 30)} aria-describedby={currentMonthly && !decimalInputValid(input.absence, 30) ? `mp-absence-error-${entry.userId}` : undefined} type="number" min="0" max="30" step="0.01" inputMode="decimal" value={absenceDays}
+                        disabled={!canManage || !!busy || !!preview} onChange={(event) => handleMonthlyInput(entry.userId, "absence", event.target.value)} />
+                        {currentMonthly && !decimalInputValid(input.absence, 30) && <small id={`mp-absence-error-${entry.userId}`} className="mp-field-error">{tx("أدخل قيمة من 0 إلى 30؛ الخانة الفارغة ليست صفرًا.", "Enter 0–30; blank is not zero.")}</small>}</td>
+                      <td className="mp-numeric"><span className="mp-money">{hasCalculation ? money(rowTotals?.overtime) : "—"}</span></td>
+                      <td className="mp-numeric mp-net-cell"><strong className="mp-money">{hasCalculation ? money(rowTotals?.net) : "—"}</strong></td>
+                    </tr>
+                  );
+                })}</tbody>
+              </table>
+              {!entries.length && <div className="mp-empty"><Users size={18} aria-hidden="true" /> {tx("لا توجد بنود محفوظة لهذا الشهر. أضف موظفًا أو استورد ملفًا.", "No payroll entries for this month. Add an employee or import a file.")}</div>}
+            </div>
+            {canManage && <PayrollRosterEntry
+              tx={tx}
+              choices={rosterChoices}
+              employeeName={employeeName}
+              search={search}
+              selectedId={selectedAddId}
+              overtime={addOvertime}
+              absence={addAbsence}
+              attempted={addAttempted}
+              rosterOpen={rosterOpen}
+              busy={!!busy}
+              preview={!!preview}
+              onOpenRoster={() => setRosterOpen(true)}
+              onCloseRoster={() => setRosterOpen(false)}
+              onSearch={(value) => { setSearch(value); setSelectedAddId(null); setRosterOpen(true); }}
+              onSelect={(person) => { setSelectedAddId(person.id); setSearch(`${employeeName(person)} · ID ${number.format(person.id)}`); setRosterOpen(false); setAddAttempted(false); setError(""); }}
+              onOvertime={(value) => { setAddOvertime(value); setError(""); }}
+              onAbsence={(value) => { setAddAbsence(value); setError(""); }}
+              onSubmit={addEmployee}
+            />}
+          </>}
       </section>
-    </details>}
 
-    <section className="mp-summary" aria-label={tx("ملخص مسير الرواتب", "Payroll register")}>
-      <div className="mp-section-head">
-        <div><span className="mp-eyebrow">{tx("كشف الشهر", "MONTH REGISTER")}</span><h3>{tx("بنود الرواتب", "Payroll entries")}</h3>
-          <p>{data ? `${tx("المراجعة", "Revision")} ${number.format(data.revision)} · ${number.format(entries.length)} ${tx("موظفًا", "employees")}` : tx("بيانات الرواتب سرية وتظهر وفق الصلاحيات.", "Payroll is confidential and shown according to permissions.")}</p>
-        </div>
-        <div className="mp-status-row">
-          <span className="mp-status-tag">{data?.status === "approved" ? tx("معتمد ومقفل", "Approved and locked") : tx("مسودة مفتوحة", "Open draft")}</span>
-          <span className={`mp-ready ${ready && !anyInvalidEdit && !needsRecalc ? "yes" : "no"}`} aria-live="polite">
-            {ready && !anyInvalidEdit && !needsRecalc ? tx("المبالغ مكتملة", "Totals ready") : anyInvalidEdit ? tx("مدخلات ناقصة", "Input incomplete") : needsRecalc ? tx("مسودة غير محفوظة", "Unsaved draft") : tx("قيد المراجعة", "Review required")}
-          </span>
-        </div>
-      </div>
-      {loading ? <div aria-label={tx("جارٍ تحميل بيانات الرواتب", "Loading payroll")}><div className="mp-skeleton" /><div className="mp-skeleton" /><div className="mp-skeleton" /></div>
-        : !data ? <div className="mp-empty">{tx("تعذر عرض هذا الشهر. استخدم تحديث المسير لإعادة المحاولة.", "Could not load this month. Use Refresh payroll to try again.")}</div> : <>
-          <div className="mp-table-scroll" role="region" aria-label={tx("جدول الرواتب قابل للتمرير أفقيًا", "Payroll table; scroll horizontally")} tabIndex={0}>
-            <table className="mp-table">
-              <thead><tr>
-                <th scope="col">{tx("م", "No.")}</th>
-                <th scope="col" className="mp-employee-col">{tx("المستخدم", "User")}</th>
-                <th scope="col">{tx("أيام حضور", "Attendance days")}</th>
-                <th scope="col">{tx("س. إضافي", "OT hours")}</th>
-                <th scope="col">{tx("أيام غياب", "Absence days")}</th>
-                <th scope="col">{tx("قيمة إضافي", "Overtime pay")}</th>
-                <th scope="col" className="mp-net-cell">{tx("صافي الراتب", "Net salary")}</th>
-              </tr></thead>
-              <tbody>{entries.map((entry, index) => {
-                const person = peopleById.get(entry.userId) || { id: entry.userId, nameAr: null, nameEn: null, username: null };
-                const name = employeeName(person), rowTotals = totalsFor(entry), input = setEntrySummaryInputs(entry);
-                const currentMonthly = preview ? undefined : monthlyInputs[entry.userId];
-                const hasCalculation = !!rowTotals && !(currentMonthly && (!decimalInputValid(input.overtime, 744) || !decimalInputValid(input.absence, 30)));
-                const otHours = currentMonthly ? input.overtime : entry.monthlySummary ? String(entry.monthlySummary.overtimeHours) : "";
-                const absenceDays = currentMonthly ? input.absence : entry.monthlySummary ? String(entry.monthlySummary.absenceDays) : "";
-                const attendDays = currentMonthly ? decimalInputValid(input.absence, 30) ? number.format(30 - Number(input.absence)) : "—"
-                  : entry.monthlySummary ? number.format(30 - entry.monthlySummary.absenceDays) : "—";
-                const noSavedEmployee = !data.entries.some((saved) => saved.userId === entry.userId);
-                const exportReason = preview ? tx("القسائم لا تصدر من معاينة غير محفوظة.", "Payslips cannot be exported from an uncommitted preview.")
-                  : protectedDraft ? tx("القسائم متاحة بعد حفظ المسودة أو إلغائها.", "Payslips are available after saving or discarding the draft.")
-                    : data.revision < 1 || noSavedEmployee ? tx("لا توجد قسيمة محفوظة لهذا الموظف بعد.", "There is no saved payslip for this employee yet.") : "";
-                return <tr key={entry.userId}>
-                  <td>{number.format(index + 1)}</td>
-                  <th scope="row" className="mp-employee-col">
-                    <span className="mp-name">{name}</span>
-                    <small className="mp-sub">ID {number.format(entry.userId)}</small>
-                    <div className="mp-row-controls"><PayrollRowActions employee={name} ar={ar} disabled={loading || !!busy || protectedDraft || data.revision < 1 || noSavedEmployee} exportReason={exportReason}
-                      onReview={() => { setSelectedId(entry.userId); setDetailsOpen(true); }} onPrint={() => void exportPayslip(entry.userId, "print")} onDownload={() => void exportPayslip(entry.userId, "pdf")} /></div>
-                  </th>
-                  <td className="mp-numeric"><span className="mp-money" title={!entry.monthlySummary && !currentMonthly ? tx("لا تحويل تلقائي للسجل اليومي التاريخي", "Legacy daily records are not converted automatically") : undefined}>{attendDays}</span></td>
-                  <td><input data-testid={`payroll-row-overtime-${entry.userId}`} className="mp-inline-input" aria-label={`${tx("ساعات إضافي", "Overtime hours")} — ${name}`} aria-invalid={!!currentMonthly && !decimalInputValid(input.overtime, 744)} aria-describedby={currentMonthly && !decimalInputValid(input.overtime, 744) ? `mp-ot-error-${entry.userId}` : undefined} type="number" min="0" max="744" step="0.01" inputMode="decimal" value={otHours}
-                    disabled={!canManage || !!busy || !!preview} onChange={(event) => handleMonthlyInput(entry.userId, "overtime", event.target.value)} />
-                    {currentMonthly && !decimalInputValid(input.overtime, 744) && <small id={`mp-ot-error-${entry.userId}`} className="mp-field-error">{tx("أدخل قيمة من 0 إلى 744؛ الخانة الفارغة ليست صفرًا.", "Enter 0–744; blank is not zero.")}</small>}</td>
-                  <td><input data-testid={`payroll-row-absence-${entry.userId}`} className="mp-inline-input" aria-label={`${tx("أيام غياب", "Absence days")} — ${name}`} aria-invalid={!!currentMonthly && !decimalInputValid(input.absence, 30)} aria-describedby={currentMonthly && !decimalInputValid(input.absence, 30) ? `mp-absence-error-${entry.userId}` : undefined} type="number" min="0" max="30" step="0.01" inputMode="decimal" value={absenceDays}
-                    disabled={!canManage || !!busy || !!preview} onChange={(event) => handleMonthlyInput(entry.userId, "absence", event.target.value)} />
-                    {currentMonthly && !decimalInputValid(input.absence, 30) && <small id={`mp-absence-error-${entry.userId}`} className="mp-field-error">{tx("أدخل قيمة من 0 إلى 30؛ الخانة الفارغة ليست صفرًا.", "Enter 0–30; blank is not zero.")}</small>}</td>
-                  <td className="mp-numeric"><span className="mp-money">{hasCalculation ? money(rowTotals?.overtime) : "—"}</span></td>
-                  <td className="mp-numeric mp-net-cell"><strong className="mp-money">{hasCalculation ? money(rowTotals?.net) : "—"}</strong></td>
-                </tr>;
-              })}</tbody>
-            </table>
-            {!entries.length && <div className="mp-empty"><Users size={18} aria-hidden="true" /> {tx("لا توجد بنود محفوظة لهذا الشهر. أضف موظفًا أو استورد ملفًا.", "No payroll entries for this month. Add an employee or import a file.")}</div>}
-          </div>
-          {canManage && <PayrollRosterEntry
-            tx={tx}
-            choices={rosterChoices}
-            employeeName={employeeName}
-            search={search}
-            selectedId={selectedAddId}
-            overtime={addOvertime}
-            absence={addAbsence}
-            attempted={addAttempted}
-            rosterOpen={rosterOpen}
-            busy={!!busy}
-            preview={!!preview}
-            onOpenRoster={() => setRosterOpen(true)}
-            onCloseRoster={() => setRosterOpen(false)}
-            onSearch={(value) => { setSearch(value); setSelectedAddId(null); setRosterOpen(true); }}
-            onSelect={(person) => { setSelectedAddId(person.id); setSearch(`${employeeName(person)} · ID ${number.format(person.id)}`); setRosterOpen(false); setAddAttempted(false); setError(""); }}
-            onOvertime={(value) => { setAddOvertime(value); setError(""); }}
-            onAbsence={(value) => { setAddAbsence(value); setError(""); }}
-            onSubmit={addEmployee}
-          />}
-        </>}
-    </section>
-
-    {data && <section className="mp-section" aria-label={tx("حالة الاعتماد وسجل المراجعات", "Approval and review history")}>
-      <div className="mp-section-head">
-        <div><h3>{data.status === "approved" ? tx("المسير معتمد ومقفل", "Payroll approved and locked") : tx("المسير مفتوح للتعديل", "Payroll open for editing")}
-          </h3><p>{tx("الحفظ لا يعتمد المسير تلقائيًا. الاعتماد لا يغيّر القيم المالية أو الحضور.", "Saving does not approve payroll. Approval changes neither amounts nor attendance.")}</p></div>
-        {canManage && <button type="button" className="mp-btn primary" disabled={!!busy || protectedDraft || !savedReady || !data.entries.length} onClick={() => void changeApproval("approve")}>
-          <ShieldCheck size={15} aria-hidden="true" />{busy === "approve" ? tx("جارٍ الاعتماد…", "Approving…") : tx("اعتماد وإقفال المسير", "Approve and lock payroll")}
-        </button>}
-        {data.status === "approved" && data.canReopen && <div className="mp-actions">
-          <label className="mp-field">{tx("سبب إعادة الفتح الإلزامي", "Required reopening reason")}<input maxLength={1000} value={reopenReason} disabled={!!busy} onChange={(event) => setReopenReason(event.target.value)} /></label>
-          <button type="button" className="mp-btn" disabled={!!busy || !reopenReason.trim()} onClick={() => void changeApproval("reopen")}>{tx("إعادة فتح مصرح بها", "Authorized reopening")}</button>
-        </div>}
-      </div>
-      <details className="mp-history">
-        <summary>{tx("سجل المراجعات المالية", "Financial review history")} ({number.format(data.reviews?.length || 0)})</summary>
-        <p>{tx("يبدأ السجل من تفعيل هذه الميزة؛ لا يعيد إنشاء المراجعات التاريخية السابقة.", "History starts when this feature is enabled; earlier revisions are not reconstructed.")}</p>
-        {[...(data.reviews || [])].reverse().map((review) => <details key={review.id} className="mp-change">
-          <summary>{tx("مراجعة", "Revision")} {number.format(review.revision)} · {review.action === "save" ? tx("حفظ", "Saved") : review.action === "approve" ? tx("اعتماد وإقفال", "Approved and locked") : tx("إعادة فتح", "Reopened")} · {tx("المستخدم", "User")} {number.format(review.actorId)} · {new Intl.DateTimeFormat(intlLocale(), { calendar: "gregory", dateStyle: "medium", timeStyle: "short" }).format(new Date(review.createdAt))}</summary>
-          {review.reason && <p>{tx("السبب", "Reason")}: {review.reason}</p>}
-          <p>{tx("صافي الرواتب المسجل", "Recorded net payroll")}: {money(Object.values(review.totals).reduce((sum, item) => sum + Number(item.net), 0))}</p>
-          <button type="button" className="mp-btn" data-testid={`payroll-review-excel-${review.revision}`}
-            disabled={loading || !!busy || !review.entries.length}
-            aria-label={`${tx("تنزيل Excel للمراجعة", "Download Excel for revision")} ${number.format(review.revision)}`}
-            title={tx("ينزّل بيانات هذه المراجعة المحفوظة فقط، دون التعديلات غير المحفوظة.", "Downloads only this saved revision, without unsaved changes.")}
-            onClick={() => void exportExcel(review.revision)}><FileDown size={15} aria-hidden="true" />
-            {busy === `excel-${review.revision}` ? tx("جارٍ التنزيل…", "Downloading…") : tx("تنزيل Excel لهذه المراجعة", "Download this revision as Excel")}</button>
-          <pre>{displayRaw(JSON.stringify(review.entries))}</pre>
-        </details>)}
-      </details>
-    </section>}
-
-    {selectedEntry && selectedEmployee && <details className="mp-detail" open={detailsOpen} onToggle={(event) => {
-      if (event.currentTarget.open !== detailsOpen) setDetailsOpen(event.currentTarget.open);
-    }}>
-      <summary className="mp-detail-summary"><span>{tx("تفاصيل الحضور الفعلي", "Actual attendance detail")} · {employeeName(selectedEmployee)}</span>
-        <button type="button" className="mp-btn" onClick={(event) => { event.preventDefault(); setSelectedId(null); setDetailsOpen(false); }}>{tx("إغلاق التفاصيل", "Close details")} <X size={14} aria-hidden="true" /></button>
-      </summary>
-      <div className="mp-detail-content">
-        <p className="mp-locked-note">{tx("هذا المسار الداعم يحرر سجلات الأيام يدويًا. التعديل اليومي لا يغير سجل الحضور الأصلي.", "This supporting view edits day records manually. Daily edits do not change the source attendance record.")}</p>
-        {selectedEntry.monthlySummary && <p className="mp-locked-note">{tx("لهذا الموظف ملخص شهري؛ سجلات الأيام التاريخية محفوظة ولا تدخل في هذا الحساب.", "This employee uses a monthly summary. Historical day records are retained and excluded from this calculation.")}</p>}
-        <fieldset disabled={!canManage || !!busy || !!preview}>
-          <div className="mp-employee-fields">
-            <label className="mp-field">{tx("الراتب الأساسي الشهري", "Monthly base salary")}<input type="number" min="0" step="0.01" value={selectedEntry.salary} disabled={!canManage} onChange={(event) => updateEntryField(selectedId!, "salary", event.target.value)} /></label>
-            <label className="mp-field">{tx("بدل الطعام الشهري", "Monthly food allowance")}<input type="number" min="0" step="0.01" value={selectedEntry.food} disabled={!canManage} onChange={(event) => updateEntryField(selectedId!, "food", event.target.value)} /></label>
-            <label className="mp-field">{tx("البدلات الشهرية الأخرى", "Other monthly allowances")}<input type="number" min="0" step="0.01" value={selectedEntry.other ?? "0"} disabled={!canManage} onChange={(event) => updateEntryField(selectedId!, "other", event.target.value)} /></label>
-          </div>
-          <p className="mp-locked-note">{selectedEntry.calculationVersion === 1
-            ? tx("هذا بند تاريخي؛ يحتفظ بقيمه وقاعدة الخصم الأصلية حتى إدخال شهري صريح وتأكيده.", "This is a legacy entry. Its saved amounts and deduction basis remain unchanged until explicit monthly input is confirmed.")
-            : tx("الإضافي والغياب الشهريان يُدخلان في الجدول الرئيسي. تفاصيل الأيام هنا أداة دعم فقط.", "Monthly overtime and absence are entered in the main table. Day details here are a supporting tool only.")}</p>
-          {!selectedEntry.monthlySummary && <div className="mp-days-scroll" role="region" aria-label={tx("تفاصيل الأيام", "Daily attendance details")} tabIndex={0}>
-            <table className="mp-days"><thead><tr><th scope="col">{tx("التاريخ", "Date")}</th><th scope="col">{tx("الحالة", "Status")}</th><th scope="col">{tx("وقت العمل أو الدقائق", "Worked time or minutes")}</th><th scope="col">{tx("المصدر", "Source")}</th><th scope="col">{tx("ملاحظة", "Note")}</th></tr></thead>
-              <tbody>{dayRows.map((day) => <tr key={day.date}>
-                <td className="mp-day-date"><time dateTime={day.date}>{new Intl.DateTimeFormat(intlLocale(), { calendar: "gregory", timeZone: "Asia/Riyadh", day: "numeric", month: "short" }).format(new Date(`${day.date}T12:00:00+03:00`))}</time></td>
-                <td><select aria-label={`${tx("حالة اليوم", "Day status")} ${day.date}`} value={day.status} disabled={!canManage} onChange={(event) => {
-                  const status = event.target.value as PayrollDayStatus;
-                  setDayInputs((current) => { const next = { ...current }; delete next[`${month}-${selectedId}-${day.date}`]; return next; });
-                  changeDay(selectedId!, day.date, { status, minutes: status === "pending" || status === "worked" ? null : 0 });
-                }}>{statuses.map((status) => <option key={status} value={status}>{statusLabel(status, ar)}</option>)}</select></td>
-                <td><input aria-label={`${tx("وقت العمل أو الدقائق", "Worked time or minutes")} ${day.date}`} placeholder={tx("مثال 08:30 أو 510", "e.g. 08:30 or 510")} disabled={!canManage || day.status !== "worked"}
-                  value={day.input} onChange={(event) => setDayInputs((current) => ({ ...current, [`${month}-${selectedId}-${day.date}`]: event.target.value }))}
-                  onBlur={(event) => {
-                    const parsed = parseMinutes(event.target.value);
-                    if (parsed === undefined || parsed === null) { setError(tx("أدخل مدة عمل من 0 إلى 1440 دقيقة بصيغة س:د أو بالدقائق.", "Enter worked time from 0 to 1440 minutes as HH:mm or minutes.")); return; }
-                    setError(""); changeDay(selectedId!, day.date, { status: "worked", minutes: parsed });
-                  }} /></td>
-                <td><span className="mp-source">{day.virtual ? "—" : day.source === "attendance" ? tx("حضور", "Attendance") : day.source === "import" ? tx("استيراد", "Import") : tx("يدوي", "Manual")}</span></td>
-                <td><input aria-label={`${tx("ملاحظة", "Note")} ${day.date}`} disabled={!canManage} value={day.note} onChange={(event) => changeDay(selectedId!, day.date, { note: event.target.value })} placeholder={tx("سبب التعديل", "Reason")} /></td>
-              </tr>)}</tbody>
-            </table>
+      {data && <section className="mp-section" aria-label={tx("حالة الاعتماد وسجل المراجعات", "Approval and review history")}>
+        <div className="mp-section-head">
+          <div><h3>{data.status === "approved" ? tx("المسير معتمد ومقفل", "Payroll approved and locked") : tx("المسير مفتوح للتعديل", "Payroll open for editing")}
+            </h3><p>{tx("الحفظ لا يعتمد المسير تلقائيًا. الاعتماد لا يغيّر القيم المالية أو الحضور.", "Saving does not approve payroll. Approval changes neither amounts nor attendance.")}</p></div>
+          {canManage && <button type="button" className="mp-btn primary" disabled={!!busy || protectedDraft || !savedReady || !data.entries.length} onClick={() => void changeApproval("approve")}>
+            <ShieldCheck size={15} aria-hidden="true" />{busy === "approve" ? tx("جارٍ الاعتماد…", "Approving…") : tx("اعتماد وإقفال المسير", "Approve and lock payroll")}
+          </button>}
+          {data.status === "approved" && data.canReopen && <div className="mp-actions">
+            <label className="mp-field">{tx("سبب إعادة الفتح الإلزامي", "Required reopening reason")}<input maxLength={1000} value={reopenReason} disabled={!!busy} onChange={(event) => setReopenReason(event.target.value)} /></label>
+            <button type="button" className="mp-btn" disabled={!!busy || !reopenReason.trim()} onClick={() => void changeApproval("reopen")}>{tx("إعادة فتح مصرح بها", "Authorized reopening")}</button>
           </div>}
-          {canManage && !selectedEntry.monthlySummary && <p className="mp-locked-note">{tx("يلزم تدوين ملاحظة لكل يوم مصدره يدوي. الأيام المعلقة لا تُعامل كصفر مؤكد.", "Every manually sourced day requires a note. Pending days are never treated as confirmed zero.")}</p>}
-        </fieldset>
-      </div>
-    </details>}
+        </div>
+        <details className="mp-history">
+          <summary>{tx("سجل المراجعات المالية", "Financial review history")} ({number.format(data.reviews?.length || 0)})</summary>
+          <p>{tx("يبدأ السجل من تفعيل هذه الميزة؛ لا يعيد إنشاء المراجعات التاريخية السابقة.", "History starts when this feature is enabled; earlier revisions are not reconstructed.")}</p>
+          {[...(data.reviews || [])].reverse().map((review) => <details key={review.id} className="mp-change">
+            <summary>{tx("مراجعة", "Revision")} {number.format(review.revision)} · {review.action === "save" ? tx("حفظ", "Saved") : review.action === "approve" ? tx("اعتماد وإقفال", "Approved and locked") : tx("إعادة فتح", "Reopened")} · {tx("المستخدم", "User")} {number.format(review.actorId)} · {new Intl.DateTimeFormat(intlLocale(), { calendar: "gregory", dateStyle: "medium", timeStyle: "short" }).format(new Date(review.createdAt))}</summary>
+            {review.reason && <p>{tx("السبب", "Reason")}: {review.reason}</p>}
+            <p>{tx("صافي الرواتب المسجل", "Recorded net payroll")}: {money(Object.values(review.totals).reduce((sum, item) => sum + Number(item.net), 0))}</p>
+            <button type="button" className="mp-btn" data-testid={`payroll-review-excel-${review.revision}`}
+              disabled={loading || !!busy || !review.entries.length}
+              aria-label={`${tx("تنزيل Excel للمراجعة", "Download Excel for revision")} ${number.format(review.revision)}`}
+              title={tx("ينزّل بيانات هذه المراجعة المحفوظة فقط، دون التعديلات غير المحفوظة.", "Downloads only this saved revision, without unsaved changes.")}
+              onClick={() => void exportExcel(review.revision)}><FileDown size={15} aria-hidden="true" />
+              {busy === `excel-${review.revision}` ? tx("جارٍ التنزيل…", "Downloading…") : tx("تنزيل Excel لهذه المراجعة", "Download this revision as Excel")}</button>
+            <pre>{displayRaw(JSON.stringify(review.entries))}</pre>
+          </details>)}
+        </details>
+      </section>}
 
-    {preview && <PayrollPreview
-      preview={preview}
-      ar={ar}
-      canManage={!!canManage}
-      busy={busy === "commit"}
-      isImport={previewIsImport}
-      importDiff={importDiff}
-      tx={tx}
-      number={number}
-      money={money}
-      employeeName={(userId) => {
-        const employee = peopleById.get(userId);
-        return employee ? employeeName(employee) : `${tx("موظف", "Employee")} ${number.format(userId)}`;
-      }}
-      displayRaw={displayRaw}
-      onCommit={() => void commitPreview()}
-      onCancel={() => { setPreview(null); setPreviewSource(null); }}
-    />}
-  </div>;
+      {selectedEntry && selectedEmployee && <details className="mp-detail" open={detailsOpen} onToggle={(event) => {
+        if (event.currentTarget.open !== detailsOpen) setDetailsOpen(event.currentTarget.open);
+      }}>
+        <summary className="mp-detail-summary"><span>{tx("تفاصيل الحضور الفعلي", "Actual attendance detail")} · {employeeName(selectedEmployee)}</span>
+          <button type="button" className="mp-btn" onClick={(event) => { event.preventDefault(); setSelectedId(null); setDetailsOpen(false); }}>{tx("إغلاق التفاصيل", "Close details")} <X size={14} aria-hidden="true" /></button>
+        </summary>
+        <div className="mp-detail-content">
+          <p className="mp-locked-note">{tx("هذا المسار الداعم يحرر سجلات الأيام يدويًا. التعديل اليومي لا يغير سجل الحضور الأصلي.", "This supporting view edits day records manually. Daily edits do not change the source attendance record.")}</p>
+          {selectedEntry.monthlySummary && <p className="mp-locked-note">{tx("لهذا الموظف ملخص شهري؛ سجلات الأيام التاريخية محفوظة ولا تدخل في هذا الحساب.", "This employee uses a monthly summary. Historical day records are retained and excluded from this calculation.")}</p>}
+          <fieldset disabled={!canManage || !!busy || !!preview}>
+            <div className="mp-employee-fields">
+              <label className="mp-field">{tx("الراتب الأساسي الشهري", "Monthly base salary")}<input type="number" min="0" step="0.01" value={selectedEntry.salary} disabled={!canManage} onChange={(event) => updateEntryField(selectedId!, "salary", event.target.value)} /></label>
+              <label className="mp-field">{tx("بدل الطعام الشهري", "Monthly food allowance")}<input type="number" min="0" step="0.01" value={selectedEntry.food} disabled={!canManage} onChange={(event) => updateEntryField(selectedId!, "food", event.target.value)} /></label>
+              <label className="mp-field">{tx("البدلات الشهرية الأخرى", "Other monthly allowances")}<input type="number" min="0" step="0.01" value={selectedEntry.other ?? "0"} disabled={!canManage} onChange={(event) => updateEntryField(selectedId!, "other", event.target.value)} /></label>
+            </div>
+            <p className="mp-locked-note">{selectedEntry.calculationVersion === 1
+              ? tx("هذا بند تاريخي؛ يحتفظ بقيمه وقاعدة الخصم الأصلية حتى إدخال شهري صريح وتأكيده.", "This is a legacy entry. Its saved amounts and deduction basis remain unchanged until explicit monthly input is confirmed.")
+              : tx("الإضافي والغياب الشهريان يُدخلان في الجدول الرئيسي. تفاصيل الأيام هنا أداة دعم فقط.", "Monthly overtime and absence are entered in the main table. Day details here are a supporting tool only.")}</p>
+            {!selectedEntry.monthlySummary && <div className="mp-days-scroll" role="region" aria-label={tx("تفاصيل الأيام", "Daily attendance details")} tabIndex={0}>
+              <table className="mp-days"><thead><tr><th scope="col">{tx("التاريخ", "Date")}</th><th scope="col">{tx("الحالة", "Status")}</th><th scope="col">{tx("وقت العمل أو الدقائق", "Worked time or minutes")}</th><th scope="col">{tx("المصدر", "Source")}</th><th scope="col">{tx("ملاحظة", "Note")}</th></tr></thead>
+                <tbody>{dayRows.map((day) => <tr key={day.date}>
+                  <td className="mp-day-date"><time dateTime={day.date}>{new Intl.DateTimeFormat(intlLocale(), { calendar: "gregory", timeZone: "Asia/Riyadh", day: "numeric", month: "short" }).format(new Date(`${day.date}T12:00:00+03:00`))}</time></td>
+                  <td><select aria-label={`${tx("حالة اليوم", "Day status")} ${day.date}`} value={day.status} disabled={!canManage} onChange={(event) => {
+                    const status = event.target.value as PayrollDayStatus;
+                    setDayInputs((current) => { const next = { ...current }; delete next[`${month}-${selectedId}-${day.date}`]; return next; });
+                    changeDay(selectedId!, day.date, { status, minutes: status === "pending" || status === "worked" ? null : 0 });
+                  }}>{statuses.map((status) => <option key={status} value={status}>{statusLabel(status, ar)}</option>)}</select></td>
+                  <td><input aria-label={`${tx("وقت العمل أو الدقائق", "Worked time or minutes")} ${day.date}`} placeholder={tx("مثال 08:30 أو 510", "e.g. 08:30 or 510")} disabled={!canManage || day.status !== "worked"}
+                    value={day.input} onChange={(event) => setDayInputs((current) => ({ ...current, [`${month}-${selectedId}-${day.date}`]: event.target.value }))}
+                    onBlur={(event) => {
+                      const parsed = parseMinutes(event.target.value);
+                      if (parsed === undefined || parsed === null) { setError(tx("أدخل مدة عمل من 0 إلى 1440 دقيقة بصيغة س:د أو بالدقائق.", "Enter worked time from 0 to 1440 minutes as HH:mm or minutes.")); return; }
+                      setError(""); changeDay(selectedId!, day.date, { status: "worked", minutes: parsed });
+                    }} /></td>
+                  <td><span className="mp-source">{day.virtual ? "—" : day.source === "attendance" ? tx("حضور", "Attendance") : day.source === "import" ? tx("استيراد", "Import") : tx("يدوي", "Manual")}</span></td>
+                  <td><input aria-label={`${tx("ملاحظة", "Note")} ${day.date}`} disabled={!canManage} value={day.note} onChange={(event) => changeDay(selectedId!, day.date, { note: event.target.value })} placeholder={tx("سبب التعديل", "Reason")} /></td>
+                </tr>)}</tbody>
+              </table>
+            </div>}
+            {canManage && !selectedEntry.monthlySummary && <p className="mp-locked-note">{tx("يلزم تدوين ملاحظة لكل يوم مصدره يدوي. الأيام المعلقة لا تُعامل كصفر مؤكد.", "Every manually sourced day requires a note. Pending days are never treated as confirmed zero.")}</p>}
+          </fieldset>
+        </div>
+      </details>}
+
+      {preview && <PayrollPreview
+        preview={preview}
+        ar={ar}
+        canManage={!!canManage}
+        busy={busy === "commit"}
+        isImport={previewIsImport}
+        importDiff={importDiff}
+        tx={tx}
+        number={number}
+        money={money}
+        employeeName={(userId) => {
+          const employee = peopleById.get(userId);
+          return employee ? employeeName(employee) : `${tx("موظف", "Employee")} ${number.format(userId)}`;
+        }}
+        displayRaw={displayRaw}
+        onCommit={() => void commitPreview()}
+        onCancel={() => { setPreview(null); setPreviewSource(null); }}
+      />}
+    </div>
+  );
 }
