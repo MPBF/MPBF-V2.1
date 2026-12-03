@@ -70,3 +70,17 @@ salary components for existing entries and salary-register defaults for new
 ones. Preserve previously saved financial calculations until an explicit
 preview/recalculation. Apply the new deduction base to daily/manual/attendance
 recalculations too, not only aggregate imports.
+
+The user approved a compact monthly workspace with exactly seven main columns:
+serial, user, attendance days, overtime hours, absence days, overtime pay and net
+salary. Attendance days mean 30 minus absence days, not counted attendance stamps.
+Overtime and absence are editable inline, with individual employee entry and
+explicit saving.
+
+**Why:** The user requested rebuilding the payroll tab and explicitly selected
+«30 ناقص أيام الغياب» and «اعتماد التصميم والاستبدال».
+
+**How to apply:** Excel import replaces the selected month's roster with valid
+populated file rows only after a preview identifying additions, changes and
+removals and explicit confirmation. Do not automatically include omitted users;
+never delete their accounts, salary profiles, attendance or other months.
