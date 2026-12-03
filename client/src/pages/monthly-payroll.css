@@ -89,12 +89,23 @@
 .mp-row-menu-arrow { fill: var(--mp-paper); }
 .mp-add-row { padding: 13px 15px; display: flex; align-items: end; gap: 9px; flex-wrap: wrap; border-top: 1px solid var(--mp-line); }
 .mp-add-row .mp-field { flex: 1 1 180px; }
-.mp-add-grid { display: grid; width: 100%; grid-template-columns: minmax(170px, 1.6fr) repeat(2, minmax(130px, .7fr)) auto; align-items: end; gap: 9px; }
-.mp-roster-wrap { position: relative; }
-.mp-roster-results { position: absolute; z-index: 20; inset-inline: 0; top: calc(100% + 4px); max-height: 220px; overflow: auto; padding: 4px; border: 1px solid var(--mp-line); background: #fbfcf9; box-shadow: 0 9px 22px #193c3b20; }
+.mp-entry-row .mp-employee-col { vertical-align: middle; }
+.mp-entry-row .mp-entry-employee { display: grid; gap: 4px; width: 100%; }
+.mp-entry-label { color: var(--mp-muted); font-size: 9px; font-weight: 750; }
+.mp-entry-employee input { width: 100%; min-width: 170px; min-height: 36px; padding: 6px 8px; border: 1px solid #c9d8cc; border-radius: 3px; background: #fbfcf8; color: var(--mp-ink); font-family: inherit; font-size: 12px; }
+.mp-entry-employee input:focus { border-color: var(--mp-teal); background: #fff; }
+.mp-entry-dash { color: #8a9a91; }
+.mp-entry-add { min-height: 30px; margin-top: 5px; padding: 0 8px; font-size: 10px; white-space: nowrap; }
+.mp-roster-results { z-index: 2000; max-height: 240px; overflow: auto; padding: 4px; border: 1px solid var(--mp-line); background: #fbfcf9; box-shadow: 0 9px 22px #193c3b20; }
+.mp-roster-results-portal {
+  --mp-line: var(--hr-line, #d7e5e0);
+  --mp-ink: var(--hr-ink, #183b3d);
+  --mp-muted: #617775;
+  --mp-mint: var(--hr-mint, #e5f3ef);
+  overscroll-behavior: contain;
+}
 .mp-roster-results button { display: block; width: 100%; padding: 9px; border: 0; background: transparent; color: var(--mp-ink); text-align: start; font: inherit; cursor: pointer; }
 .mp-roster-results button:hover, .mp-roster-results button:focus-visible { background: var(--mp-mint); }
-.mp-add-hint { flex: 1 0 100%; margin: 0; color: var(--mp-muted); font-size: 10px; }
 .mp-supporting-tools { border: 1px solid transparent; color: var(--mp-muted); }
 .mp-supporting-tools > summary, .mp-attendance-sync > summary { width: fit-content; max-width: 100%; padding: 7px 10px; border: 1px solid var(--mp-line); background: #f2f6f1; color: var(--mp-muted); cursor: pointer; font-size: 11px; font-weight: 650; }
 .mp-supporting-tools[open] > summary { margin-bottom: 8px; }
@@ -154,17 +165,12 @@
   .mp-toolbar-actions { width: 100%; }
   .mp-toolbar-actions > * { flex: 1 1 145px; }
   .mp-change { grid-template-columns: 1fr; }
-  .mp-add-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .mp-add-grid > :first-child { grid-column: 1 / -1; }
-  .mp-add-grid > button { grid-column: 1 / -1; }
 }
 @media (max-width: 480px) {
   .mp-toolbar, .mp-section-head, .mp-detail-content, .mp-preview-body { padding: 11px; }
   .mp-toolbar-actions .mp-btn { flex: 1 1 calc(50% - 8px); padding-inline: 7px; font-size: 11px; }
   .mp-toolbar-actions .mp-field { flex: 1 1 100%; }
   .mp-employee-fields { grid-template-columns: 1fr; }
-  .mp-add-grid { grid-template-columns: 1fr; }
-  .mp-add-grid > :first-child, .mp-add-grid > button { grid-column: auto; }
   .mp-change-values { grid-template-columns: 1fr; }
   .mp-policy span { white-space: normal; }
   .mp-table { min-width: 870px; }

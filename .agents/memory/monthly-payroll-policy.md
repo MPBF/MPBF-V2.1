@@ -111,3 +111,14 @@ the monthly payroll table.
 
 **How to apply:** Keep the employee table and financial calculations, exports
 and reports intact; this is a workspace presentation preference.
+
+Employee addition belongs inside the monthly payroll table, using the same
+aligned columns as existing entries. Show at least ten rows, including usable
+blank input rows, and keep a blank input row available as the roster grows.
+
+**Why:** The user explicitly approved «أسطر إدخال داخل الجدول» rather than
+decorative empty rows or the separate employee-add form.
+
+**How to apply:** Unsubmitted rows are drafts only, not payroll employees or
+exportable records. Preserve independent row inputs when adding another employee
+or saving submitted payroll entries; never silently include blank rows.
