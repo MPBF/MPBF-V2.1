@@ -11,13 +11,13 @@
   --mp-red: #87372f;
   color: var(--mp-ink);
 }
-.monthly-payroll { min-width: 0; display: grid; gap: 14px; }
+.monthly-payroll { min-width: 0; display: grid; gap: 10px; }
 .monthly-payroll * { box-sizing: border-box; }
 .mp-toolbar, .mp-section, .mp-summary, .mp-detail, .mp-preview {
   min-width: 0; background: var(--mp-paper); border: 1px solid var(--mp-line);
   box-shadow: 0 5px 18px rgba(22, 69, 67, .055);
 }
-.mp-toolbar { padding: 16px; display: flex; align-items: end; justify-content: space-between; gap: 16px; flex-wrap: wrap; border-top: 3px solid var(--mp-deep); }
+.mp-toolbar { padding: 12px 14px; display: flex; align-items: end; justify-content: space-between; gap: 14px; flex-wrap: wrap; border-top: 3px solid var(--mp-deep); }
 .mp-heading { min-width: 180px; }
 .mp-eyebrow { display: block; color: var(--mp-teal); font-size: 10px; line-height: 1.4; font-weight: 800; letter-spacing: .06em; }
 .mp-heading h2 { margin: 5px 0 3px; font-size: clamp(21px, 3vw, 28px); line-height: 1.2; letter-spacing: -.025em; }
@@ -55,13 +55,14 @@
 .mp-alert.success { background: #edf7f1; color: #286345; border-color: #c5dfcf; }
 .mp-alert.warning { background: var(--mp-gold-wash); color: #72521f; border-color: #e5cf9f; }
 .mp-summary { overflow: hidden; }
-.mp-section-head { padding: 13px 15px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; border-bottom: 1px solid var(--mp-line); }
+.mp-section-head { padding: 9px 13px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--mp-line); }
 .mp-section-head h3 { font-size: 16px; margin: 3px 0 0; }
 .mp-section-head p { margin: 4px 0 0; color: var(--mp-muted); font-size: 11px; line-height: 1.55; }
 .mp-table-scroll { width: 100%; max-width: 100%; min-width: 0; max-height: 85vh; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; }
 .mp-table-scroll:focus-visible { outline: 3px solid var(--mp-teal); outline-offset: -3px; }
 .mp-table { width: 100%; min-width: 880px; border-collapse: separate; border-spacing: 0; font-size: 12px; }
 .mp-table th, .mp-table td { padding: 8px 10px; text-align: center; border-bottom: 1px solid #e3ece6; white-space: nowrap; background: var(--mp-paper); }
+.mp-table tbody th, .mp-table tbody td { padding-block: 12px; }
 .mp-table thead th { position: sticky; top: 0; z-index: 5; color: var(--mp-deep); font-size: 10px; font-weight: 800; background: #e7f0ea; border-bottom-color: #d4e2da; }
 .mp-table .mp-employee-col { position: sticky; inset-inline-start: 0; z-index: 6; min-width: 210px; width: 230px; text-align: start; padding-inline-start: 13px; background: #f1f6f1; border-inline-end: 1px solid var(--mp-line); }
 .mp-table thead .mp-employee-col { z-index: 8; background: #e3eee6; }
@@ -158,7 +159,6 @@
   .mp-add-grid > button { grid-column: 1 / -1; }
 }
 @media (max-width: 480px) {
-  .monthly-payroll { gap: 10px; }
   .mp-toolbar, .mp-section-head, .mp-detail-content, .mp-preview-body { padding: 11px; }
   .mp-toolbar-actions .mp-btn { flex: 1 1 calc(50% - 8px); padding-inline: 7px; font-size: 11px; }
   .mp-toolbar-actions .mp-field { flex: 1 1 100%; }

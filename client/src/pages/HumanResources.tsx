@@ -151,7 +151,7 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
     );
   };
 
-  return <div className="hr-page" dir={document.documentElement.dir}>
+  return <div className={`hr-page${tab === "payroll" ? " hr-page-payroll" : ""}`} dir={document.documentElement.dir}>
     <PageHero kicker={translate("الموارد البشرية · التشغيل")} title={translate("الموارد البشرية")} description="إدارة الورديات والحضور والتقارير والمخالفات من مركز واحد." onRefresh={() => { void load(); setRefreshToken((token) => token + 1); }} refreshing={loading || !!busy} />
     <div className="hr-tabs" role="tablist" aria-label={translate("الموارد البشرية")} onClickCapture={event => {
       const button = event.target instanceof Element ? event.target.closest("button") : null;
