@@ -3,7 +3,7 @@ import { Check, Download, FileDown, Printer, RefreshCw, ShieldCheck, Upload, Use
 import i18n, { intlLocale, localizedName } from "../i18n";
 import { hrApi } from "../lib/hr-api";
 import { PayrollPreview } from "../components/payroll/PayrollPreview";
-import { PayrollRosterEntry } from "../components/payroll/PayrollRosterEntry";
+import { PayrollRosterEntry, type PayrollAddDraft } from "../components/payroll/PayrollRosterEntry";
 import { PayrollRowActions } from "../components/payroll/PayrollRowActions";
 import { calculateMonthlySummary } from "../../../shared/payroll-summary";
 import type { PayrollDay, PayrollDayStatus, PayrollEmployee, PayrollEntry, PayrollMonth, PayrollPayslip, PayrollPreview as PayrollPreviewData, PayrollTotals } from "../../../shared/payroll";
@@ -47,12 +47,20 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const [monthlyInputs, setMonthlyInputs] = useState<Record<number, MonthlyInput>>({});
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const [selectedAddId, setSelectedAddId] = useState<number | null>(null);
-  const [addOvertime, setAddOvertime] = useState("");
-  const [addAbsence, setAddAbsence] = useState("");
-  const [addAttempted, setAddAttempted] = useState(false);
-  const [rosterOpen, setRosterOpen] = useState(false);
+  const [addRows, setAddRows] = useState<PayrollAddDraft[]>([]);
+  const addRowSequence = useRef(0);
+  const createBlankRows = useCallback((count: number) => Array.from({ length: count }, () => ({
+    key: `add-${++addRowSequence.current}`, search: "", selectedId: null, overtime: "", absence: "", attempted: false,
+  })), []);
+  const normalizeAddRows = useCallback((rows: PayrollAddDraft[], entryCount: number) => {
+    const nonempty = (row: PayrollAddDraft) =>
+      !!row.search.trim() || row.selectedId !== null || row.overtime !== "" || row.absence !== "";
+    const blankRows = rows.filter((row) => !nonempty(row));
+    const blankCount = Math.max(1, 10 - entryCount - rows.filter(nonempty).length);
+    const keepBlankKeys = new Set(blankRows.slice(0, blankCount).map((row) => row.key));
+    const normalized = rows.filter((row) => nonempty(row) || keepBlankKeys.has(row.key));
+    return [...normalized, ...createBlankRows(Math.max(0, blankCount - blankRows.length))];
+  }, [createBlankRows]);
   const [supportOpen, setSupportOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -67,7 +75,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const currentMonth = useRef(month);
   const lastRefreshToken = useRef(refreshToken);
   const dirty = draft !== null;
-  const addFormDirty = Boolean(selectedAddId || search.trim() || addOvertime !== "" || addAbsence !== "");
+  const addFormDirty = addRows.some((row) => !!row.search.trim() || row.selectedId !== null || row.overtime !== "" || row.absence !== "");
   const protectedDraft = dirty || !!preview || Object.keys(dayInputs).length > 0 || addFormDirty;
   const canManage = managePermission && data?.status !== "approved";
 
@@ -92,12 +100,12 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     try {
       const result = await hrApi<PayrollMonth>(`/payroll/${encodeURIComponent(targetMonth)}`, { headers: { "Content-Type": "application/json", "Accept-Language": i18n.language || "en" } });
       if (requestId.current !== id || currentMonth.current !== targetMonth) return;
-      setData(result); setDraft(null); setPreview(null); setPreviewSource(null); setSelectedId(null); setDetailsOpen(false); setDayInputs({}); setMonthlyInputs({});
-      setReopenReason(""); setUpload(null); setSearch(""); setSelectedAddId(null); setAddOvertime(""); setAddAbsence(""); setAddAttempted(false); setRosterOpen(false); setReplaceManual(false);
+       setData(result); setDraft(null); setPreview(null); setPreviewSource(null); setSelectedId(null); setDetailsOpen(false); setDayInputs({}); setMonthlyInputs({});
+       setReopenReason(""); setUpload(null); setAddRows(createBlankRows(Math.max(1, 10 - (result.entries || []).length))); setReplaceManual(false);
     } catch (cause) {
       if (requestId.current === id && currentMonth.current === targetMonth) setError((cause as Error).message || tx("تعذر تحميل مسير الرواتب.", "Could not load payroll."));
     } finally { if (requestId.current === id && currentMonth.current === targetMonth) setLoading(false); }
-  }, []);
+  }, [createBlankRows]);
   useEffect(() => {
     const id = ++requestId.current;
     currentMonth.current = month;
@@ -109,9 +117,9 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     lastRefreshToken.current = refreshToken;
     if (protectedDraft && !window.confirm(tx("لديك تعديلات غير محفوظة. تجاهلها وتحديث المسير؟", "You have unsaved changes. Discard them and refresh payroll?"))) return;
     setDraft(null); setPreview(null); setPreviewSource(null); setMonthlyInputs({}); setDayInputs({}); setUpload(null);
-    setSearch(""); setSelectedAddId(null); setAddOvertime(""); setAddAbsence(""); setAddAttempted(false); setRosterOpen(false);
+    setAddRows(createBlankRows(Math.max(1, 10 - (data?.entries.length || 0))));
     setRefreshNonce((value) => value + 1);
-  }, [refreshToken, protectedDraft, ar]);
+  }, [refreshToken, protectedDraft, ar, createBlankRows, data?.entries.length]);
 
   const number = useMemo(() => new Intl.NumberFormat(intlLocale(), { maximumFractionDigits: 2 }), [ar]);
   const money = (value: string | number | undefined) => value === undefined || value === null ? "—" : number.format(Number(value));
@@ -122,6 +130,9 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const peopleById = useMemo(() => new Map((data?.employees || []).map((person) => [person.id, person])), [data?.employees]);
   // The preview is authoritative while visible; drafts remain intact if it is cancelled.
   const entries = preview?.entries || draft || data?.entries || [];
+  useEffect(() => {
+    setAddRows((current) => normalizeAddRows(current, entries.length));
+  }, [entries.length, normalizeAddRows]);
   const dirtyCalculation = (entry: PayrollEntry): PayrollTotals | null => {
     const input = monthlyInputs[entry.userId];
     if (input) {
@@ -152,9 +163,22 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const ready = entries.length > 0 && entries.every((entry) => !!totalsFor(entry)?.ready);
   const savedReady = !!data && Object.keys(data.totals).length > 0 && Object.values(data.totals).every((item) => item.ready);
 
-  const clearTransient = () => {
-    setDayInputs({}); setMonthlyInputs({}); setUpload(null); setSearch(""); setSelectedAddId(null);
-    setAddOvertime(""); setAddAbsence(""); setAddAttempted(false); setRosterOpen(false); setReopenReason(""); setReplaceManual(false);
+  const clearTransient = (
+    blankCount = Math.max(1, 10 - (data?.entries.length || 0)),
+    preserveAddDrafts = false,
+    savedEntries: PayrollEntry[] = data?.entries || [],
+  ) => {
+    setDayInputs({}); setMonthlyInputs({}); setUpload(null);
+    if (preserveAddDrafts) {
+      const savedIds = new Set(savedEntries.map((entry) => entry.userId));
+      setAddRows((current) => normalizeAddRows(
+        current.filter((row) => row.selectedId === null || !savedIds.has(row.selectedId)),
+        savedEntries.length,
+      ));
+    } else {
+      setAddRows(createBlankRows(blankCount));
+    }
+    setReopenReason(""); setReplaceManual(false);
   };
   const changeMonth = (next: string) => {
     if (!next || next === month) return;
@@ -269,7 +293,8 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
         method: "POST", headers: languageHeaders(), body: JSON.stringify({ previewId }),
       });
       if (requestId.current !== request || currentMonth.current !== targetMonth) return;
-      setData(saved); setDraft(null); setPreview(null); setPreviewSource(null); setSelectedId(null); setDetailsOpen(false); clearTransient();
+       setData(saved); setDraft(null); setPreview(null); setPreviewSource(null); setSelectedId(null); setDetailsOpen(false);
+       clearTransient(Math.max(1, 10 - saved.entries.length), previewSource === "manual", saved.entries);
       setNotice(tx("تم حفظ مسير الرواتب.", "Payroll was saved."));
     } catch (cause) {
       if (requestId.current === request && currentMonth.current === targetMonth) setError((cause as Error).message || tx("تعذر حفظ المسير. يمكنك إعادة المحاولة بالمعاينة نفسها.", "Could not commit payroll. You can retry this same preview."));
@@ -375,25 +400,49 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     } finally { if (requestId.current === request && currentMonth.current === targetMonth) setBusy(""); }
   };
 
-  const rosterChoices = (data?.employees || []).filter((person) => !entries.some((entry) => entry.userId === person.id))
-    .filter((person) => !search || `${employeeName(person)} ${person.username || ""} ${person.id}`.toLowerCase().includes(search.toLowerCase()));
-  const addEmployee = () => {
-    if (!canManage || busy || !selectedAddId) return;
-    if (entries.some((entry) => entry.userId === selectedAddId)) { setError(tx("هذا الموظف موجود بالفعل في المسير.", "This employee is already in the payroll.")); return; }
-    const profile = data?.salaryDefaults?.[String(selectedAddId)];
-    if (!profile || !Number.isFinite(Number(profile.salary)) || Number(profile.salary) <= 0) { setError(tx("لا يوجد راتب أساسي موجب في سجل الرواتب لهذا الموظف. حدّث سجل الرواتب أولًا.", "This employee has no positive base salary in the salary register. Update the salary register first.")); return; }
-    setAddAttempted(true);
-    if (!decimalInputValid(addOvertime, 744) || !decimalInputValid(addAbsence, 30)) {
-      setError(tx("أدخل ساعات الإضافي وأيام الغياب صراحةً، بما في ذلك الصفر عند عدم وجودهما.", "Enter both overtime and absence explicitly, including zero when none apply.")); return;
+  const updateAddRow = (key: string, field: keyof Omit<PayrollAddDraft, "key">, value: string | number | null | boolean) => {
+    setAddRows((current) => normalizeAddRows(
+      current.map((row) => row.key === key ? { ...row, [field]: value } as PayrollAddDraft : row),
+      entries.length,
+    ));
+    setError(""); setNotice("");
+  };
+  const choicesForAddRow = (row: PayrollAddDraft) => {
+    const alreadyInEntries = new Set(entries.map((entry) => entry.userId));
+    const selectedElsewhere = new Set(addRows.filter((other) => other.key !== row.key && other.selectedId !== null).map((other) => other.selectedId as number));
+    const query = row.search.trim().toLowerCase();
+    return (data?.employees || []).filter((person) => !alreadyInEntries.has(person.id) &&
+      (!selectedElsewhere.has(person.id) || person.id === row.selectedId) &&
+      (!query || `${employeeName(person)} ${person.username || ""} ${person.id}`.toLowerCase().includes(query)));
+  };
+  const addEmployee = (rowKey: string) => {
+    if (!canManage || busy || preview) return;
+    const addRow = addRows.find((row) => row.key === rowKey);
+    if (!addRow?.selectedId) return;
+    const userId = addRow.selectedId;
+    if (entries.some((entry) => entry.userId === userId)) {
+      setError(tx("هذا الموظف موجود بالفعل في المسير.", "This employee is already in the payroll."));
+      return;
     }
-    const userId = selectedAddId;
+    const profile = data?.salaryDefaults?.[String(userId)];
+    if (!profile || !Number.isFinite(Number(profile.salary)) || Number(profile.salary) <= 0) {
+      setError(tx("لا يوجد راتب أساسي موجب في سجل الرواتب لهذا الموظف. حدّث سجل الرواتب أولًا.", "This employee has no positive base salary in the salary register. Update the salary register first."));
+      return;
+    }
+    setAddRows((current) => current.map((row) => row.key === rowKey ? { ...row, attempted: true } : row));
+    if (!decimalInputValid(addRow.overtime, 744) || !decimalInputValid(addRow.absence, 30)) {
+      setError(tx("أدخل ساعات الإضافي وأيام الغياب صراحةً، بما في ذلك الصفر عند عدم وجودهما.", "Enter both overtime and absence explicitly, including zero when none apply."));
+      return;
+    }
     const fresh: PayrollEntry = {
       userId, salary: profile.salary, food: profile.food, other: profile.other, calculationVersion: 2,
-      monthlySummary: { overtimeHours: Number(addOvertime), absenceDays: Number(addAbsence) }, days: [],
+      monthlySummary: { overtimeHours: Number(addRow.overtime), absenceDays: Number(addRow.absence) }, days: [],
     };
+    const nextCount = entries.length + 1;
     setDraft((current) => [...(current || cloneEntries(data?.entries || [])), fresh]);
-    setMonthlyInputs((current) => ({ ...current, [userId]: { overtime: addOvertime, absence: addAbsence } }));
-    setSelectedId(userId); setSearch(""); setSelectedAddId(null); setAddOvertime(""); setAddAbsence(""); setAddAttempted(false); setError(""); setNotice("");
+    setMonthlyInputs((current) => ({ ...current, [userId]: { overtime: addRow.overtime, absence: addRow.absence } }));
+    setAddRows((current) => normalizeAddRows(current.filter((row) => row.key !== rowKey), nextCount));
+    setSelectedId(userId); setError(""); setNotice("");
   };
   const updateEntryField = (userId: number, field: "salary" | "food" | "other", value: string) => updateEntry(userId, (entry) => ({ ...entry, [field]: value }));
 
@@ -492,7 +541,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
             setSupportOpen(true);
             requestAnimationFrame(() => document.getElementById("mp-import-file")?.focus());
           }}><Upload size={15} aria-hidden="true" />{tx("استيراد", "Import")}</button>
-          <button type="button" data-testid="payroll-add-employee-opener" className="mp-btn" disabled={!canManage || !!busy || loading} onClick={() => { document.getElementById("mp-add-employee")?.focus(); setRosterOpen(true); }}><Users size={15} aria-hidden="true" />{tx("إضافة موظف", "Add employee")}</button>
+          <button type="button" data-testid="payroll-add-employee-opener" className="mp-btn" disabled={!canManage || !!busy || loading} onClick={() => document.querySelector<HTMLInputElement>('[data-testid="payroll-employee-search"]')?.focus()}><Users size={15} aria-hidden="true" />{tx("إضافة موظف", "Add employee")}</button>
           <button type="button" data-testid="payroll-save-preview" title={tx("ينشئ معاينة؛ لا يحفظ حتى تأكيدها.", "Creates a preview; does not commit until confirmed.")} className="mp-btn primary" disabled={!canManage || !!busy || loading || !dirty || !!preview} onClick={() => void createPreview("manual")}>
             <Check size={15} aria-hidden="true" />{busy === "preview" ? tx("جارٍ إعداد المعاينة…", "Preparing preview…") : tx("حفظ", "Save")}
           </button>
@@ -577,8 +626,8 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
                     : protectedDraft ? tx("القسائم متاحة بعد حفظ المسودة أو إلغائها.", "Payslips are available after saving or discarding the draft.")
                       : data.revision < 1 || noSavedEmployee ? tx("لا توجد قسيمة محفوظة لهذا الموظف بعد.", "There is no saved payslip for this employee yet.") : "";
                   return (
-                    <tr key={entry.userId}>
-                      <td className="pt-[10px] pb-[10px] pl-[10px] pr-[10px] mt-[0px] mb-[0px]">{number.format(index + 1)}</td>
+                    <tr key={entry.userId} className="mp-payroll-row">
+                      <td className="mp-row-number">{number.format(index + 1)}</td>
                       <th scope="row" className="mp-employee-col">
                         <span className="mp-name">{name}</span>
                         <small className="mp-sub">ID {number.format(entry.userId)}</small>
@@ -596,30 +645,27 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
                       <td className="mp-numeric mp-net-cell"><strong className="mp-money">{hasCalculation ? money(rowTotals?.net) : "—"}</strong></td>
                     </tr>
                   );
-                })}</tbody>
+                })}
+                  {addRows.map((row, index) => (
+                    <PayrollRosterEntry
+                      key={row.key}
+                      tx={tx}
+                      row={row}
+                      rowNumber={number.format(entries.length + index + 1)}
+                      first={index === 0}
+                      choices={choicesForAddRow(row)}
+                      employeeName={employeeName}
+                      busy={!!busy}
+                      preview={!!preview}
+                      canManage={!!canManage}
+                      onChange={updateAddRow}
+                      onSubmit={addEmployee}
+                    />
+                  ))}
+                </tbody>
               </table>
               {!entries.length && <div className="mp-empty"><Users size={18} aria-hidden="true" /> {tx("لا توجد بنود محفوظة لهذا الشهر. أضف موظفًا أو استورد ملفًا.", "No payroll entries for this month. Add an employee or import a file.")}</div>}
             </div>
-            {canManage && <PayrollRosterEntry
-              tx={tx}
-              choices={rosterChoices}
-              employeeName={employeeName}
-              search={search}
-              selectedId={selectedAddId}
-              overtime={addOvertime}
-              absence={addAbsence}
-              attempted={addAttempted}
-              rosterOpen={rosterOpen}
-              busy={!!busy}
-              preview={!!preview}
-              onOpenRoster={() => setRosterOpen(true)}
-              onCloseRoster={() => setRosterOpen(false)}
-              onSearch={(value) => { setSearch(value); setSelectedAddId(null); setRosterOpen(true); }}
-              onSelect={(person) => { setSelectedAddId(person.id); setSearch(`${employeeName(person)} · ID ${number.format(person.id)}`); setRosterOpen(false); setAddAttempted(false); setError(""); }}
-              onOvertime={(value) => { setAddOvertime(value); setError(""); }}
-              onAbsence={(value) => { setAddAbsence(value); setError(""); }}
-              onSubmit={addEmployee}
-            />}
           </>}
       </section>
 
