@@ -58,13 +58,8 @@
 .mp-section-head { padding: 13px 15px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; border-bottom: 1px solid var(--mp-line); }
 .mp-section-head h3 { font-size: 16px; margin: 3px 0 0; }
 .mp-section-head p { margin: 4px 0 0; color: var(--mp-muted); font-size: 11px; line-height: 1.55; }
-.mp-total-strip { padding: 10px 14px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 14px; background: #f0f5f0; border-bottom: 1px solid var(--mp-line); }
-.mp-total { min-width: 0; display: grid; gap: 2px; }
-.mp-total span { color: var(--mp-muted); font-size: 10px; font-weight: 700; }
-.mp-total strong { font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .mp-table-scroll { width: 100%; max-width: 100%; min-width: 0; max-height: 85vh; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; }
 .mp-table-scroll:focus-visible { outline: 3px solid var(--mp-teal); outline-offset: -3px; }
-.mp-scroll-hint { margin: 0; padding: 7px 12px; color: var(--mp-muted); background: #f5f8f4; border-bottom: 1px solid var(--mp-line); font-size: 10px; }
 .mp-table { width: 100%; min-width: 880px; border-collapse: separate; border-spacing: 0; font-size: 12px; }
 .mp-table th, .mp-table td { padding: 8px 10px; text-align: center; border-bottom: 1px solid #e3ece6; white-space: nowrap; background: var(--mp-paper); }
 .mp-table thead th { position: sticky; top: 0; z-index: 5; color: var(--mp-deep); font-size: 10px; font-weight: 800; background: #e7f0ea; border-bottom-color: #d4e2da; }
@@ -157,7 +152,6 @@
   .mp-toolbar { align-items: stretch; }
   .mp-toolbar-actions { width: 100%; }
   .mp-toolbar-actions > * { flex: 1 1 145px; }
-  .mp-total-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mp-change { grid-template-columns: 1fr; }
   .mp-add-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mp-add-grid > :first-child { grid-column: 1 / -1; }
@@ -174,7 +168,6 @@
   .mp-change-values { grid-template-columns: 1fr; }
   .mp-policy span { white-space: normal; }
   .mp-table { min-width: 870px; }
-  .mp-total-strip { gap: 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mp-skeleton { animation: none; }

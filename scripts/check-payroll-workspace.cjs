@@ -314,6 +314,7 @@ const ExcelJS = require("exceljs");
         check(`${language}/${width} has no page overflow`, await evaluate(`document.documentElement.scrollWidth<=document.documentElement.clientWidth+1&&document.documentElement.clientWidth<=${width}`));
         check(`${language}/${width} keeps all seven real cells`, await evaluate("document.querySelector('.mp-table tbody tr').cells.length"), 7);
         check(`${language}/${width} named inline inputs`, await evaluate("[...document.querySelectorAll('.mp-inline-input')].every(e=>e.getAttribute('aria-label').length>8)"));
+        check(`${language}/${width} reserves summary space for the table`, await evaluate("!document.querySelector('.mp-total-strip,.mp-scroll-hint')&&document.querySelector('.mp-table-scroll').firstElementChild.matches('.mp-table')"));
         // Populate only the rendered table to exercise its height and sticky header;
         // never add fixture employees or write payroll records for layout checks.
         await evaluate(`{

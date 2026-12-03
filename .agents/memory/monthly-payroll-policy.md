@@ -94,3 +94,20 @@ model to reduce extra text.
 **How to apply:** Keep monetary calculations unchanged; this preference is for
 the payroll report's deduction cells, not removal of input fields or payslip
 details.
+
+Place the «الرواتب» salary-and-allowance register in Administration, while
+keeping the monthly payroll workspace in Human Resources.
+
+**Why:** The user explicitly requested moving the «الرواتب» tab from Human
+Resources to Administration.
+
+**How to apply:** Preserve payroll read/write permissions rather than requiring
+user-management rights or granting additional administration tabs.
+
+Do not show the aggregate totals strip or the visible phone-scrolling hint above
+the monthly payroll table.
+
+**Why:** The user requested removing both to leave more space for the records.
+
+**How to apply:** Keep the employee table and financial calculations, exports
+and reports intact; this is a workspace presentation preference.

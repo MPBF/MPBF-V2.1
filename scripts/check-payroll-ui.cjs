@@ -46,6 +46,7 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
       }
       if (url.pathname === "/api/public-branding") return json(res, { companyNameAr: "مصنع تجريبي", companyNameEn: "Synthetic factory", defaultLanguage: lang });
       if (url.pathname === "/api/notifications/internal/unread-count") return json(res, { count: 0 });
+      if (process.argv.includes("--salary-navigation-only") && url.pathname === "/api/sections") return json(res, []);
       if (url.pathname === "/api/hr/salaries") return json(res, {
         employees: salaryEmployees.map(person => ({ ...person, active: true, profile: salaryProfiles.get(person.id) || null })),
       });
@@ -203,6 +204,55 @@ const { createPayrollTemplate, parsePayrollWorkbook } = require("../server/payro
       const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 75, captureBeyondViewport: false });
       await fs.writeFile(`generated-artifacts/payroll/${name}.jpg`, Buffer.from(shot.data, "base64"));
     };
+    if (process.argv.includes("--salary-navigation-only")) {
+      const navigate = async (path, ready) => {
+        await evaluate("window.__oldPayrollDocument=true");
+        await send("Page.navigate", { url: `${origin}${path}` });
+        await wait(`!window.__oldPayrollDocument&&(${ready})`);
+      };
+      permissions = ["manage_payroll", "manage_sections"];
+      await navigate("/admin", "!!document.querySelector('.us-fields input')");
+      check("salary register opens in administration", await evaluate("document.querySelector('#admin-tab-salaries').getAttribute('aria-selected')"), "true");
+      check("salary manager sees administration navigation", await evaluate("!!document.querySelector('a[href=\"/admin\"]')"));
+      check("salary manager gains no users management tab", await evaluate("!!document.querySelector('#admin-tab-users')"), false);
+      const salaryInput = ".us-fields .us-field:nth-child(1) input";
+      await value(salaryInput, "3500");
+      const beforeDialogs = dialogs;
+      allowDialog = false;
+      await pointer("#admin-tab-sections");
+      check("declining administration tab switch preserves draft", await evaluate("document.querySelector('.us-fields input')?.value"), "3500");
+      check("administration warns about unsaved salaries", dialogs > beforeDialogs);
+      await click(".us-save"); await wait("!!document.querySelector('.us-alert.success')");
+      check("salary register still saves through original API", salaryWrites, 1);
+      await value(salaryInput, "3700");
+      allowDialog = true; await pointer("#admin-tab-sections");
+      await wait("document.querySelector('#admin-tab-sections').getAttribute('aria-selected')==='true'");
+      await pointer("#admin-tab-salaries"); await wait("!!document.querySelector('.us-fields input')");
+      check("confirmed switch discards only unsaved salary change", await evaluate("document.querySelector('.us-fields input').value"), "3500.00");
+      allowDialog = false;
+      await open();
+      check("HR retains monthly payroll", await evaluate("!!document.querySelector('#hr-tab-payroll')"));
+      check("HR no longer contains salary register tab", await evaluate("!!document.querySelector('#hr-tab-salaries')"), false);
+      for (const language of ["ar", "en"]) {
+        lang = language; permissions = ["view_payroll"];
+        await navigate("/admin", "!!document.querySelector('.us-fields input')");
+        check(`${language} view-only salary access cannot save`, await evaluate("!document.querySelector('.us-save')&&[...document.querySelectorAll('.us-fields input')].every(input=>input.disabled)"));
+        check(`${language} financial viewer sees only salary tab`, await evaluate("[...document.querySelectorAll('.admin-tabs [role=tab]')].map(tab=>tab.id)"), ["admin-tab-salaries"]);
+        check(`${language} salary tab has correct label`, await evaluate("document.querySelector('#admin-tab-salaries').textContent.trim()"), language === "ar" ? "الرواتب" : "Employee salaries");
+        for (const width of [390, 768, 1440]) {
+          await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
+          check(`${language} admin salaries fit ${width}px`, await evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1"));
+          await snapshot(`admin-salaries-${language}-${width}`);
+        }
+      }
+      permissions = [];
+      const salaryReads = requests.filter(request => request === "GET /api/hr/salaries").length;
+      await navigate("/admin", "!!document.querySelector('[role=alert]')");
+      check("unprivileged account sees no salaries tab", await evaluate("!!document.querySelector('#admin-tab-salaries')"), false);
+      check("unprivileged account never fetches salary register", requests.filter(request => request === "GET /api/hr/salaries").length, salaryReads);
+      console.log(`PASS ${checks} salary-navigation checks`);
+      return;
+    }
     await open();
     check("payroll-only role has no attendance/shifts access", await evaluate("document.querySelector('#hr-tab-shifts')===null"));
     check("no unauthorized HR data request", requests.includes("GET /api/hr/data"), false);

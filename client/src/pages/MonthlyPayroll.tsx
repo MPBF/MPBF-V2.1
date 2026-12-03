@@ -149,12 +149,6 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     return !decimalInputValid(input.overtime, 744) || !decimalInputValid(input.absence, 30);
   });
   const needsRecalc = (dirty || Object.keys(dayInputs).length > 0) && !preview;
-  const sumTotal = (field: keyof PayrollTotals) => {
-    const values = entries.map(totalsFor);
-    if (values.some((item) => !item)) return null;
-    return values.reduce((sum, item) => sum + Number(item?.[field] || 0), 0);
-  };
-  const sums = { overtimeMinutes: sumTotal("overtimeMinutes"), deductionMinutes: sumTotal("deductionMinutes"), overtime: sumTotal("overtime"), deduction: sumTotal("deduction"), net: sumTotal("net"), pending: sumTotal("pending") };
   const ready = entries.length > 0 && entries.every((entry) => !!totalsFor(entry)?.ready);
   const savedReady = !!data && Object.keys(data.totals).length > 0 && Object.values(data.totals).every((item) => item.ready);
 
@@ -557,18 +551,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       </div>
       {loading ? <div aria-label={tx("جارٍ تحميل بيانات الرواتب", "Loading payroll")}><div className="mp-skeleton" /><div className="mp-skeleton" /><div className="mp-skeleton" /></div>
         : !data ? <div className="mp-empty">{tx("تعذر عرض هذا الشهر. استخدم تحديث المسير لإعادة المحاولة.", "Could not load this month. Use Refresh payroll to try again.")}</div> : <>
-          <div className="mp-total-strip" aria-label={tx("الإجماليات المحسوبة", "Calculated totals")}>
-            <div className="mp-total"><span>{tx("إجمالي الأساسي", "Base salary total")}</span><strong className="mp-money">{money(entries.reduce((sum, entry) => sum + Number(entry.salary || 0), 0))}</strong></div>
-            <div className="mp-total"><span>{tx("إجمالي بدل الطعام", "Food allowance total")}</span><strong className="mp-money">{money(entries.reduce((sum, entry) => sum + Number(entry.food || 0), 0))}</strong></div>
-            <div className="mp-total"><span>{tx("إجمالي الإضافي", "Overtime total")}</span><strong>{sums.overtimeMinutes === null ? "—" : number.format(sums.overtimeMinutes / 60)}</strong></div>
-            <div className="mp-total"><span>{tx("قيمة الإضافي", "Overtime pay")}</span><strong className="mp-money">{money(sums.overtime === null ? undefined : sums.overtime)}</strong></div>
-            <div className="mp-total"><span>{tx("أيام الغياب", "Absence days")}</span><strong>{sums.deductionMinutes === null ? "—" : number.format(sums.deductionMinutes / 480)}</strong></div>
-            <div className="mp-total"><span>{tx("قيمة الخصم", "Absence deduction")}</span><strong className="mp-money">{money(sums.deduction === null ? undefined : sums.deduction)}</strong></div>
-            <div className="mp-total"><span>{tx("صافي الرواتب", "Net payroll")}</span><strong className="mp-money">{money(sums.net === null ? undefined : sums.net)}</strong></div>
-            <div className="mp-total"><span>{tx("أيام معلّقة", "Pending days")}</span><strong>{sums.pending === null ? "—" : number.format(sums.pending)}</strong></div>
-          </div>
           <div className="mp-table-scroll" role="region" aria-label={tx("جدول الرواتب قابل للتمرير أفقيًا", "Payroll table; scroll horizontally")} tabIndex={0}>
-            <p className="mp-scroll-hint">{tx("على الهاتف مرّر الجدول أفقيًا لعرض جميع الأعمدة.", "On phones, scroll this table horizontally to see every column.")}</p>
             <table className="mp-table">
               <thead><tr>
                 <th scope="col">{tx("م", "No.")}</th>
