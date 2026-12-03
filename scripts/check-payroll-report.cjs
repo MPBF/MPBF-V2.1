@@ -71,6 +71,9 @@ const path = require("node:path");
         return {ok:true,json:async()=>structuredClone(saved)};
       };
       window.prints=[];
+      window.previewWindows=[];
+      const nativeOpen=window.open.bind(window);
+      window.open=(...args)=>{const target=nativeOpen(...args);if(target)window.previewWindows.push(target);return target;};
       new MutationObserver(records=>records.forEach(r=>r.addedNodes.forEach(frame=>{
         if(frame.tagName==='IFRAME')frame.addEventListener('load',()=>{
           frame.contentWindow.print=()=>{window.prints.push(frame.contentDocument.body.textContent);frame.contentWindow.dispatchEvent(new Event('afterprint'));};
@@ -155,9 +158,20 @@ const path = require("node:path");
           const pages=prepared.pages.map(p=>({rows:p.querySelectorAll('tbody tr').length,
             fits:p.querySelector('table').getBoundingClientRect().bottom+4<=p.querySelector('footer').getBoundingClientRect().top,
             logo:p.querySelector('img').naturalWidth>0,headers:p.querySelectorAll('thead th').length,text:p.textContent}));
-          const html=prepared.frame.contentDocument.documentElement.outerHTML;
-          prepared.dispose();return{pages,html};
+          const doc=prepared.frame.contentDocument, view=prepared.frame.contentWindow;
+          const cell=doc.querySelector('.payroll-employee-name');
+          const layout={centered:view.getComputedStyle(cell).textAlign==='center',
+            bold:[...cell.children].every(el=>Number(view.getComputedStyle(el).fontWeight)>=700),
+            widths:[...prepared.pages[0].querySelectorAll('col')].map(col=>parseFloat(col.style.width)),
+            absence:doc.querySelector('.payroll-absence')?.textContent,
+            height:prepared.pages[0].getBoundingClientRect().height};
+          const html=doc.documentElement.outerHTML;
+          prepared.dispose();return{pages,html,layout};
         })()`);
+        assert.ok(result.layout.centered && result.layout.bold, "both employee names are centered and bold");
+        assert.deepEqual(result.layout.widths, [26, 14, 10, 12, 12, 12, 14], "seven tailored columns total 100 percent");
+        assert.ok(result.layout.absence.includes("0.25"), "absence days appear below deduction including fractions");
+        assert.ok(Math.abs(result.layout.height - 200 * 96 / 25.4) < 1, "report uses 200mm between reduced vertical margins");
         assert.equal(result.pages.reduce((sum, page) => sum + page.rows, 0), count);
         assert.ok(result.pages.every(page => page.rows > 0 && page.fits && page.logo && page.headers === 7), "rows/headers/footers fit");
         // Actual browser PDFs at EVERY measured boundary, not just continuous print CSS.
@@ -223,7 +237,7 @@ const path = require("node:path");
         // PDF geometry, not only DOM geometry: no text can cross the paper edge.
         const bbox = execFileSync("pdftotext", ["-bbox", downloaded, "-"], { encoding: "utf8" });
         for (const match of bbox.matchAll(/<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)"/g)) {
-          assert.ok(+match[1] >= 26 && +match[2] >= 26 && +match[3] <= 816 && +match[4] <= 570, "downloaded text fits A4 margins");
+          assert.ok(+match[1] >= 26 && +match[2] >= 13 && +match[3] <= 816 && +match[4] <= 582, "downloaded text fits reduced vertical and unchanged side margins");
         }
         const images = execFileSync("pdfimages", ["-list", downloaded], { encoding: "utf8" });
         assert.ok(!/\s(?:image|smask)\s+(?:[1-9]\d{3,})\s/.test(images), "no full-page raster text");
@@ -307,12 +321,34 @@ const path = require("node:path");
       await wait("requests.filter(x=>x.includes('/payslips/1')).length===3&&![...document.querySelectorAll('.mp-toolbar button')].find(b=>b.textContent.includes("+JSON.stringify(language === "en" ? "Print saved" : "طباعة المسير")+")).disabled");
       // Fresh server data wins over the version already visible in the UI.
       await evaluate(`saved.revision=4;saved.entries[0].salary='9999.99';[...document.querySelectorAll('button')].find(b=>b.textContent.includes(${JSON.stringify(language === "en" ? "Print saved" : "طباعة المسير")})).click()`);
+      await wait("previewWindows.length===1&&!!previewWindows[0].document.querySelector('.payroll-preview-tools button:not(:disabled)')");
+      assert.equal(await evaluate("prints.length"), 0, "opening browser preview never automatically prints");
+      assert.ok(await evaluate("previewWindows[0].document.querySelectorAll('.payroll-page').length>0&&previewWindows[0].document.body.textContent.includes('9,999.99')"), "preview displays fresh saved payroll");
+      const previewTree = await send("Page.getFrameTree", {}, printSession);
+      const previewHtml = await evaluate("previewWindows[0].document.documentElement.outerHTML");
+      await send("Page.setDocumentContent", {frameId:previewTree.frameTree.frame.id,html:previewHtml}, printSession);
+      await evaluate("document.fonts.ready", printSession);
+      const previewPdf = await send("Page.printToPDF", {preferCSSPageSize:true,printBackground:true}, printSession);
+      const previewFile = path.join(output, `preview-printed-${language}.pdf`);
+      await fs.writeFile(previewFile, Buffer.from(previewPdf.data,"base64"));
+      const previewText=execFileSync("pdftotext",["-layout",previewFile,"-"],{encoding:"utf8"}).normalize("NFKC");
+      assert.ok(!previewText.includes(language==="en"?"Saved payroll preview":"معاينة المسير المحفوظ"), "browser preview toolbar stays off printed pages");
+      await evaluate("previewWindows[0].print=()=>prints.push(previewWindows[0].document.body.textContent);previewWindows[0].document.querySelector('.payroll-preview-tools button').click()");
       await wait("prints.length===1");
       assert.ok(await evaluate("prints[0].includes('9,999.99')&&requests.some(x=>x.endsWith('/report'))"));
+      await evaluate("previewWindows[0].close()");
+      await send("Page.bringToFront");
       await evaluate("window.failReport=true");
       await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.includes(${JSON.stringify(language === "en" ? "Print saved" : "طباعة المسير")})).click()`);
       await wait("!!document.querySelector('.mp-alert.error')");
+      assert.ok(await evaluate("previewWindows.at(-1).closed"), "denied saved-report fetch closes empty preview");
       assert.equal(await evaluate("prints.length"), 1, "permission failure cannot print");
+      const beforeBlockedPreview = await evaluate("requests.length");
+      await evaluate(`window.realOpen=window.open;window.open=()=>null;[...document.querySelectorAll('button')].find(b=>b.textContent.includes(${JSON.stringify(language === "en" ? "Print saved" : "طباعة المسير")})).click()`);
+      await wait("!!document.querySelector('.mp-alert.error')");
+      assert.equal(await evaluate("requests.length"), beforeBlockedPreview, "blocked popup reports error before any payroll fetch");
+      assert.ok((await evaluate("document.querySelector('.mp-alert.error').textContent")).includes(language==="en"?"pop-ups":"النوافذ المنبثقة"));
+      await evaluate("window.open=window.realOpen");
       await evaluate("window.failReport=false;report.downloadPayrollPdf(fixture(2,true),lang).then(()=>window.pdfDone=true).catch(e=>window.pdfError=e.message);true");
       await wait("window.pdfDone||window.pdfError");
       assert.equal(await evaluate("window.pdfError"), undefined);

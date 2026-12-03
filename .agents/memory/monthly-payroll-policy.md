@@ -85,15 +85,28 @@ populated file rows only after a preview identifying additions, changes and
 removals and explicit confirmation. Do not automatically include omitted users;
 never delete their accounts, salary profiles, attendance or other months.
 
-Printed payroll deduction cells show the financial deduction only, without the
-extra absence-count line or deduction formula beneath each employee's amount.
+Printed payroll deduction cells show the financial deduction with the number of
+absence days beneath it, but no per-employee deduction formula. Center both
+employee names and render them bold; tailor column widths and use smaller
+vertical page margins while retaining factory branding.
 
-**Why:** The user explicitly requested removing those two lines from the print
-model to reduce extra text.
+**Why:** The user later explicitly asked to restore absence days beneath the
+deduction and requested these report layout changes, superseding the earlier
+financial-value-only presentation.
 
-**How to apply:** Keep monetary calculations unchanged; this preference is for
-the payroll report's deduction cells, not removal of input fields or payslip
-details.
+**How to apply:** Keep monetary calculations unchanged. Show saved monthly
+absence totals (including fractions), or legacy deduction minutes as days;
+preserve searchable Arabic and real PDF pagination.
+
+The saved-payroll print action opens a browser preview first. Printing happens
+only through the preview's Print button, never automatically on opening.
+
+**Why:** The user explicitly asked for immediate browser preview followed by
+printing.
+
+**How to apply:** Open the preview synchronously during the click to avoid popup
+blocking, fetch the current saved snapshot under existing permissions, keep
+preview controls off printed pages, and report blocked/failed previews clearly.
 
 Place the «الرواتب» salary-and-allowance register in Administration, while
 keeping the monthly payroll workspace in Human Resources.

@@ -35,8 +35,9 @@ export function paintPayrollPdfPage(pdf: jsPDF, page: HTMLElement) {
   const origin = page.getBoundingClientRect();
   const scale = 72 / 96;
   const margin = 10 * 72 / 25.4;
+  const topMargin = (page.classList.contains("payroll-page") ? 5 : 10) * 72 / 25.4;
   const x = (left: number) => margin + (left - origin.left) * scale;
-  const y = (top: number) => margin + (top - origin.top) * scale;
+  const y = (top: number) => topMargin + (top - origin.top) * scale;
   // jsPDF exposes this plugin primitive at runtime, but omits it from its types.
   const write = (value: string) => (pdf.internal as typeof pdf.internal & { write(value: string): void }).write(value);
   const rgb = (color: string): [number, number, number] | null => {
@@ -44,7 +45,7 @@ export function paintPayrollPdfPage(pdf: jsPDF, page: HTMLElement) {
     return match && match[4] !== "0" ? [+match[1], +match[2], +match[3]] : null;
   };
   pdf.setFillColor("#fffefa");
-  pdf.rect(margin, margin, origin.width * scale, origin.height * scale, "F");
+  pdf.rect(margin, topMargin, origin.width * scale, origin.height * scale, "F");
   // Backgrounds and rules are vector geometry too; only the factory logo is an image.
   for (const element of Array.from(page.querySelectorAll<HTMLElement>("*"))) {
     const rect = element.getBoundingClientRect();
