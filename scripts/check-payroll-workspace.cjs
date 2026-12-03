@@ -310,7 +310,23 @@ const ExcelJS = require("exceljs");
         check(`${language}/${width} has no page overflow`, await evaluate(`document.documentElement.scrollWidth<=document.documentElement.clientWidth+1&&document.documentElement.clientWidth<=${width}`));
         check(`${language}/${width} keeps all seven real cells`, await evaluate("document.querySelector('.mp-table tbody tr').cells.length"), 7);
         check(`${language}/${width} named inline inputs`, await evaluate("[...document.querySelectorAll('.mp-inline-input')].every(e=>e.getAttribute('aria-label').length>8)"));
+        // Populate only the rendered table to exercise its height and sticky header;
+        // never add fixture employees or write payroll records for layout checks.
+        await evaluate(`{
+          const body=document.querySelector('.mp-table tbody'), row=body.firstElementChild;
+          for(let i=0;i<30;i++){const copy=row.cloneNode(true);copy.dataset.layoutProbe='true';body.append(copy);}
+        }`);
+        check(`${language}/${width} expands records to 85 percent of viewport height`, await evaluate(`{
+          const scroll=document.querySelector('.mp-table-scroll');
+          Math.abs(scroll.getBoundingClientRect().height-innerHeight*.85)<2&&scroll.scrollHeight>scroll.clientHeight;
+        }`));
+        await evaluate("document.querySelector('.mp-table-scroll').scrollTop=200");
+        check(`${language}/${width} keeps column headers fixed while scrolling`, await evaluate(`{
+          const scroll=document.querySelector('.mp-table-scroll'), header=scroll.querySelector('thead th');
+          Math.abs(header.getBoundingClientRect().top-scroll.getBoundingClientRect().top)<2;
+        }`));
         await screenshot(`${language}-${width}`);
+        await evaluate("document.querySelectorAll('[data-layout-probe]').forEach(row=>row.remove());document.querySelector('.mp-table-scroll').scrollTop=0");
       }
     }
     await evaluate(`document.querySelector(${JSON.stringify(tid("row-overtime-1"))}).focus()`);
