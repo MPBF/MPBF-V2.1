@@ -104,7 +104,7 @@ function rowHtml(line: PayrollLine, language: Language) {
     <td><bdi>${escape(money(line.entry.food, language))}</bdi></td>
     <td><bdi>${escape(money(line.entry.other ?? "0.00", language))}</bdi></td>
     <td><bdi>${escape(money(line.totals?.overtime, language))}</bdi><small class="payroll-detail">${escape(label(language, "الساعات", "Hours"))}: ${escape(quantity(overtimeHours(line), language))}</small></td>
-    <td><bdi>${escape(money(line.totals?.deduction, language))}</bdi><small class="payroll-detail">${escape(label(language, "الغياب", "Absence days"))}: ${escape(quantity(absenceDays(line), language))}<br>${escape(deductionFormula(line.entry, language))}</small></td>
+    <td><bdi>${escape(money(line.totals?.deduction, language))}</bdi></td>
     <td><bdi>${escape(money(line.totals?.net, language))}</bdi></td>`;
 }
 

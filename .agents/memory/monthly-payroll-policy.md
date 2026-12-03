@@ -84,3 +84,13 @@ explicit saving.
 populated file rows only after a preview identifying additions, changes and
 removals and explicit confirmation. Do not automatically include omitted users;
 never delete their accounts, salary profiles, attendance or other months.
+
+Printed payroll deduction cells show the financial deduction only, without the
+extra absence-count line or deduction formula beneath each employee's amount.
+
+**Why:** The user explicitly requested removing those two lines from the print
+model to reduce extra text.
+
+**How to apply:** Keep monetary calculations unchanged; this preference is for
+the payroll report's deduction cells, not removal of input fields or payslip
+details.

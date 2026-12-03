@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import multer from "multer";
 import { and, eq, sql } from "drizzle-orm";
@@ -98,7 +99,18 @@ router.post("/:month/preview", write, route(async (req, res) => {
   } else {
     entries = validateEntries(month, input.entries, new Set(current.employees.map(employee => employee.id)));
     markManualChanges(current.entries, entries);
-    entries = entries.map(entry => ({ ...entry, calculationVersion: 2 }));
+    entries = entries.map(entry => {
+      const previous = current.entries.find(old => old.userId === entry.userId);
+      // Editing one row must not recalculate untouched historical colleagues.
+      const same = previous && isDeepStrictEqual(
+        { ...entry, calculationVersion: undefined },
+        { ...previous, other: previous.other ?? "0.00", calculationVersion: undefined },
+      );
+      if (entry.monthlySummary && Number(entry.salary) <= 0) {
+        payrollError(`Missing positive basic salary for employee ID: ${entry.userId}`);
+      }
+      return same ? { ...entry, calculationVersion: previous.calculationVersion } : { ...entry, calculationVersion: 2 };
+    });
   }
   res.json(await savePreview(month, input.revision, entries, req.user!.id));
 }));

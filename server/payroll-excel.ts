@@ -83,8 +83,10 @@ export async function createPayrollTemplate(month: string, employees: PayrollEmp
     ["خصم الغياب = (الأساسي + بدل الطعام + البدلات الأخرى) ÷ 30 × أيام الغياب."],
     ["Overtime = basic / 30 / 8 × overtime hours × 1.5. Absence = (basic + all allowances) / 30 × absence days."],
     ["المبالغ من المسير المحفوظ، أو رواتب المستخدمين للبند الجديد. لا تتغير سجلات الحضور."],
-    ["كلا الحقلين فارغان: تجاهل الموظف. أدخل صفرًا صراحةً لعدم وجود إضافي أو غياب. الصفوف المحذوفة لا تحذف موظفين."],
-    ["Both totals blank: skip employee. Enter explicit zero for no overtime/absence. Omitted rows never delete entries."],
+    ["كلا الحقلين فارغان: لا يُدرج الموظف. أدخل صفرًا صراحةً لعدم وجود إضافي أو غياب."],
+    ["After preview and confirmation, this file REPLACES the selected month's payroll roster. Only populated rows remain."],
+    ["بعد المعاينة والتأكيد، يستبدل الملف قائمة الشهر فقط؛ تُزال بنود الموظفين المحذوفين أو ذوي الحقلين الفارغين من هذا الشهر، لا حساباتهم."],
+    ["Both totals blank: exclude employee. Explicit zero includes the employee. Accounts, salary profiles, attendance and other months are unchanged."],
     ["المجاميع تستبدل الحساب اليومي للموظف بعد المعاينة والتأكيد فقط. هذا النموذج للشهر المحدد أعلاه."],
   ].forEach(row => help.addRow(row));
   help.getColumn(1).width = 110;
@@ -165,10 +167,10 @@ export async function parsePayrollWorkbook(buffer: Buffer, month: string, allowe
       day.scheduled = old.scheduled;
     }
   }
-  return before.filter(entry => !imported.has(entry.userId)).concat(validated.map(entry => {
+  return validated.map(entry => {
     const old = before.find(prev => prev.userId === entry.userId);
     return { ...entry, days: (old?.days ?? []).filter(day => !entry.days.some(next => next.date === day.date)).concat(entry.days) };
-  }));
+  });
 }
 
 function parseMonthlySummary(rows: Record<string, unknown[][]>, month: string, allowed: Set<number>, before: PayrollEntry[], defaults: Record<string, SalaryProfile>) {
@@ -207,5 +209,6 @@ function parseMonthlySummary(rows: Record<string, unknown[][]>, month: string, a
   }
   if (!imported.size) payrollError("Payroll worksheet is empty. Enter monthly totals.");
   const validated = validateEntries(month, [...imported.values()], allowed);
-  return before.filter(entry => !imported.has(entry.userId)).concat(validated);
+  // A preview owns a complete replacement snapshot, not a merge or a database delete.
+  return validated;
 }
