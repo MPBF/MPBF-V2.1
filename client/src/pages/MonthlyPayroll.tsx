@@ -149,12 +149,6 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     return !decimalInputValid(input.overtime, 744) || !decimalInputValid(input.absence, 30);
   });
   const needsRecalc = (dirty || Object.keys(dayInputs).length > 0) && !preview;
-  const sumTotal = (field: keyof PayrollTotals) => {
-    const values = entries.map(totalsFor);
-    if (values.some((item) => !item)) return null;
-    return values.reduce((sum, item) => sum + Number(item?.[field] || 0), 0);
-  };
-  const sums = { overtimeMinutes: sumTotal("overtimeMinutes"), deductionMinutes: sumTotal("deductionMinutes"), overtime: sumTotal("overtime"), deduction: sumTotal("deduction"), net: sumTotal("net"), pending: sumTotal("pending") };
   const ready = entries.length > 0 && entries.every((entry) => !!totalsFor(entry)?.ready);
   const savedReady = !!data && Object.keys(data.totals).length > 0 && Object.values(data.totals).every((item) => item.ready);
 
@@ -337,12 +331,16 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       if (requestId.current === request && currentMonth.current === targetMonth) setError((cause as Error).message || tx("تعذر تجهيز كشف الرواتب.", "Could not prepare the payroll report."));
     } finally { if (requestId.current === request && currentMonth.current === targetMonth) setBusy(""); }
   };
-  const exportExcel = async () => {
-    if (busy || loading || protectedDraft || !data?.entries.length || data.revision < 1) return;
+  const exportExcel = async (selectedRevision?: number) => {
+    if (busy || loading || !data) return;
+    if (selectedRevision == null ? protectedDraft || !data.entries.length || data.revision < 1
+      : !data.reviews.some(review => review.revision === selectedRevision && review.entries.length > 0)) return;
     const request = requestId.current, targetMonth = month;
-    setBusy("excel"); setError(""); setNotice("");
+    const busyKey = selectedRevision == null ? "excel" : `excel-${selectedRevision}`;
+    setBusy(busyKey); setError(""); setNotice("");
     try {
-      const response = await fetch(`/api/hr/payroll/${encodeURIComponent(targetMonth)}/excel`, {
+      const path = selectedRevision == null ? "/excel" : `/reviews/${selectedRevision}/excel`;
+      const response = await fetch(`/api/hr/payroll/${encodeURIComponent(targetMonth)}${path}`, {
         credentials: "include", headers: { "Accept-Language": ar ? "ar" : "en" },
       });
       if (!response.ok) {
@@ -354,7 +352,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       const filename = /filename="(payroll-saved-[\w.-]+\.xlsx)"/.exec(response.headers.get("Content-Disposition") || "")?.[1];
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
-      anchor.href = url; anchor.download = filename || `payroll-saved-${targetMonth}.xlsx`; anchor.click();
+      anchor.href = url; anchor.download = filename || `payroll-saved-${targetMonth}${selectedRevision == null ? "" : `-r${selectedRevision}`}-${ar ? "ar" : "en"}.xlsx`; anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (cause) {
       if (requestId.current === request && currentMonth.current === targetMonth) setError((cause as Error).message || tx("تعذر تصدير المسير المحفوظ.", "Could not export saved payroll."));
@@ -553,18 +551,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       </div>
       {loading ? <div aria-label={tx("جارٍ تحميل بيانات الرواتب", "Loading payroll")}><div className="mp-skeleton" /><div className="mp-skeleton" /><div className="mp-skeleton" /></div>
         : !data ? <div className="mp-empty">{tx("تعذر عرض هذا الشهر. استخدم تحديث المسير لإعادة المحاولة.", "Could not load this month. Use Refresh payroll to try again.")}</div> : <>
-          <div className="mp-total-strip" aria-label={tx("الإجماليات المحسوبة", "Calculated totals")}>
-            <div className="mp-total"><span>{tx("إجمالي الأساسي", "Base salary total")}</span><strong className="mp-money">{money(entries.reduce((sum, entry) => sum + Number(entry.salary || 0), 0))}</strong></div>
-            <div className="mp-total"><span>{tx("إجمالي بدل الطعام", "Food allowance total")}</span><strong className="mp-money">{money(entries.reduce((sum, entry) => sum + Number(entry.food || 0), 0))}</strong></div>
-            <div className="mp-total"><span>{tx("إجمالي الإضافي", "Overtime total")}</span><strong>{sums.overtimeMinutes === null ? "—" : number.format(sums.overtimeMinutes / 60)}</strong></div>
-            <div className="mp-total"><span>{tx("قيمة الإضافي", "Overtime pay")}</span><strong className="mp-money">{money(sums.overtime === null ? undefined : sums.overtime)}</strong></div>
-            <div className="mp-total"><span>{tx("أيام الغياب", "Absence days")}</span><strong>{sums.deductionMinutes === null ? "—" : number.format(sums.deductionMinutes / 480)}</strong></div>
-            <div className="mp-total"><span>{tx("قيمة الخصم", "Absence deduction")}</span><strong className="mp-money">{money(sums.deduction === null ? undefined : sums.deduction)}</strong></div>
-            <div className="mp-total"><span>{tx("صافي الرواتب", "Net payroll")}</span><strong className="mp-money">{money(sums.net === null ? undefined : sums.net)}</strong></div>
-            <div className="mp-total"><span>{tx("أيام معلّقة", "Pending days")}</span><strong>{sums.pending === null ? "—" : number.format(sums.pending)}</strong></div>
-          </div>
           <div className="mp-table-scroll" role="region" aria-label={tx("جدول الرواتب قابل للتمرير أفقيًا", "Payroll table; scroll horizontally")} tabIndex={0}>
-            <p className="mp-scroll-hint">{tx("على الهاتف مرّر الجدول أفقيًا لعرض جميع الأعمدة.", "On phones, scroll this table horizontally to see every column.")}</p>
             <table className="mp-table">
               <thead><tr>
                 <th scope="col">{tx("م", "No.")}</th>
@@ -652,6 +639,12 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           <summary>{tx("مراجعة", "Revision")} {number.format(review.revision)} · {review.action === "save" ? tx("حفظ", "Saved") : review.action === "approve" ? tx("اعتماد وإقفال", "Approved and locked") : tx("إعادة فتح", "Reopened")} · {tx("المستخدم", "User")} {number.format(review.actorId)} · {new Intl.DateTimeFormat(intlLocale(), { calendar: "gregory", dateStyle: "medium", timeStyle: "short" }).format(new Date(review.createdAt))}</summary>
           {review.reason && <p>{tx("السبب", "Reason")}: {review.reason}</p>}
           <p>{tx("صافي الرواتب المسجل", "Recorded net payroll")}: {money(Object.values(review.totals).reduce((sum, item) => sum + Number(item.net), 0))}</p>
+          <button type="button" className="mp-btn" data-testid={`payroll-review-excel-${review.revision}`}
+            disabled={loading || !!busy || !review.entries.length}
+            aria-label={`${tx("تنزيل Excel للمراجعة", "Download Excel for revision")} ${number.format(review.revision)}`}
+            title={tx("ينزّل بيانات هذه المراجعة المحفوظة فقط، دون التعديلات غير المحفوظة.", "Downloads only this saved revision, without unsaved changes.")}
+            onClick={() => void exportExcel(review.revision)}><FileDown size={15} aria-hidden="true" />
+            {busy === `excel-${review.revision}` ? tx("جارٍ التنزيل…", "Downloading…") : tx("تنزيل Excel لهذه المراجعة", "Download this revision as Excel")}</button>
           <pre>{displayRaw(JSON.stringify(review.entries))}</pre>
         </details>)}
       </details>

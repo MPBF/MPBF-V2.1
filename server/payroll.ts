@@ -8,7 +8,7 @@ import { payroll_months, payroll_previews, payroll_reviews } from "@shared/schem
 import type { PayrollEntry, PayrollPreview } from "@shared/payroll";
 import { db } from "./db";
 import { assertPayrollEditable, assertPayrollReady, markManualChanges, mergeAttendance, monthDays, payrollChanges, payrollError, payrollTotals, validateEntries } from "./payroll-engine";
-import { actualPayrollMonth, readPayrollMonth } from "./payroll-store";
+import { actualPayrollMonth, readPayrollMonth, readPayrollReview } from "./payroll-store";
 import { createPayrollTemplate, createSavedPayrollWorkbook, parsePayrollWorkbook } from "./payroll-excel";
 import { arabicPayrollError } from "./payroll-errors";
 import { attendanceWorkbookBranding } from "./attendance-workbook-store";
@@ -54,8 +54,11 @@ async function savePreview(month: string, base: number, entries: PayrollEntry[],
     changes: payrollChanges(current.entries, entries), expiresAt: expires.toISOString() };
 }
 router.get("/:month", route(async (req, res) => res.json(await readMonth(req.params.month, req))));
-router.get("/:month/excel", route(async (req, res) => {
-  const current = await readPayrollMonth(req.params.month);
+const exportPayrollExcel = route(async (req, res) => {
+  const selectedRevision = req.params.revision == null ? null
+    : z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.number().int().positive().max(2147483647)).parse(req.params.revision);
+  const current = selectedRevision == null ? await readPayrollMonth(req.params.month)
+    : await readPayrollReview(req.params.month, selectedRevision);
   const english = req.get("Accept-Language")?.startsWith("en");
   if (current.revision < 1 || !current.entries.length) return res.status(409).json({ message: english
     ? "Save a payroll with employees before exporting Excel."
@@ -64,7 +67,9 @@ router.get("/:month/excel", route(async (req, res) => {
   res.type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   res.set("Content-Disposition", `attachment; filename="payroll-saved-${current.month}-r${current.revision}-${english ? "en" : "ar"}.xlsx"`);
   res.send(workbook);
-}));
+});
+router.get("/:month/excel", exportPayrollExcel);
+router.get("/:month/reviews/:revision/excel", exportPayrollExcel);
 // Export only committed server snapshots, never a preview or client-submitted money.
 router.get("/:month/report", route(async (req, res) => {
   const current = await readMonth(req.params.month, req);

@@ -3,11 +3,26 @@ import {
   administrative_requests, attendance_events, attendance_sessions, payroll_months, payroll_reviews,
   shift_definitions, user_shift_assignments, users,
 } from "@shared/schema";
-import type { PayrollEntry, PayrollMonth } from "@shared/payroll";
+import type { PayrollEntry, PayrollMonth, PayrollSavedReport } from "@shared/payroll";
 import { db } from "./db";
 import { attendancePayroll } from "./payroll-attendance";
-import { monthDays, payrollTotals } from "./payroll-engine";
+import { monthDays, payrollError, payrollTotals } from "./payroll-engine";
 import { readSalaryDefaults } from "./salary-store";
+
+/** Historical money belongs to the review, never today's month or salary register. */
+export async function readPayrollReview(month: string, revision: number): Promise<PayrollSavedReport> {
+  monthDays(month);
+  const [review] = await db.select().from(payroll_reviews).where(and(
+    eq(payroll_reviews.month, month), eq(payroll_reviews.revision, revision),
+  ));
+  if (!review) payrollError("Saved payroll revision was not found for this month.", 404);
+  const employees = review.entries.length ? await db.select({
+    id: users.id, nameAr: users.display_name_ar, nameEn: users.display_name, username: users.username,
+  }).from(users).where(sql`${users.id} IN (${sql.join(review.entries.map(entry => sql`${entry.userId}`), sql`, `)})`) : [];
+  return { month: review.month, revision: review.revision,
+    status: review.action === "approve" ? "approved" : "draft",
+    entries: review.entries, totals: review.totals, employees };
+}
 
 export async function readPayrollMonth(month: string): Promise<PayrollMonth> {
   monthDays(month);

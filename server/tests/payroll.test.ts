@@ -398,6 +398,73 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     expect((await request("/import-preview", "POST", {}, "view_payroll")).status).toBe(403);
     expect((await request("/commit", "POST", {}, "manage_hr")).status).toBe(403);
   });
+  test("historical Excel isolates stored entries, totals and status with payroll permissions in both languages", async () => {
+    const historicalMonth = "2025-02";
+    const oldEntry: PayrollEntry = { userId: 2, salary: "1000.00", food: "0.00", days: [],
+      monthlySummary: { overtimeHours: 2.25, absenceDays: 1.5 } };
+    // Intentionally not today's recalculated amounts, roster or salary defaults.
+    const totals = { "2": { ready: true, pending: 0, overtimeMinutes: 135, deductionMinutes: 720,
+      overtime: "19.37", deduction: "41.23", net: "978.14" } };
+    await pool.query("INSERT INTO payroll_months(month,revision,status,entries,updated_by) VALUES($1,8,'approved',$2,1),('2025-03',9,'draft','[]',1)",
+      [historicalMonth, JSON.stringify([entry()])]);
+    for (const [index, action] of ["save", "approve", "reopen", "save"].entries()) {
+      await pool.query("INSERT INTO payroll_reviews(month,revision,action,actor_id,entries,totals,reason) VALUES($1,$2,$3,1,$4,$5,'Synthetic review')",
+        [historicalMonth, index + 1, action, JSON.stringify(index === 3 ? [] : [oldEntry]), JSON.stringify(index === 3 ? {} : totals)]);
+    }
+    await pool.query("INSERT INTO payroll_reviews(month,revision,action,actor_id,entries,totals) VALUES('2025-03',9,'save',1,$1,$2)",
+      [JSON.stringify([oldEntry]), JSON.stringify(totals)]);
+    await pool.query("UPDATE users SET status='inactive' WHERE id=2");
+    const stored = async () => (await pool.query("SELECT row_to_json(r) AS data FROM payroll_reviews r WHERE month=$1 ORDER BY revision", [historicalMonth])).rows;
+    const before = await stored();
+    const download = (path: string, grant: string, lang: string, actor = "1") => fetch(`${origin}/${path}`, {
+      headers: { "X-Permissions": grant, "X-Actor": actor, "Accept-Language": lang },
+    });
+    try {
+      for (const lang of ["ar", "en"]) {
+        for (const grant of ["manage_attendance", "manage_hr", "reopen_payroll", ""]) {
+          expect((await download(`${historicalMonth}/reviews/1/excel`, grant, lang)).status).toBe(403);
+        }
+        expect((await download(`${historicalMonth}/reviews/1/excel`, "view_payroll", lang, "0")).status).toBe(401);
+        for (const grant of ["view_payroll", "manage_payroll", "admin", "*"]) {
+          for (const selected of [1, 2, 3]) {
+            const response = await download(`${historicalMonth}/reviews/${selected}/excel?revision=8&previewId=uncommitted`, grant, lang);
+            expect(response.status).toBe(200);
+            expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+            expect(response.headers.get("Content-Disposition")).toContain(`payroll-saved-${historicalMonth}-r${selected}-${lang}.xlsx`);
+            const book = new ExcelJS.Workbook();
+            await book.xlsx.load(Buffer.from(await response.arrayBuffer()));
+            const sheet = book.worksheets[0];
+            expect(sheet.getCell("A3").value).toContain(`${historicalMonth} · ${lang === "ar" ? "المراجعة" : "Revision"}: ${selected}`);
+            expect(sheet.getCell("A4").value).toBe(selected === 2
+              ? lang === "ar" ? "معتمد ومقفل" : "Approved and locked"
+              : lang === "ar" ? "محفوظ — غير معتمد" : "Saved — not approved");
+            expect(sheet.getRow(7).values).toEqual([undefined, 1, "synthetic2", 28.5, 2.25, 1.5, 19.37, 978.14]);
+            expect(sheet.getCell("G8").value).toBe(978.14);
+            expect(sheet.rowCount).toBe(8);
+            expect(sheet.getImages()).toHaveLength(1);
+          }
+        }
+        for (const invalid of ["0", "-1", "1.5", "1e0", "01", "2147483648", "abc"]) {
+          expect((await download(`${historicalMonth}/reviews/${invalid}/excel`, "view_payroll", lang)).status).toBe(400);
+        }
+        for (const path of [`${historicalMonth}/reviews/9/excel`, "2025-04/reviews/1/excel"]) {
+          const missing = await download(path, "view_payroll", lang);
+          expect(missing.status).toBe(404);
+          expect((await missing.json()).message).toBe(lang === "ar"
+            ? "المراجعة المحفوظة غير موجودة للشهر المختار." : "Saved payroll revision was not found for this month.");
+        }
+        expect((await download(`${historicalMonth}/reviews/4/excel`, "view_payroll", lang)).status).toBe(409);
+        expect((await download("invalid/reviews/1/excel", "view_payroll", lang)).status).toBe(400);
+      }
+      expect(await stored()).toEqual(before);
+      expect((await pool.query("SELECT revision,status,entries FROM payroll_months WHERE month=$1", [historicalMonth])).rows[0])
+        .toMatchObject({ revision: 8, status: "approved", entries: [entry()] });
+    } finally {
+      await pool.query("UPDATE users SET status='active' WHERE id=2");
+      await pool.query("DELETE FROM payroll_reviews WHERE month IN ($1,'2025-03')", [historicalMonth]);
+      await pool.query("DELETE FROM payroll_months WHERE month IN ($1,'2025-03')", [historicalMonth]);
+    }
+  });
   test("report rejects an unsaved month and enforces financial permissions", async () => {
     for (const grant of ["manage_attendance", "manage_hr", "", "reopen_payroll"]) {
       expect((await request("/payslips/1", "GET", undefined, grant)).status).toBe(403);
