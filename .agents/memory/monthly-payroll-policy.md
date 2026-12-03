@@ -122,3 +122,12 @@ decorative empty rows or the separate employee-add form.
 **How to apply:** Unsubmitted rows are drafts only, not payroll employees or
 exportable records. Preserve independent row inputs when adding another employee
 or saving submitted payroll entries; never silently include blank rows.
+
+Keep these table rows compact, omit the repeated «المستخدم الجديد» caption,
+and place the employee's action button beside their name rather than below it.
+
+**Why:** The user accepted the unified input table and explicitly requested
+these density adjustments.
+
+**How to apply:** Preserve accessible field names and usable controls while
+reducing repeated labels and vertical padding.

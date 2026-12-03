@@ -338,6 +338,12 @@ const ExcelJS = require("exceljs");
         check(`${language}/${width} named inline inputs`, await evaluate("[...document.querySelectorAll('.mp-inline-input')].every(e=>e.getAttribute('aria-label').length>8)"));
         check(`${language}/${width} reserves summary space for the table`, await evaluate("!document.querySelector('.mp-total-strip,.mp-scroll-hint')&&document.querySelector('.mp-table-scroll').firstElementChild.matches('.mp-table')"));
         check(`${language}/${width} shows ten rows with seven aligned cells`, await evaluate("[...document.querySelectorAll('.mp-table tbody tr')].length>=10&&[...document.querySelectorAll('.mp-table tbody tr')].every(row=>row.cells.length===7)"));
+        check(`${language}/${width} omits repeated new-user label`, await evaluate("!document.querySelector('.mp-entry-label')"));
+        check(`${language}/${width} keeps normal row heights compact`, await evaluate("[...document.querySelectorAll('.mp-table tbody tr')].every(row=>row.getBoundingClientRect().height<=58)"));
+        check(`${language}/${width} aligns employee action alongside identity`, await evaluate(`{
+          const identity=document.querySelector('.mp-employee-identity').getBoundingClientRect(), action=document.querySelector('.mp-row-controls').getBoundingClientRect();
+          Math.abs((identity.top+identity.height/2)-(action.top+action.height/2))<2&&(action.right<=identity.left||action.left>=identity.right);
+        }`));
         await evaluate(`document.querySelector('.mp-entry-row:last-child input[role=combobox]').focus()`);
         await wait("!!document.querySelector('.mp-roster-results')");
         check(`${language}/${width} employee choices remain visible at table end`, await evaluate(`{

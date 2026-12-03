@@ -117,7 +117,6 @@ export function PayrollRosterEntry({
       <td className="mp-row-number">{rowNumber}</td>
       <th scope="row" className="mp-employee-col">
         <div className="mp-entry-employee" ref={rootRef}>
-          <label className="mp-entry-label" htmlFor={inputId}>{tx("المستخدم الجديد", "Add employee")}</label>
           <input
             ref={inputRef}
             id={inputId}

@@ -629,10 +629,12 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
                     <tr key={entry.userId} className="mp-payroll-row">
                       <td className="mp-row-number">{number.format(index + 1)}</td>
                       <th scope="row" className="mp-employee-col">
-                        <span className="mp-name">{name}</span>
-                        <small className="mp-sub">ID {number.format(entry.userId)}</small>
+                        <div className="mp-employee-inline">
+                        <div className="mp-employee-identity"><span className="mp-name">{name}</span>
+                        <small className="mp-sub">ID {number.format(entry.userId)}</small></div>
                         <div className="mp-row-controls"><PayrollRowActions employee={name} ar={ar} disabled={loading || !!busy || protectedDraft || data.revision < 1 || noSavedEmployee} exportReason={exportReason}
                           onReview={() => { setSelectedId(entry.userId); setDetailsOpen(true); }} onPrint={() => void exportPayslip(entry.userId, "print")} onDownload={() => void exportPayslip(entry.userId, "pdf")} /></div>
+                        </div>
                       </th>
                       <td className="mp-numeric"><span className="mp-money" title={!entry.monthlySummary && !currentMonthly ? tx("لا تحويل تلقائي للسجل اليومي التاريخي", "Legacy daily records are not converted automatically") : undefined}>{attendDays}</span></td>
                       <td><input data-testid={`payroll-row-overtime-${entry.userId}`} className="mp-inline-input" aria-label={`${tx("ساعات إضافي", "Overtime hours")} — ${name}`} aria-invalid={!!currentMonthly && !decimalInputValid(input.overtime, 744)} aria-describedby={currentMonthly && !decimalInputValid(input.overtime, 744) ? `mp-ot-error-${entry.userId}` : undefined} type="number" min="0" max="744" step="0.01" inputMode="decimal" value={otHours}
