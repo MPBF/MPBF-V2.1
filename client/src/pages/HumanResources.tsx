@@ -170,8 +170,8 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
       <button id="hr-tab-violations" aria-controls="hr-panel-violations" className={tab === "violations" ? "active" : ""} role="tab" aria-selected={tab === "violations"} onClick={() => setTab("violations")}><ShieldAlert size={17} />{" "}{translate("مخالفات الموظفين")}</button>
       {canReviewRequests && <button id="hr-tab-requests" aria-controls="hr-panel-requests" className={tab === "requests" ? "active" : ""} role="tab" aria-selected={tab === "requests"} onClick={() => setTab("requests")}><ClipboardList size={17} />{" "}{translate("الطلبات الإدارية")}</button>}
       </>}
-      {canViewPayroll && <button id="hr-tab-payroll" aria-controls="hr-panel-payroll" className={tab === "payroll" ? "active" : ""} role="tab" aria-selected={tab === "payroll"} onClick={() => setTab("payroll")}><FileSpreadsheet size={17} />{" "}{i18n.language === "en" ? "Monthly payroll" : "مسير الرواتب الشهري"}</button>}
-      {canViewPayroll && <button id="hr-tab-salaries" aria-controls="hr-panel-salaries" className={tab === "salaries" ? "active" : ""} role="tab" aria-selected={tab === "salaries"} onClick={() => setTab("salaries")}><WalletCards size={17} />{" "}{i18n.language === "en" ? "Employee salaries" : "رواتب المستخدمين"}</button>}
+      {canViewPayroll && <button id="hr-tab-payroll" aria-controls="hr-panel-payroll" className={tab === "payroll" ? "active" : ""} role="tab" aria-selected={tab === "payroll"} onClick={() => setTab("payroll")}><FileSpreadsheet size={17} />{" "}{i18n.language === "en" ? "Monthly payroll" : "مسير الرواتب"}</button>}
+      {canViewPayroll && <button id="hr-tab-salaries" aria-controls="hr-panel-salaries" className={tab === "salaries" ? "active" : ""} role="tab" aria-selected={tab === "salaries"} onClick={() => setTab("salaries")}><WalletCards size={17} />{" "}{i18n.language === "en" ? "Employee salaries" : "الرواتب"}</button>}
     </div>
     {error && <div className="hr-alert error" role="alert">{error}</div>}{notice && <div className="hr-alert success" role="status"><Check size={16} />{notice}</div>}
 

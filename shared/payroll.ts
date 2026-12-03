@@ -57,6 +57,8 @@ export type PayrollMonth = {
   entries: PayrollEntry[];
   totals: Record<string, PayrollTotals>;
 };
+/** Committed report data only; excludes previews, salary defaults and review history. */
+export type PayrollSavedReport = Pick<PayrollMonth, "month" | "revision" | "status" | "employees" | "entries" | "totals">;
 export type PayrollReview = {
   id: number;
   revision: number;

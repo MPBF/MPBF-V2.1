@@ -11,7 +11,7 @@ import { attendancePayroll, verifiedMinutes, type PayEvent, type PaySession } fr
 import { createPayrollTemplate as createMonthlyPayrollTemplate, parsePayrollWorkbook, validateWorkbookArchive } from "../payroll-excel";
 
 jest.mock("../attendance-workbook-store", () => ({
-  attendanceWorkbookBranding: async () => ({ logo: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGpsAAAAASUVORK5CYII=" }),
+  attendanceWorkbookBranding: async () => ({ nameAr: "مصنع الاختبار", nameEn: "Test Factory", logo: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGpsAAAAASUVORK5CYII=" }),
 }));
 
 // Deliberately retain old-format fixtures to exercise backwards compatibility,
@@ -409,12 +409,28 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       expect((await request("/payslips/1", "GET", undefined, grant)).status).toBe(409);
     }
   });
+  test("Excel rejects attendance/HR grants, unauthenticated callers, unsaved and empty months", async () => {
+    for (const grant of ["manage_attendance", "manage_hr", "", "reopen_payroll"]) {
+      expect((await request("/excel", "GET", undefined, grant)).status).toBe(403);
+    }
+    expect((await request("/excel", "GET", undefined, "view_payroll", 0)).status).toBe(401);
+    for (const grant of ["view_payroll", "manage_payroll", "admin"]) {
+      expect((await request("/excel", "GET", undefined, grant)).status).toBe(409);
+    }
+    const response = await fetch(`${origin}/invalid/excel`, { headers: { "X-Permissions": "view_payroll", "Accept-Language": "en" } });
+    expect(response.status).toBe(400);
+    await pool.query("INSERT INTO payroll_months(month,revision,entries,updated_by) VALUES('2025-01',1,'[]',1)");
+    const empty = await fetch(`${origin}/2025-01/excel`, { headers: { "X-Permissions": "view_payroll" } });
+    expect(empty.status).toBe(409);
+    expect((await empty.json()).message).toMatch(/احفظ/);
+  });
   test("preview does not save; explicit commit persists and reloads server totals", async () => {
     const value = fullEntry(); value.days[0] = day(`${month}-01`, 600); value.days[1] = day(`${month}-02`, 360);
     const preview = await request("/preview", "POST", { revision: 0, kind: "manual", entries: [value] });
     expect(preview.status).toBe(200);
     expect(preview.data.totals["1"].net).toBe("2608.33");
     expect((await request("")).data.entries).toHaveLength(0);
+    expect((await request("/excel")).status).toBe(409);
     expect((await request("/commit", "POST", { previewId: preview.data.id }, "manage_payroll", 2)).status).toBe(404);
     const committed = await request("/commit", "POST", { previewId: preview.data.id });
     expect(committed.data.revision).toBe(1);
@@ -429,6 +445,26 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     const unsaved = await request("/preview", "POST", { revision: 1, kind: "manual", entries: [{ ...value, salary: "9000.00" }] });
     expect(unsaved.status).toBe(200);
     expect((await request("/report")).data.entries[0].salary).toBe("2400.00");
+    for (const grant of ["view_payroll", "manage_payroll", "admin"]) {
+      for (const language of ["ar", "en"]) {
+        const response = await fetch(`${origin}/2026-11/excel?previewId=${unsaved.data.id}&revision=99`, {
+          headers: { "X-Permissions": grant, "Accept-Language": language },
+        });
+        expect(response.status).toBe(200);
+        expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+        expect(response.headers.get("Content-Type")).toContain("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        expect(response.headers.get("Content-Disposition")).toContain(`payroll-saved-2026-11-r1-${language}.xlsx`);
+        const book = new ExcelJS.Workbook();
+        await book.xlsx.load(Buffer.from(await response.arrayBuffer()));
+        const sheet = book.worksheets[0];
+        expect(sheet.getCell("G7").value).toBe(2608.33);
+        expect(sheet.getCell("F7").value).toBe(30);
+        expect(sheet.getCell("G8").value).toBe(2608.33);
+        expect(sheet.getCell("A3").value).not.toContain("99");
+        expect(sheet.getImages()).toHaveLength(1);
+      }
+    }
+    expect((await request("")).data).toEqual(reloaded.data);
     for (const grant of ["view_payroll", "manage_payroll", "admin"]) {
       const slip = await request("/payslips/1", "GET", undefined, grant);
       expect(slip.status).toBe(200);

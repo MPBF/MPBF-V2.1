@@ -12,5 +12,5 @@ initdb -D "$temp/data" -A trust --no-locale >"$temp/init.log"
 pg_ctl -D "$temp/data" -l "$temp/postgres.log" -o "-h 127.0.0.1 -p 55439 -k $temp" -w start >/dev/null
 createdb -U "$(id -un)" -h 127.0.0.1 -p 55439 payroll_test
 export PAYROLL_TEST_DATABASE_URL="postgresql://$(id -un)@127.0.0.1:55439/payroll_test"
-npx jest --runInBand --roots server/tests --runTestsByPath server/tests/payroll.test.ts \
+npx jest --runInBand --roots server/tests --runTestsByPath server/tests/payroll.test.ts server/tests/payroll-excel.test.ts \
   --transformIgnorePatterns='/node_modules/(?!(exceljs|archiver-utils|archiver|zip-stream|compress-commons|uuid)/)'
