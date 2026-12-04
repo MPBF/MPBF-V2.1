@@ -97,8 +97,20 @@ const ExcelJS = require("exceljs");
           if (action === "/preview") {
             const body = JSON.parse(String(await bytes(req)));
             assert.equal(body.revision, current.revision);
-            assert.equal(body.kind, "manual");
-            next = validateEntries(month, body.entries, new Set(people.map(p => p.id)));
+            if (body.kind === "attendance") {
+              assert.equal(body.replaceManual, true);
+              next = [1, 2].map(userId => ({
+                ...entry(userId), monthlySummary: undefined,
+                days: monthDays(month).map((date, index) => ({
+                  date, status: userId === 2 && index === 0 ? "pending" : index < 2 ? "worked" : index === 2 ? "absent" : "rest",
+                  minutes: userId === 2 && index === 0 ? null : index === 0 ? 600 : index === 1 ? 420 : 0,
+                  source: "attendance", scheduled: index < 3, note: "Synthetic verified attendance",
+                })),
+              }));
+            } else {
+              assert.equal(body.kind, "manual");
+              next = validateEntries(month, body.entries, new Set(people.map(p => p.id)));
+            }
           } else {
             const data = await bytes(req), boundary = req.headers["content-type"].match(/boundary=(.*)$/)[1];
             const parts = data.toString("latin1").split("--" + boundary);
@@ -335,6 +347,11 @@ const ExcelJS = require("exceljs");
         await evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
         check(`${language}/${width} has no page overflow`, await evaluate(`document.documentElement.scrollWidth<=document.documentElement.clientWidth+1&&document.documentElement.clientWidth<=${width}`));
         check(`${language}/${width} keeps all seven real cells`, await evaluate("document.querySelector('.mp-table tbody tr').cells.length"), 7);
+        check(`${language}/${width} uses compact user and money columns`, await evaluate(`(()=>{
+          const cells=document.querySelector('.mp-table thead tr').cells;
+          return cells[1].getBoundingClientRect().width<=191&&cells[5].getBoundingClientRect().width<=107&&cells[6].getBoundingClientRect().width<=117;
+        })()`));
+        if (width >= 768) check(`${language}/${width} table fits available page width`, await evaluate("document.querySelector('.mp-table-scroll').scrollWidth<=document.querySelector('.mp-table-scroll').clientWidth+1"));
         check(`${language}/${width} named inline inputs`, await evaluate("[...document.querySelectorAll('.mp-inline-input')].every(e=>e.getAttribute('aria-label').length>8)"));
         check(`${language}/${width} reserves summary space for the table`, await evaluate("!document.querySelector('.mp-total-strip,.mp-scroll-hint')&&document.querySelector('.mp-table-scroll').firstElementChild.matches('.mp-table')"));
         check(`${language}/${width} shows ten rows with seven aligned cells`, await evaluate("[...document.querySelectorAll('.mp-table tbody tr')].length>=10&&[...document.querySelectorAll('.mp-table tbody tr')].every(row=>row.cells.length===7)"));
@@ -438,6 +455,7 @@ const ExcelJS = require("exceljs");
     await mount("en", true);
     await button("Approve and lock payroll"); await wait("document.querySelector('.mp-status-tag').textContent.includes('Approved')");
     check("approved month blocks inline edits", await evaluate("[...document.querySelectorAll('.mp-inline-input')].every(e=>e.disabled)"));
+    check("approved month blocks attendance replacement and clearing", await evaluate(`document.querySelector(${JSON.stringify(tid("attendance-import"))}).disabled&&document.querySelector(${JSON.stringify(tid("clear"))}).disabled`));
     check("approved month disables import", await evaluate(`document.querySelector(${JSON.stringify(tid("import-opener"))}).disabled`));
     check("approved month still allows saved Excel", await evaluate(`!document.querySelector(${JSON.stringify(tid("export-excel"))}).disabled`));
     for (let id = 4; id <= 12; id++) {
@@ -450,6 +468,59 @@ const ExcelJS = require("exceljs");
     check("ten populated employees retain a ready blank eleventh row", await evaluate("document.querySelectorAll('.mp-payroll-row').length===10&&document.querySelectorAll('.mp-entry-row').length===1"));
     await add(12, 3, 1);
     check("table grows beyond ten employees and retains another input row", await evaluate("document.querySelectorAll('.mp-payroll-row').length===11&&document.querySelectorAll('.mp-entry-row').length===1"));
+    // Requested attendance -> editable monthly draft -> explicit save, never attendance writes.
+    await mount("en", true);
+    check("only three main action buttons", await evaluate("[...document.querySelectorAll('.mp-toolbar-actions button')].map(b=>b.textContent.trim())"),
+      ["Import attendance records", "Clear", "Save"]);
+    const beforeAttendance = structuredClone(payload(month));
+    allowDialog = false;
+    await click(tid("attendance-import"));
+    check("declined attendance replacement retains saved roster", await evaluate("document.querySelectorAll('.mp-payroll-row').length"), 10);
+    allowDialog = true;
+    await click(tid("attendance-import"));
+    await wait("!!document.querySelector('.mp-alert.success')&&!document.querySelector('[data-testid=payroll-attendance-import]').disabled");
+    check("attendance import stages only source employees", await evaluate("document.querySelectorAll('.mp-payroll-row').length"), 2);
+    check("attendance import is not a commit preview", await evaluate("!document.querySelector('.mp-preview')"));
+    check("daily overtime is summed after eight hours", await evaluate(`document.querySelector(${JSON.stringify(tid("row-overtime-1"))}).value`), "2");
+    check("absence includes full day and shortfall hours", await evaluate(`document.querySelector(${JSON.stringify(tid("row-absence-1"))}).value`), "1.13");
+    check("import leaves both monthly fields editable", await evaluate(`!document.querySelector(${JSON.stringify(tid("row-overtime-1"))}).disabled&&!document.querySelector(${JSON.stringify(tid("row-absence-1"))}).disabled`));
+    check("pending source days are identified without invented totals", await evaluate(`document.querySelector('.mp-payroll-row:nth-child(2)').textContent.includes('Days to review')&&document.querySelector(${JSON.stringify(tid("row-absence-2"))}).value===''`));
+    check("import has not written saved payroll", payload(month), beforeAttendance);
+    await value(tid("row-overtime-1"), "3");
+    await value(tid("row-overtime-2"), "0");
+    await value(tid("row-absence-2"), "2");
+    await click(tid("save-preview")); await wait("!!document.querySelector('.mp-preview')");
+    check("saving attendance draft includes manual adjustments", await evaluate(`document.querySelector(${JSON.stringify(tid("row-overtime-1"))}).value`), "3");
+    await click(tid("commit-preview")); await wait("!document.querySelector('.mp-preview')&&!!document.querySelector('.mp-alert.success')");
+    check("confirmed attendance draft persists manual adjustments", state(month).entries[0].monthlySummary, { overtimeHours: 3, absenceDays: 1.13 });
+    await evaluate("document.querySelector('.mp-row-menu-trigger').focus()");
+    await key("Enter"); await wait("!!document.querySelector('[data-testid=payroll-remove-employee]')");
+    allowDialog = false;
+    await click(tid("remove-employee")); await wait("!document.querySelector('[role=menu]')");
+    check("declined row removal preserves employee", await evaluate("document.querySelectorAll('.mp-payroll-row').length"), 2);
+    await evaluate("document.querySelector('.mp-row-menu-trigger').focus()"); await key("Enter");
+    await wait("!!document.querySelector('[data-testid=payroll-remove-employee]')");
+    allowDialog = true; await click(tid("remove-employee"));
+    await wait("document.querySelectorAll('.mp-payroll-row').length===1");
+    check("remove affects draft only", state(month).entries.length, 2);
+    check("row removal retains at least ten total rows", await evaluate("document.querySelectorAll('.mp-table tbody tr').length>=10"));
+    await click(tid("save-preview")); await wait("!!document.querySelector('.mp-preview')");
+    await click(tid("commit-preview")); await wait("!document.querySelector('.mp-preview')");
+    check("confirmed row removal persists only remaining employee", state(month).entries.map(e=>e.userId), [2]);
+    allowDialog = false; await click(tid("clear"));
+    check("declined clear retains the table", await evaluate("document.querySelectorAll('.mp-payroll-row').length"), 1);
+    allowDialog = true; await click(tid("clear"));
+    check("clear leaves ten usable empty input rows", await evaluate("document.querySelectorAll('.mp-payroll-row').length===0&&document.querySelectorAll('.mp-entry-row').length===10"));
+    check("clearing does not immediately change saved payroll", state(month).entries.map(e=>e.userId), [2]);
+    await click(tid("save-preview")); await wait("!!document.querySelector('.mp-preview')");
+    await click(tid("cancel-preview"));
+    check("cancel empty preview retains empty draft", await evaluate("document.querySelectorAll('.mp-payroll-row').length"), 0);
+    await click(tid("save-preview")); await wait("!!document.querySelector('.mp-preview')");
+    await click(tid("commit-preview")); await wait("!document.querySelector('.mp-preview')");
+    check("confirmed clearing saves an empty roster", state(month).entries, []);
+    check("clearing and removal preserve accounts and salary profiles", people.length === 12 && !!profiles[1] && !!profiles[2]);
+    await mount("ar", false);
+    check("view-only attendance, clear and save are disabled", await evaluate("[...document.querySelectorAll('.mp-toolbar-actions button')].every(b=>b.disabled)"));
     check("original attendance module was never called", requests.every(r => r.includes("/payroll/")));
     check("no browser or fixture errors", errors, []);
     console.log(`PASS ${checks} payroll-workspace checks`);

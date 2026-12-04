@@ -60,21 +60,25 @@
 .mp-section-head p { margin: 4px 0 0; color: var(--mp-muted); font-size: 11px; line-height: 1.55; }
 .mp-table-scroll { width: 100%; max-width: 100%; min-width: 0; max-height: 85vh; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; }
 .mp-table-scroll:focus-visible { outline: 3px solid var(--mp-teal); outline-offset: -3px; }
-.mp-table { width: 100%; min-width: 880px; border-collapse: separate; border-spacing: 0; font-size: 12px; }
-.mp-table th, .mp-table td { padding: 8px 10px; text-align: center; border-bottom: 1px solid #e3ece6; white-space: nowrap; background: var(--mp-paper); }
+.mp-table { width: 100%; min-width: 720px; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 12px; }
+.mp-table th, .mp-table td { padding: 8px 6px; text-align: center; border-bottom: 1px solid #e3ece6; white-space: nowrap; background: var(--mp-paper); }
+.mp-table th:first-child, .mp-table td:first-child { width: 36px; }
+.mp-table th:nth-child(6), .mp-table td:nth-child(6) { width: 106px; }
+.mp-table th:nth-child(7), .mp-table td:nth-child(7) { width: 116px; }
+.mp-table thead th { white-space: normal; }
 .mp-table tbody th, .mp-table tbody td { padding-block: 6px; }
 .mp-table thead th { position: sticky; top: 0; z-index: 5; color: var(--mp-deep); font-size: 10px; font-weight: 800; background: #e7f0ea; border-bottom-color: #d4e2da; }
-.mp-table .mp-employee-col { position: sticky; inset-inline-start: 0; z-index: 6; min-width: 210px; width: 230px; text-align: start; padding-inline-start: 13px; background: #f1f6f1; border-inline-end: 1px solid var(--mp-line); }
+.mp-table .mp-employee-col { position: sticky; inset-inline-start: 0; z-index: 6; width: 190px; text-align: start; padding-inline-start: 8px; background: #f1f6f1; border-inline-end: 1px solid var(--mp-line); }
 .mp-table thead .mp-employee-col { z-index: 8; background: #e3eee6; }
 .mp-table tbody tr:hover td { background: #f4f8f4; }
 .mp-table tbody tr:hover .mp-employee-col { background: #eaf2eb; }
-.mp-table .mp-name { display: block; max-width: 190px; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; font-weight: 750; }
+.mp-table .mp-name { display: block; max-width: 136px; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; font-weight: 750; }
 .mp-table .mp-sub { display: block; margin-top: 2px; color: var(--mp-muted); font: 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; direction: ltr; text-align: start; }
 .mp-numeric { text-align: end !important; font-variant-numeric: tabular-nums; }
 .mp-money { display: inline-block; max-width: 100%; font: 600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; direction: ltr; unicode-bidi: isolate; white-space: nowrap; }
 .mp-net-cell { background: #eaf3ec !important; color: var(--mp-deep); font-size: 13px; font-weight: 800; }
 .mp-net-cell .mp-money { font-weight: 700; }
-.mp-table input.mp-inline-input { width: 90px; min-height: 38px; padding: 6px 7px; border: 1px solid #c9d8cc; border-radius: 3px; background: #fbfcf8; color: var(--mp-ink); text-align: center; font: 600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; direction: ltr; }
+.mp-table input.mp-inline-input { width: 100%; max-width: 82px; min-height: 38px; padding: 6px 4px; border: 1px solid #c9d8cc; border-radius: 3px; background: #fbfcf8; color: var(--mp-ink); text-align: center; font: 600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; direction: ltr; }
 .mp-table input.mp-inline-input:focus { border-color: var(--mp-teal); background: #fff; }
 .mp-employee-inline { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mp-employee-identity { min-width: 0; }
@@ -93,7 +97,7 @@
 .mp-add-row .mp-field { flex: 1 1 180px; }
 .mp-entry-row .mp-employee-col { vertical-align: middle; }
 .mp-entry-row .mp-entry-employee { display: grid; gap: 4px; width: 100%; }
-.mp-entry-employee input { width: 100%; min-width: 170px; min-height: 36px; padding: 6px 8px; border: 1px solid #c9d8cc; border-radius: 3px; background: #fbfcf8; color: var(--mp-ink); font-family: inherit; font-size: 12px; }
+.mp-entry-employee input { width: 100%; min-width: 0; min-height: 36px; padding: 6px 8px; border: 1px solid #c9d8cc; border-radius: 3px; background: #fbfcf8; color: var(--mp-ink); font-family: inherit; font-size: 12px; }
 .mp-entry-employee input:focus { border-color: var(--mp-teal); background: #fff; }
 .mp-entry-dash { color: #8a9a91; }
 .mp-entry-add { min-height: 34px; margin-inline-start: 5px; padding: 0 8px; font-size: 10px; white-space: nowrap; }
@@ -174,7 +178,7 @@
   .mp-employee-fields { grid-template-columns: 1fr; }
   .mp-change-values { grid-template-columns: 1fr; }
   .mp-policy span { white-space: normal; }
-  .mp-table { min-width: 870px; }
+  .mp-table { min-width: 720px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mp-skeleton { animation: none; }

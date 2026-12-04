@@ -318,7 +318,7 @@ const path = require("node:path");
       assert.equal(await evaluate("prints.length"), 0, "denied payslip cannot print");
       await evaluate("window.failReport=false");
       await rowAction(2);
-      await wait("requests.filter(x=>x.includes('/payslips/1')).length===3&&![...document.querySelectorAll('.mp-toolbar button')].find(b=>b.textContent.includes("+JSON.stringify(language === "en" ? "Print saved" : "طباعة المسير")+")).disabled");
+      await wait("requests.filter(x=>x.includes('/payslips/1')).length===3&&![...document.querySelectorAll('.mp-supporting-tools button')].find(b=>b.textContent.includes("+JSON.stringify(language === "en" ? "Print saved" : "طباعة المسير")+")).disabled");
       // Fresh server data wins over the version already visible in the UI.
       await evaluate(`saved.revision=4;saved.entries[0].salary='9999.99';[...document.querySelectorAll('button')].find(b=>b.textContent.includes(${JSON.stringify(language === "en" ? "Print saved" : "طباعة المسير")})).click()`);
       await wait("previewWindows.length===1&&!!previewWindows[0].document.querySelector('.payroll-preview-tools button:not(:disabled)')");
@@ -385,7 +385,7 @@ const path = require("node:path");
         assert.equal(await evaluate("document.querySelectorAll('[role=menuitem][data-disabled]').length"), 2, "draft disables payslips");
         await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape" });
         await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape" });
-        assert.ok(await evaluate("[...document.querySelectorAll('.mp-toolbar button')].filter(b=>/طباعة المسير|PDF/.test(b.textContent)).every(b=>b.disabled)"), "unsaved edit disables both exports");
+        assert.ok(await evaluate("(()=>{const buttons=[...document.querySelectorAll('.mp-supporting-tools button')].filter(b=>/طباعة المسير|PDF/.test(b.textContent));return buttons.length===2&&buttons.every(b=>b.disabled)})()"), "unsaved edit disables both exports");
       }
       for (let retry = 0; retry < 100; retry++) {
         const files = (await fs.readdir(output)).filter(name => /^(payroll|مسير-الرواتب)-/.test(name) && name.endsWith(".pdf"));
