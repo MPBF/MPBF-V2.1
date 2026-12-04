@@ -13,6 +13,7 @@ export async function readAttendanceScope(scope: AttendanceScope) {
     username: users.username, active: users.status, attendance: users.include_in_attendance,
   }).from(users).where(and(
     eq(users.is_system_user, false),
+    eq(users.include_in_attendance, true),
     scope.userId ? eq(users.id, scope.userId) : undefined,
     scope.sectionId ? eq(users.section_id, scope.sectionId) : undefined,
   )).orderBy(users.id);

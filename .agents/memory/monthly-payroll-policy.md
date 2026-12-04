@@ -162,3 +162,18 @@ Keep approved-month locks intact and narrow the user and monetary columns.
 
 **Why:** The user explicitly requested and approved these deletion boundaries and
 the more compact table.
+
+The «يظهر في الحضور» checkbox also controls monthly payroll visibility. When
+unchecked, hide the employee from attendance records, new and saved payroll,
+financial revision displays, selection lists, imports, templates, reports,
+printing and exports. A salary profile or historical record is not an exception.
+The salary-and-allowance register itself remains independent.
+
+**Why:** The user explicitly selected «إخفاؤه من السابق والجديد» after being told
+that displayed and printed historical totals would exclude the hidden employee.
+
+**How to apply:** Hide rows and their contribution to displayed totals without
+deleting original attendance or financial snapshots. Saving or clearing the
+visible roster must preserve hidden saved entries; restoring the checkbox must
+make retained records visible again. Recheck eligibility before committing an
+older payroll or attendance-import preview.
