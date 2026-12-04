@@ -144,3 +144,21 @@ these density adjustments.
 
 **How to apply:** Preserve accessible field names and usable controls while
 reducing repeated labels and vertical padding.
+
+The monthly workspace has three main actions: «استيراد سجلات الحضور»,
+«إفراغ» and «حفظ». Attendance import stages daily-derived monthly overtime and
+absence totals in an editable draft, with confirmation before replacing current
+inputs. Keep incomplete days pending for explicit review rather than assuming
+their hours. Excel, printing and refresh remain in supporting tools.
+
+**Why:** The user explicitly approved this simpler workflow, including retaining
+manual editing and the existing confirm-before-save protection.
+
+Clearing removes all month-roster rows from the draft and retains ten usable
+input rows. «إزالة من المسير» removes one employee from that month's draft.
+Both require confirmation and take effect in saved payroll only after confirming
+Save; neither deletes employee accounts, salary profiles or original attendance.
+Keep approved-month locks intact and narrow the user and monetary columns.
+
+**Why:** The user explicitly requested and approved these deletion boundaries and
+the more compact table.

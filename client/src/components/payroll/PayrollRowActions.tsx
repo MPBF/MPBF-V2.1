@@ -1,8 +1,8 @@
 import { useId } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { FileDown, MoreHorizontal, Printer } from "lucide-react";
+import { FileDown, MoreHorizontal, Printer, Trash2 } from "lucide-react";
 
-export function PayrollRowActions({ employee, ar, disabled, exportReason, onReview, onPrint, onDownload }: {
+export function PayrollRowActions({ employee, ar, disabled, exportReason, onReview, onPrint, onDownload, removeDisabled, onRemove }: {
   employee: string;
   ar: boolean;
   disabled: boolean;
@@ -10,6 +10,8 @@ export function PayrollRowActions({ employee, ar, disabled, exportReason, onRevi
   onReview: () => void;
   onPrint: () => void;
   onDownload: () => void;
+  removeDisabled: boolean;
+  onRemove: () => void;
 }) {
   const tx = (arabic: string, english: string) => ar ? arabic : english;
   const reasonId = useId();
@@ -29,6 +31,10 @@ export function PayrollRowActions({ employee, ar, disabled, exportReason, onRevi
         </DropdownMenu.Item>
         <DropdownMenu.Item className="mp-row-menu-item" disabled={disabled} aria-describedby={exportReason ? reasonId : undefined} onSelect={onDownload}>
           <FileDown size={15} aria-hidden="true" />{tx("تنزيل قسيمة PDF", "Download payslip PDF")}
+        </DropdownMenu.Item>
+        <DropdownMenu.Separator className="mp-row-menu-separator" />
+        <DropdownMenu.Item data-testid="payroll-remove-employee" className="mp-row-menu-item" disabled={removeDisabled} onSelect={onRemove}>
+          <Trash2 size={15} aria-hidden="true" />{tx("إزالة من المسير", "Remove from payroll")}
         </DropdownMenu.Item>
         {exportReason && <p id={reasonId} className="mp-row-menu-note">{exportReason}</p>}
         <DropdownMenu.Arrow className="mp-row-menu-arrow" />

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Download, FileDown, Printer, RefreshCw, ShieldCheck, Upload, Users, X } from "lucide-react";
+import { Check, Download, FileDown, Printer, RefreshCw, ShieldCheck, Trash2, Upload, Users, X } from "lucide-react";
 import i18n, { intlLocale, localizedName } from "../i18n";
 import { hrApi } from "../lib/hr-api";
 import { PayrollPreview } from "../components/payroll/PayrollPreview";
@@ -45,6 +45,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const [draft, setDraft] = useState<PayrollEntry[] | null>(null);
   const [preview, setPreview] = useState<PayrollPreviewData | null>(null);
   const [previewSource, setPreviewSource] = useState<"manual" | "attendance" | "import" | null>(null);
+  const [attendanceDraft, setAttendanceDraft] = useState<PayrollPreviewData | null>(null);
   const [monthlyInputs, setMonthlyInputs] = useState<Record<number, MonthlyInput>>({});
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -68,7 +69,6 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [reopenReason, setReopenReason] = useState("");
-  const [replaceManual, setReplaceManual] = useState(false);
   const [upload, setUpload] = useState<File | null>(null);
   const [dayInputs, setDayInputs] = useState<Record<string, string>>({});
   const [refreshNonce, setRefreshNonce] = useState(0);
@@ -102,7 +102,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       const result = await hrApi<PayrollMonth>(`/payroll/${encodeURIComponent(targetMonth)}`, { headers: { "Content-Type": "application/json", "Accept-Language": i18n.language || "en" } });
       if (requestId.current !== id || currentMonth.current !== targetMonth) return;
        setData(result); setDraft(null); setPreview(null); setPreviewSource(null); setSelectedId(null); setDetailsOpen(false); setDayInputs({}); setMonthlyInputs({});
-       setReopenReason(""); setUpload(null); setAddRows(createBlankRows(Math.max(1, 10 - (result.entries || []).length))); setReplaceManual(false);
+       setReopenReason(""); setUpload(null); setAddRows(createBlankRows(Math.max(1, 10 - (result.entries || []).length))); setAttendanceDraft(null);
     } catch (cause) {
       if (requestId.current === id && currentMonth.current === targetMonth) setError((cause as Error).message || tx("تعذر تحميل مسير الرواتب.", "Could not load payroll."));
     } finally { if (requestId.current === id && currentMonth.current === targetMonth) setLoading(false); }
@@ -149,6 +149,8 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       const local = dirtyCalculation(entry);
       if (monthlyInputs[entry.userId]) return local || undefined;
       if (entry.monthlySummary) return local || undefined;
+      const imported = attendanceDraft?.entries.find((item) => item.userId === entry.userId);
+      if (imported && JSON.stringify(imported) === JSON.stringify(entry)) return attendanceDraft?.totals[String(entry.userId)];
       const saved = data?.entries.find((item) => item.userId === entry.userId);
       if (!saved || entry.salary !== saved.salary || entry.food !== saved.food || (entry.other ?? "0") !== (saved.other ?? "0") ||
           JSON.stringify(entry.days) !== JSON.stringify(saved.days)) return undefined;
@@ -179,7 +181,22 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     } else {
       setAddRows(createBlankRows(blankCount));
     }
-    setReopenReason(""); setReplaceManual(false);
+    setReopenReason(""); setAttendanceDraft(null);
+  };
+  const emptyTable = () => {
+    if (!canManage || busy || loading || preview) return;
+    if (!window.confirm(tx("إفراغ كشف الشهر؟ ستُزال جميع صفوفه في المسودة فقط، ولا يتغير المحفوظ حتى تأكيد الحفظ. لن تُحذف حسابات الموظفين أو سجلات الحضور.", "Clear this month's table? Rows are removed from the draft only until you confirm saving. Employee accounts and attendance are not deleted."))) return;
+    setDraft([]); clearTransient(10); setSelectedId(null); setDetailsOpen(false);
+    setError(""); setNotice(tx("تم إفراغ المسودة. اضغط حفظ لتثبيت الإفراغ.", "Draft cleared. Save to persist the empty roster."));
+  };
+  const removeEmployee = (userId: number, name: string) => {
+    if (!canManage || busy || preview) return;
+    if (!window.confirm(tx(`إزالة ${name} من مسير هذا الشهر فقط؟ لا يتغير المحفوظ حتى تأكيد الحفظ.`, `Remove ${name} from this month's payroll only? Saved payroll changes only after confirming save.`))) return;
+    setDraft(cloneEntries(entries.filter((entry) => entry.userId !== userId)));
+    setMonthlyInputs((current) => Object.fromEntries(Object.entries(current).filter(([id]) => Number(id) !== userId)));
+    setDayInputs((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${month}-${userId}-`))));
+    if (selectedId === userId) { setSelectedId(null); setDetailsOpen(false); }
+    setError(""); setNotice(tx("أزيل الموظف من المسودة فقط. احفظ لتثبيت التعديل.", "Employee removed from the draft only. Save to persist the change."));
   };
   const changeMonth = (next: string) => {
     if (!next || next === month) return;
@@ -225,6 +242,8 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
 
   const createPreview = async (kind: "attendance" | "manual", importMode = false) => {
     if (!canManage || !data || busy) return;
+    if (kind === "attendance" && (entries.length > 0 || protectedDraft) &&
+        !window.confirm(tx("استيراد الحضور سيستبدل بيانات الجدول وتعديلاته بمجاميع الشهر من الحضور اليومي. لن يتغير المحفوظ حتى تأكيد الحفظ. متابعة؟", "Attendance import replaces the table and its edits with this month's daily attendance totals. Saved payroll is unchanged until confirmed saving. Continue?"))) return;
     if (kind === "manual" && !draft) { setError(tx("لا توجد تعديلات يدوية لمعاينتها.", "There are no manual changes to preview.")); return; }
     if (kind === "manual") {
       const incomplete = Object.entries(monthlyInputs).find(([, input]) => !decimalInputValid(input.overtime, 744) || !decimalInputValid(input.absence, 30));
@@ -250,18 +269,29 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       const input = monthlyInputs[entry.userId];
       return input ? { ...entry, calculationVersion: 2 as const, monthlySummary: { overtimeHours: Number(input.overtime), absenceDays: Number(input.absence) } } : entry;
     }) : undefined;
-    if (kind === "attendance" && Object.keys(dayInputs).length) {
-      setError(tx("احفظ تعديل تفاصيل اليوم أو ألغِه قبل معاينة الحضور.", "Save or clear the pending day-detail input before previewing attendance."));
-      return;
-    }
     setBusy(importMode ? "import" : "preview"); setError(""); setNotice(""); setPreview(null); setPreviewSource(null);
     try {
       const body = await hrApi<PayrollPreviewData>(`/payroll/${encodeURIComponent(requestMonth)}/preview`, {
         method: "POST", headers: languageHeaders(),
-        body: JSON.stringify({ revision: data.revision, kind, ...(kind === "manual" ? { entries: manualEntries } : { replaceManual }) }),
+        body: JSON.stringify({ revision: data.revision, kind, ...(kind === "manual" ? { entries: manualEntries } : { replaceManual: true }) }),
       });
       if (requestId.current !== request || currentMonth.current !== requestMonth) return;
-      setPreview(body); setPreviewSource(kind);
+      if (kind === "attendance") {
+        const imported = body.entries.map((entry) => {
+          const totals = body.totals[String(entry.userId)];
+          // Unknown days stay daily and pending until explicitly reviewed, never assumed zero.
+          if (!totals || totals.pending > 0 || totals.deductionMinutes > 30 * 480 || totals.overtimeMinutes > 744 * 60) return entry;
+          return { ...entry, calculationVersion: 2 as const, days: [], monthlySummary: {
+            overtimeHours: Math.round(totals.overtimeMinutes / 60 * 100) / 100,
+            absenceDays: Math.round(totals.deductionMinutes / 480 * 100) / 100,
+          } };
+        });
+        clearTransient(Math.max(1, 10 - imported.length));
+        setAttendanceDraft(body); setDraft(cloneEntries(imported)); setSelectedId(null); setDetailsOpen(false);
+        setNotice(tx("استُورد الحضور إلى المسودة ويمكن تعديله. السجلات الناقصة تبقى قيد المراجعة؛ أدخل مجموعي الإضافي والغياب صراحةً أو راجع تفاصيل الأيام. لم يُحفظ شيء بعد.", "Attendance imported into an editable draft. Incomplete records remain pending; explicitly enter both monthly totals or review daily details. Nothing has been saved yet."));
+      } else {
+        setPreview(body); setPreviewSource(kind);
+      }
     } catch (cause) {
       if (requestId.current === request && currentMonth.current === requestMonth) setError((cause as Error).message || tx("تعذر إنشاء المعاينة.", "Could not create preview."));
     } finally { if (requestId.current === request && currentMonth.current === requestMonth) setBusy(""); }
@@ -536,24 +566,15 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           <label className="mp-field">{tx("الشهر", "Payroll month")}
             <input aria-label={tx("شهر مسير الرواتب", "Payroll month")} className="mp-month" type="month" value={month} disabled={busy === "commit" || busy === "approve" || busy === "reopen"} onChange={(event) => changeMonth(event.target.value)} />
           </label>
-          <button type="button" className="mp-btn" disabled={!!busy || loading} onClick={() => {
-            if (protectedDraft && !window.confirm(tx("تجاهل التعديلات غير المحفوظة وتحديث المسير؟", "Discard unsaved changes and refresh payroll?"))) return;
-            setDraft(null); setPreview(null); setPreviewSource(null); clearTransient(); setRefreshNonce((value) => value + 1);
-          }}><RefreshCw size={15} aria-hidden="true" />{tx("تحديث المسير", "Refresh payroll")}</button>
-          <button type="button" className="mp-btn soft" disabled={!!busy || loading} onClick={() => void downloadTemplate()}><Download size={15} aria-hidden="true" />{busy === "template" ? tx("جارٍ التنزيل…", "Downloading…") : tx("تنزيل النموذج", "Download template")}</button>
-          <button type="button" data-testid="payroll-import-opener" className="mp-btn mp-btn-secondary" disabled={!canManage || !!busy || loading} onClick={() => {
-            setSupportOpen(true);
-            requestAnimationFrame(() => document.getElementById("mp-import-file")?.focus());
-          }}><Upload size={15} aria-hidden="true" />{tx("استيراد", "Import")}</button>
-          <button type="button" data-testid="payroll-add-employee-opener" className="mp-btn" disabled={!canManage || !!busy || loading} onClick={() => document.querySelector<HTMLInputElement>('[data-testid="payroll-employee-search"]')?.focus()}><Users size={15} aria-hidden="true" />{tx("إضافة موظف", "Add employee")}</button>
+          <button type="button" data-testid="payroll-attendance-import" className="mp-btn mp-btn-secondary" disabled={!canManage || !!busy || loading || !!preview} onClick={() => void createPreview("attendance")}>
+            <RefreshCw size={15} aria-hidden="true" />{busy === "preview" ? tx("جارٍ الاستيراد…", "Importing…") : tx("استيراد سجلات الحضور", "Import attendance records")}
+          </button>
+          <button type="button" data-testid="payroll-clear" className="mp-btn" disabled={!canManage || !!busy || loading || !!preview} onClick={emptyTable}>
+            <Trash2 size={15} aria-hidden="true" />{tx("إفراغ", "Clear")}
+          </button>
           <button type="button" data-testid="payroll-save-preview" title={tx("ينشئ معاينة؛ لا يحفظ حتى تأكيدها.", "Creates a preview; does not commit until confirmed.")} className="mp-btn primary" disabled={!canManage || !!busy || loading || !dirty || !!preview} onClick={() => void createPreview("manual")}>
             <Check size={15} aria-hidden="true" />{busy === "preview" ? tx("جارٍ إعداد المعاينة…", "Preparing preview…") : tx("حفظ", "Save")}
           </button>
-          <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("print")}><Printer size={15} aria-hidden="true" />{busy === "print" ? tx("جارٍ التجهيز…", "Preparing…") : tx("طباعة المسير المحفوظ", "Print saved payroll")}</button>
-          <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("pdf")}><FileDown size={15} aria-hidden="true" />{busy === "pdf" ? tx("جارٍ التجهيز…", "Preparing…") : tx("تنزيل PDF", "Download PDF")}</button>
-          <button type="button" data-testid="payroll-export-excel" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1}
-            title={tx("يصدّر المراجعة المحفوظة فقط، وليس نموذج الإدخال أو المعاينة.", "Exports the saved revision only, not the input template or preview.")}
-            onClick={() => void exportExcel()}><FileDown size={15} aria-hidden="true" />{busy === "excel" ? tx("جارٍ التنزيل…", "Downloading…") : tx("تصدير المسير المحفوظ Excel", "Export saved payroll Excel")}</button>
         </div>
       </header>
       {protectedDraft && <p className="mp-policy">{tx("المعاينة لا تحفظ شيئًا؛ راجعها ثم أكّد الحفظ. إلغاء المعاينة لا يمس المسودة.", "Preview saves nothing. Review it, then confirm. Closing the preview keeps your draft safe.")}</p>}
@@ -566,11 +587,28 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       {notice && <div className="mp-alert success" role="status">{notice}</div>}
       {needsRecalc && <div className="mp-alert warning" role="status">{tx("المبالغ أدناه مسودة فورية وغير محفوظة؛ استخدم «حفظ» لمعاينة الحساب على الخادم.", "Values below are an instant, unsaved draft. Use “Save” to request the server preview.")}</div>}
 
-      {canManage && data && <details className="mp-supporting-tools" open={supportOpen} onToggle={(event) => {
+      {data && <details className="mp-supporting-tools" open={supportOpen} onToggle={(event) => {
         if (event.currentTarget.open !== supportOpen) setSupportOpen(event.currentTarget.open);
       }}>
-        <summary>{tx("أدوات مساندة · الاستيراد ومزامنة الحضور", "Supporting tools · import and attendance sync")}</summary>
-        <section className="mp-section" aria-label={tx("أدوات مسير الرواتب المساندة", "Supporting payroll tools")}>
+        <summary>{tx("أدوات مساندة · Excel والطباعة والتحديث", "Supporting tools · Excel, printing and refresh")}</summary>
+        <div className="mp-add-row">
+          <button type="button" className="mp-btn" disabled={!!busy || loading} onClick={() => {
+            if (protectedDraft && !window.confirm(tx("تجاهل التعديلات غير المحفوظة وتحديث المسير؟", "Discard unsaved changes and refresh payroll?"))) return;
+            setDraft(null); setPreview(null); setPreviewSource(null); clearTransient(); setRefreshNonce((value) => value + 1);
+          }}><RefreshCw size={15} aria-hidden="true" />{tx("تحديث المسير", "Refresh payroll")}</button>
+          <button type="button" className="mp-btn soft" disabled={!!busy || loading} onClick={() => void downloadTemplate()}><Download size={15} aria-hidden="true" />{busy === "template" ? tx("جارٍ التنزيل…", "Downloading…") : tx("تنزيل النموذج", "Download template")}</button>
+          <button type="button" data-testid="payroll-import-opener" className="mp-btn mp-btn-secondary" disabled={!canManage || !!busy || loading} onClick={() => {
+            setSupportOpen(true);
+            requestAnimationFrame(() => document.getElementById("mp-import-file")?.focus());
+          }}><Upload size={15} aria-hidden="true" />{tx("استيراد", "Import")}</button>
+          <button type="button" data-testid="payroll-add-employee-opener" className="mp-btn" disabled={!canManage || !!busy || loading} onClick={() => document.querySelector<HTMLInputElement>('[data-testid="payroll-employee-search"]')?.focus()}><Users size={15} aria-hidden="true" />{tx("إضافة موظف", "Add employee")}</button>
+          <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("print")}><Printer size={15} aria-hidden="true" />{busy === "print" ? tx("جارٍ التجهيز…", "Preparing…") : tx("طباعة المسير المحفوظ", "Print saved payroll")}</button>
+          <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("pdf")}><FileDown size={15} aria-hidden="true" />{busy === "pdf" ? tx("جارٍ التجهيز…", "Preparing…") : tx("تنزيل PDF", "Download PDF")}</button>
+          <button type="button" data-testid="payroll-export-excel" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1}
+            title={tx("يصدّر المراجعة المحفوظة فقط، وليس نموذج الإدخال أو المعاينة.", "Exports the saved revision only, not the input template or preview.")}
+            onClick={() => void exportExcel()}><FileDown size={15} aria-hidden="true" />{busy === "excel" ? tx("جارٍ التنزيل…", "Downloading…") : tx("تصدير المسير المحفوظ Excel", "Export saved payroll Excel")}</button>
+        </div>
+        {canManage && <section className="mp-section" aria-label={tx("أدوات مسير الرواتب المساندة", "Supporting payroll tools")}>
           <div className="mp-section-head"><div><span className="mp-eyebrow">{tx("إجراءات غير يومية", "SUPPORTING ACTIONS")}</span><h3>{tx("استيراد استبدالي", "Replacement import")}</h3>
             <p>{tx("المعاينة تعرض فقط الموظفين الصالحين في الملف، وتكشف من سيضاف أو يتغير أو يزال قبل التأكيد.", "The preview includes only populated valid file employees and identifies additions, updates, and removals before confirmation.")}</p>
           </div></div>
@@ -581,14 +619,8 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
               <small>{tx("ثلاثة أعمدة: المستخدم، إجمالي ساعات الإضافي، إجمالي أيام الغياب. تُحفظ البيانات بعد تأكيد المعاينة فقط.", "Three columns: user, total overtime hours, total absence days. Data changes only after confirming the preview.")}</small>
             </label>
             <button type="button" data-testid="payroll-import-preview" className="mp-btn" disabled={!upload || !!busy || loading} onClick={() => void createImportPreview()}><Upload size={15} aria-hidden="true" />{busy === "import" ? tx("جارٍ فحص الملف…", "Checking file…") : tx("معاينة الاستبدال", "Preview replacement")}</button>
-            <details className="mp-attendance-sync">
-              <summary>{tx("معاينة ومزامنة الحضور الفعلي", "Preview actual attendance sync")}</summary>
-              <p>{tx("مسار داعم منفصل عن الإدخال الشهري؛ لا يغيّر الحضور الأصلي.", "A supporting workflow separate from monthly entry; it does not change source attendance.")}</p>
-              <button type="button" className="mp-btn" disabled={!!busy || !!preview} onClick={() => void createPreview("attendance")}><RefreshCw size={15} aria-hidden="true" />{busy === "preview" ? tx("جارٍ تجهيز المعاينة…", "Preparing preview…") : tx("إنشاء معاينة الحضور", "Create attendance preview")}</button>
-              <label className="mp-field mp-check-field"><input type="checkbox" checked={replaceManual} disabled={!!busy} onChange={(event) => setReplaceManual(event.target.checked)} />{tx("استبدال الأيام اليدوية/المستوردة في المعاينة", "Replace manual/import days in preview")}</label>
-            </details>
           </div>
-        </section>
+        </section>}
       </details>}
 
       <section className="mp-summary" aria-label={tx("ملخص مسير الرواتب", "Payroll register")}>
@@ -604,7 +636,9 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           </div>
         </div>
         {loading ? <div aria-label={tx("جارٍ تحميل بيانات الرواتب", "Loading payroll")}><div className="mp-skeleton" /><div className="mp-skeleton" /><div className="mp-skeleton" /></div>
-          : !data ? <div className="mp-empty">{tx("تعذر عرض هذا الشهر. استخدم تحديث المسير لإعادة المحاولة.", "Could not load this month. Use Refresh payroll to try again.")}</div> : <>
+          : !data ? <div className="mp-empty">{tx("تعذر عرض هذا الشهر.", "Could not load this month.")}
+            <button type="button" className="mp-btn" onClick={() => setRefreshNonce((value) => value + 1)}>{tx("إعادة المحاولة", "Retry")}</button>
+          </div> : <>
             <div className="mp-table-scroll" role="region" aria-label={tx("جدول الرواتب قابل للتمرير أفقيًا", "Payroll table; scroll horizontally")} tabIndex={0}>
               <table className="mp-table">
                 <thead><tr>
@@ -635,8 +669,11 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
                       <th scope="row" className="mp-employee-col">
                         <div className="mp-employee-inline">
                         <div className="mp-employee-identity"><span className="mp-name">{name}</span>
-                        <small className="mp-sub">ID {number.format(entry.userId)}</small></div>
+                        <small className="mp-sub">ID {number.format(entry.userId)}</small>
+                        {!!rowTotals?.pending && <small className="mp-field-error">{tx("أيام للمراجعة", "Days to review")}: {number.format(rowTotals.pending)}</small>}
+                        </div>
                         <div className="mp-row-controls"><PayrollRowActions employee={name} ar={ar} disabled={loading || !!busy || protectedDraft || data.revision < 1 || noSavedEmployee} exportReason={exportReason}
+                          removeDisabled={!canManage || !!busy || !!preview} onRemove={() => removeEmployee(entry.userId, name)}
                           onReview={() => { setSelectedId(entry.userId); setDetailsOpen(true); }} onPrint={() => void exportPayslip(entry.userId, "print")} onDownload={() => void exportPayslip(entry.userId, "pdf")} /></div>
                         </div>
                       </th>
