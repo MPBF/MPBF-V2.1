@@ -6,7 +6,7 @@ import express from "express";
 import ExcelJS from "exceljs";
 import type { PayrollEntry } from "../../shared/payroll";
 import { calculateMonthlySummary } from "../../shared/payroll-summary";
-import { calculatePayroll, markManualChanges, mergeAttendance, monthDays, payrollChanges, validateEntries } from "../payroll-engine";
+import { calculatePayroll, markManualChanges, mergeAttendance, monthDays, payrollChanges, payrollTotals, validateEntries } from "../payroll-engine";
 import { attendancePayroll, verifiedMinutes, type PayEvent, type PaySession } from "../payroll-attendance";
 import { createPayrollTemplate as createMonthlyPayrollTemplate, parsePayrollWorkbook, validateWorkbookArchive } from "../payroll-excel";
 
@@ -786,7 +786,8 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     expect((await salaryRequest("/1", { revision: 3, requestId: randomUUID(), salary: "5000.00", food: "300.00", other: "350.00" })).status).toBe(200);
     expect((await request("")).data).toMatchObject({ status: "approved", revision: locked.revision, entries: locked.entries, totals: locked.totals });
     expect((await salaryRequest("/5", { revision: 0, requestId: randomUUID(), salary: "1000.00", food: "0.00", other: "0.00" })).status).toBe(200);
-    expect((await readFuture("2027-01")).employees.some((e: { id: number }) => e.id === 5)).toBe(true);
+    // A salary profile must never override the explicit attendance-visibility flag.
+    expect((await readFuture("2027-01")).employees.some((e: { id: number }) => e.id === 5)).toBe(false);
   });
   test("replacement import is previewed atomically, excludes omissions and preserves accounts, other months and attendance", async () => {
     const target = "2027-03";
@@ -873,6 +874,68 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       revision: 1, kind: "manual", entries: [{ ...summary, salary: "0.00" }],
     }) });
     expect(missingSalary.status).toBe(400);
+  });
+  test("attendance visibility hides past and new payroll everywhere without deleting hidden snapshots", async () => {
+    const target = "2077-06";
+    const rows: PayrollEntry[] = [1, 2].map(userId => ({
+      userId, salary: "3000.00", food: "400.00", other: "200.00", days: [], calculationVersion: 2,
+      monthlySummary: { overtimeHours: userId, absenceDays: userId },
+    }));
+    await pool.query("INSERT INTO payroll_months(month,revision,entries,updated_by) VALUES($1,1,$2,1)", [target, JSON.stringify(rows)]);
+    await pool.query("INSERT INTO payroll_reviews(month,revision,action,actor_id,entries,totals) VALUES($1,1,'save',1,$2,$3)",
+      [target, JSON.stringify(rows), JSON.stringify(payrollTotals(rows, target))]);
+    const call = async (suffix = "", body?: unknown) => {
+      const response = await fetch(`${origin}/${target}${suffix}`, { method: body ? "POST" : "GET",
+        headers: { "Content-Type": "application/json", "Accept-Language": "en", "X-Permissions": "admin" },
+        ...(body ? { body: JSON.stringify(body) } : {}) });
+      return { status: response.status, body: await response.json() };
+    };
+    try {
+      const stale = await call("/preview", { revision: 1, kind: "manual", entries: rows });
+      expect(stale.status).toBe(200);
+      await pool.query("UPDATE users SET include_in_attendance=false WHERE id=2");
+      const hidden = await call();
+      expect(hidden.body.entries.map((row: PayrollEntry) => row.userId)).toEqual([1]);
+      expect(hidden.body.employees.some((user: { id: number }) => user.id === 2)).toBe(false);
+      expect(hidden.body.salaryDefaults["2"]).toBeUndefined();
+      expect(Object.keys(hidden.body.totals)).toEqual(["1"]);
+      expect(hidden.body.reviews[0].entries.map((row: PayrollEntry) => row.userId)).toEqual([1]);
+      expect(Object.keys(hidden.body.reviews[0].totals)).toEqual(["1"]);
+      expect((await call("/report")).body.entries.map((row: PayrollEntry) => row.userId)).toEqual([1]);
+      expect((await call("/payslips/2")).status).toBe(404);
+      expect((await call("/preview", { revision: 1, kind: "manual", entries: rows })).status).toBe(400);
+      expect((await call("/commit", { previewId: stale.body.id })).status).toBe(409);
+      const hiddenBook = new ExcelJS.Workbook();
+      await hiddenBook.xlsx.load(await createMonthlyPayrollTemplate(target,
+        [{ id: 2, nameAr: null, nameEn: "synthetic2", username: "synthetic2" }], [rows[1]]) as never);
+      const hiddenFile = new FormData(); hiddenFile.append("revision", "1");
+      hiddenFile.append("file", new Blob([new Uint8Array(await hiddenBook.xlsx.writeBuffer())]), "hidden.xlsx");
+      const hiddenImport = await fetch(`${origin}/${target}/import-preview`, {
+        method: "POST", headers: { "X-Permissions": "admin", "Accept-Language": "en" }, body: hiddenFile,
+      });
+      expect(hiddenImport.status).toBe(400);
+      const attendance = await call("/preview", { revision: 1, kind: "attendance", replaceManual: true });
+      expect(attendance.status).toBe(200);
+      expect(attendance.body.entries.some((row: PayrollEntry) => row.userId === 2)).toBe(false);
+      for (const path of ["/excel", "/reviews/1/excel", "/template"]) {
+        const response = await fetch(`${origin}/${target}${path}`, { headers: { "X-Permissions": "admin", "Accept-Language": "en" } });
+        expect(response.status).toBe(200);
+        const workbook = new ExcelJS.Workbook();
+        await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()) as never);
+        expect(JSON.stringify(workbook.model)).not.toContain("synthetic2");
+      }
+      const empty = await call("/preview", { revision: 1, kind: "manual", entries: [] });
+      expect(empty.status).toBe(200);
+      expect((await call("/commit", { previewId: empty.body.id })).body.entries).toEqual([]);
+      expect((await pool.query("SELECT entries FROM payroll_months WHERE month=$1", [target])).rows[0].entries).toEqual([rows[1]]);
+      expect((await pool.query("SELECT entries FROM payroll_reviews WHERE month=$1 AND revision=1", [target])).rows[0].entries).toEqual(rows);
+      await pool.query("UPDATE users SET include_in_attendance=true WHERE id=2");
+      expect((await call()).body.entries).toEqual([rows[1]]);
+      const historical = await call();
+      expect(historical.body.reviews[0].entries).toEqual(rows);
+    } finally {
+      await pool.query("UPDATE users SET include_in_attendance=true WHERE id=2");
+    }
   });
   test("historical financial snapshots stay unchanged; new summaries save, replay and approve without daily attendance", async () => {
     const target = "2027-02";

@@ -4,7 +4,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import multer from "multer";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { payroll_months, payroll_previews, payroll_reviews } from "@shared/schema";
+import { payroll_months, payroll_previews, payroll_reviews, users } from "@shared/schema";
 import type { PayrollEntry, PayrollPreview } from "@shared/payroll";
 import { db } from "./db";
 import { assertPayrollEditable, assertPayrollReady, markManualChanges, mergeAttendance, monthDays, payrollChanges, payrollError, payrollTotals, validateEntries } from "./payroll-engine";
@@ -168,15 +168,26 @@ router.post("/:month/commit", write, route(async (req, res) => {
     assertPayrollEditable(current?.status);
     if (preview.expires_at.getTime() < Date.now()) payrollError("Preview expired. Create a new preview.", 409);
     if ((current?.revision ?? 0) !== preview.revision) payrollError("Payroll changed after this preview. Reload and review again.", 409);
+    // Attendance visibility is a display rule, never an instruction to erase saved money.
+    // Recheck before commit so a stale preview cannot restore a now-hidden employee.
+    const visibleUsers = await tx.select({ id: users.id }).from(users).where(eq(users.include_in_attendance, true));
+    const visibleIds = new Set(visibleUsers.map(user => user.id));
+    if (preview.entries.some(entry => !visibleIds.has(entry.userId))) {
+      payrollError("Employee attendance visibility changed. Reload and review again.", 409);
+    }
+    const storedEntries = [
+      ...preview.entries,
+      ...(current?.entries ?? []).filter(entry => !visibleIds.has(entry.userId)),
+    ];
     const nextRevision = preview.revision + 1;
     await tx.insert(payroll_months).values({
-      month, revision: nextRevision, entries: preview.entries, last_commit_id: previewId, updated_by: req.user!.id,
+      month, revision: nextRevision, entries: storedEntries, last_commit_id: previewId, updated_by: req.user!.id,
     }).onConflictDoUpdate({ target: payroll_months.month, set: {
-      revision: nextRevision, entries: preview.entries, last_commit_id: previewId, updated_by: req.user!.id, updated_at: new Date(),
+      revision: nextRevision, entries: storedEntries, last_commit_id: previewId, updated_by: req.user!.id, updated_at: new Date(),
     } });
     await tx.update(payroll_previews).set({ committed_revision: nextRevision }).where(eq(payroll_previews.id, previewId));
     await tx.insert(payroll_reviews).values({
-      month, revision: nextRevision, action: "save", actor_id: req.user!.id, entries: preview.entries, totals: payrollTotals(preview.entries, month),
+      month, revision: nextRevision, action: "save", actor_id: req.user!.id, entries: storedEntries, totals: payrollTotals(storedEntries, month),
     });
     return { recovered: false, revision: nextRevision };
   });
@@ -194,7 +205,9 @@ router.post("/:month/approve", write, route(async (req, res) => {
     const [current] = await tx.select().from(payroll_months).where(eq(payroll_months.month, month));
     assertPayrollEditable(current?.status);
     if ((current?.revision ?? 0) !== input.revision) payrollError("Payroll changed. Reload the month.", 409);
-    const entries = validateEntries(month, current?.entries ?? [], new Set((current?.entries ?? []).map(entry => entry.userId)));
+    const visibleUsers = await tx.select({ id: users.id }).from(users).where(eq(users.include_in_attendance, true));
+    const visibleIds = new Set(visibleUsers.map(user => user.id));
+    const entries = validateEntries(month, (current?.entries ?? []).filter(entry => visibleIds.has(entry.userId)), visibleIds);
     assertPayrollReady(entries, month);
     const nextRevision = current!.revision + 1;
     await tx.update(payroll_months).set({ status: "approved", revision: nextRevision,

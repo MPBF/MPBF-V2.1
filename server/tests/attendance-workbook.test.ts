@@ -18,6 +18,7 @@ jest.mock("../auth", () => ({
 }));
 import { pool } from "../db";
 import router from "../attendance-workbook";
+import hrRouter from "../hr";
 import { readAttendanceScope } from "../attendance-workbook-store";
 import { attendanceWorkbookRows, createAttendanceWorkbook, parseAttendanceRows } from "../attendance-workbook-excel";
 import type { AttendanceWorkbookPreview } from "../../shared/attendance-workbook";
@@ -52,7 +53,8 @@ beforeAll(async () => {
     logo_url text,working_hours_per_day integer,default_language text,letter_header_image_url text,letter_footer_image_url text,
     letter_footer_text text,letter_default_signatures jsonb);
     CREATE TABLE system_settings(setting_key text,setting_value text);
-    CREATE TABLE administrative_requests(id integer PRIMARY KEY,user_id integer,status text,type text);
+    CREATE TABLE administrative_requests(id integer PRIMARY KEY,user_id integer,status text,type text,leave_start_date date,leave_end_date date);
+    CREATE TABLE sections(id text PRIMARY KEY,name text,name_ar text);
     CREATE TABLE payroll_months(month text PRIMARY KEY,entries jsonb);
     INSERT INTO payroll_months VALUES('2026-11','[{"approved":"unchanged"}]');
     INSERT INTO company_profile(name,name_ar) VALUES('Synthetic Factory','مصنع تجريبي');
@@ -76,6 +78,7 @@ beforeAll(async () => {
     next();
   });
   app.use("/workbook", router);
+  app.use("/hr", hrRouter);
   server = await new Promise<Server>(resolve => { const instance = app.listen(0, "127.0.0.1", () => resolve(instance)); });
   url = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}/workbook`;
 });
@@ -121,6 +124,40 @@ describe("monthly actual-attendance workbook", () => {
     expect(all.snapshots).toHaveLength(60);
     expect((await readAttendanceScope({ month, sectionId: "A" })).employees.map(user => user.id)).toEqual([1]);
     expect((await readAttendanceScope({ month, userId: 4 })).snapshots).toHaveLength(0);
+  });
+  test("unchecked attendance users disappear from historical events, open sessions, calendars and workbook scope without deletion", async () => {
+    const book = await bookFor();
+    rowFor(book, "2026-11-01").getCell(8).value = "2026-11-01 17:00";
+    const prepared = await preview(book);
+    expect(prepared.changedCount).toBe(1);
+    const before = (await pool.query("SELECT * FROM attendance_events WHERE user_id=1 ORDER BY id")).rows;
+    await pool.query("UPDATE attendance_sessions SET check_out_at=NULL WHERE id=1");
+    await pool.query("INSERT INTO administrative_requests(id,user_id,status,type,leave_start_date,leave_end_date) VALUES(77,1,'approved','leave','2026-11-01','2026-11-02')");
+    const requestHr = async (path: string) => {
+      const response = await fetch(`${url.replace("/workbook", "/hr")}/${path}`, { headers: auth });
+      expect(response.status).toBe(200); return response.json();
+    };
+    try {
+      expect((await requestHr(`attendance-events?month=${month}&user_id=1`)).length).toBeGreaterThan(0);
+      expect((await requestHr(`attendance-sessions/open?month=${month}&user_id=1`)).length).toBeGreaterThan(0);
+      expect((await requestHr(`attendance-calendar?month=${month}&user_id=1`)).leaves.length).toBe(1);
+      await pool.query("UPDATE users SET include_in_attendance=false WHERE id=1");
+      expect(await requestHr(`attendance-events?month=${month}&user_id=1`)).toEqual([]);
+      expect(await requestHr(`attendance-sessions/open?month=${month}&user_id=1`)).toEqual([]);
+      expect((await requestHr(`attendance-calendar?month=${month}&user_id=1`)).leaves).toEqual([]);
+      expect(await readAttendanceScope(scope)).toEqual({ employees: [], snapshots: [] });
+      expect((await readAttendanceScope({ month })).employees.some(user => user.id === 1)).toBe(false);
+      expect((await commit(prepared.id)).status).toBe(409);
+      const hiddenExport = await fetch(`${url}?month=${month}&user_id=1`, { headers: auth });
+      expect(hiddenExport.status).toBe(400);
+      expect((await pool.query("SELECT * FROM attendance_events WHERE user_id=1 ORDER BY id")).rows).toEqual(before);
+      await pool.query("UPDATE users SET include_in_attendance=true WHERE id=1");
+      expect((await requestHr(`attendance-events?month=${month}&user_id=1`)).length).toBe(before.length);
+      expect((await readAttendanceScope(scope)).employees.map(user => user.id)).toEqual([1]);
+    } finally {
+      await pool.query("UPDATE users SET include_in_attendance=true WHERE id=1");
+      await pool.query("DELETE FROM administrative_requests WHERE id=77");
+    }
   });
   test("preview never writes; confirmation atomically changes actual timestamps and session, preserving payroll", async () => {
     const book = await bookFor(), row = rowFor(book, "2026-11-01"); row.getCell(8).value = "2026-11-01 17:00";

@@ -109,6 +109,8 @@ router.get("/data", handle(async (_req, res) => {
       unassigned_at: user_shift_assignments.unassigned_at,
       assigned_by: user_shift_assignments.assigned_by,
     }).from(user_shift_assignments)
+      .innerJoin(users, eq(user_shift_assignments.user_id, users.id))
+      .where(eq(users.include_in_attendance, true))
       .orderBy(desc(user_shift_assignments.assigned_at), desc(user_shift_assignments.id))
       .limit(300),
   ]);
@@ -140,7 +142,7 @@ router.get("/attendance-events", handle(async (req, res) => {
     : eq(attendance_sessions.shift_date, day);
   const userId = positiveId(req.query.user_id, "الموظف");
   const sectionId = textFilter(req.query.section_id, 20);
-  const conditions: SQL[] = [or(
+  const conditions: SQL[] = [eq(users.include_in_attendance, true), or(
     and(isNull(attendance_events.session_id), gte(attendance_events.occurred_at, start), lt(attendance_events.occurred_at, end)),
     sessionDateFilter,
   )!];
@@ -294,6 +296,7 @@ router.get("/attendance-calendar", handle(async (req, res) => {
   const start = `${month}-01`;
   const end = new Date(range.end.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const conditions: SQL[] = [
+    eq(users.include_in_attendance, true),
     eq(administrative_requests.type, "leave"),
     eq(administrative_requests.status, "approved"),
     or(
@@ -318,7 +321,7 @@ router.get("/attendance-sessions/open", handle(async (req, res) => {
   const month = textFilter(req.query.month);
   const userId = positiveId(req.query.user_id, "الموظف");
   const sectionId = textFilter(req.query.section_id, 20);
-  const conditions: SQL[] = [isNull(attendance_sessions.check_out_at), lt(attendance_sessions.window_end_at, new Date())];
+  const conditions: SQL[] = [eq(users.include_in_attendance, true), isNull(attendance_sessions.check_out_at), lt(attendance_sessions.window_end_at, new Date())];
   if (month) {
     const { end } = monthRange(month);
     conditions.push(

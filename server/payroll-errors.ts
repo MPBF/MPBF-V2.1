@@ -5,6 +5,7 @@ export function arabicPayrollError(message: string) {
   const row = message.match(/row (\d+)/)?.[1];
   const suffix = [employee ? `الموظف ${employee}` : "", at, row ? `الصف ${row}` : ""].filter(Boolean).join(" · ");
   const rules: [RegExp, string][] = [
+    [/Employee attendance visibility changed/i, "تغير خيار ظهور أحد الموظفين في الحضور. حدّث المسير وأنشئ معاينة جديدة قبل الحفظ."],
     [/Saved payroll revision was not found/i, "المراجعة المحفوظة غير موجودة للشهر المختار."],
     [/invalid monthly totals/i, "أدخل مجموع ساعات الإضافي من 0 إلى 744 ومجموع أيام الغياب من 0 إلى 30 بأرقام عشرية حتى منزلتين؛ أدخل صفرًا بدل ترك أحد الحقلين فارغًا."],
     [/missing salary profile|missing positive basic salary/i, "سجّل راتبًا أساسيًا موجبًا للموظف في رواتب المستخدمين، أو صحّح راتبه في المسير، ثم أعد المعاينة."],
