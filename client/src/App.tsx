@@ -19,6 +19,7 @@ import type { WorkspaceOrder } from "./components/OrderWorkspaceControls";
 import MasterBatchSwatch from "./components/MasterBatchSwatch";
 import { createLatestRequestGate, LIST_PAGE_SIZE, runLatestRequest } from "./lib/listing";
 import { api, can, latinDigits, list, listPage, type Row } from "./lib/app-api";
+import { formatWholeNumber } from "./lib/format-number";
 import { sortCustomerProductsByCategory } from "./lib/customer-product-sort";
 import type { OrderWorkspaceAction, OrderStatusFilter } from "../../shared/order-workspace";
 import type { OrderDisplayFolder } from "./lib/order-workspace";
@@ -345,9 +346,9 @@ function Layout({ children, user, setUser, branding }: { children: ReactNode; us
 
 function Dashboard({ user }: { user: Row }) {
   const [data, setData] = useState<Row | null>(null); const [error, setError] = useState(""); const [refreshing, setRefreshing] = useState(false);
-  const load = () => { setRefreshing(true); setError(""); api("/dashboard").then(setData).catch((e) => setError(e.message)).finally(() => setRefreshing(false)); };
+  const load = () => { setRefreshing(true); setError(""); api("/dashboard").then(result => setData(Object.fromEntries(Object.entries(result).map(([key, value]) => [key, formatWholeNumber(value as number)])))).catch((e) => setError(e.message)).finally(() => setRefreshing(false)); };
   useEffect(load, []);
-  const cards = [["customers", "العملاء", "عملاء مسجلون"], ["orders", "الطلبات", "إجمالي الطلبات"], ["production_orders", "أوامر الإنتاج", "قيد المتابعة"], ["machines", "الماكينات", "أصول المصنع"], ["users", "المستخدمون", "حسابات النظام"]];
+  const cards = [["customers", "العملاء", "عملاء مسجلون"], ["customer_products", "المنتجات", "سجلات منتجات العملاء"], ["orders", "الطلبات", "إجمالي الطلبات"], ["production_orders", "أوامر الإنتاج", "قيد المتابعة"], ["machines", "الماكينات", "أصول المصنع"], ["users", "المستخدمون", "حسابات النظام"]];
   const shortcuts = nav.filter(([href, , , permissions]) => !["/", "/my-dashboard", "/admin"].includes(href) && canOpenMainNavigation(user, href, permissions));
   return <><PageHero kicker="نظرة تشغيلية · اليوم" title={translate("لوحة الإدارة")} description="ملخص مباشر لأداء المصنع ومحطات العمل." onRefresh={load} refreshing={refreshing} actions={<span className="tag">{translate("اتصال مباشر بالبيانات")}</span>} />{error && <div className="error">{error}</div>}<div className="stats">{cards.map(([key, label, sub]) => <div className="stat" key={key}><label>{translate(label)}</label><strong>{data ? data[key] ?? 0 : <span className="skeleton" style={{ display: "inline-block", width: 55 }} />}</strong><small>{translate(sub)}</small></div>)}</div><div className="panel"><div className="panel-head"><h3>{translate("محطات العمل")}</h3><span className="eyebrow">{translate("اختصارات سريعة")}</span></div><div style={{ padding: 20, display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 12 }}>{shortcuts.map(([href, label, Icon]) => <Link className="btn btn-muted" href={href} key={href}><Icon size={17} />{translate(label)}</Link>)}</div></div></>;
 }

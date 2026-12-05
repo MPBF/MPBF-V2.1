@@ -756,6 +756,7 @@ router.get("/dashboard", admin, async (_req, res, next) => {
   try {
     const names = [
       ["customers", customers],
+      ["customer_products", customer_products],
       ["orders", orders],
       ["production_orders", production_orders],
       ["machines", machines],

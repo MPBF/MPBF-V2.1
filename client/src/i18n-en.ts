@@ -918,6 +918,8 @@ const english: Record<string, string> = {
   "استجابة تفاصيل الطلب غير مكتملة.": "The order details response is incomplete.",
   "زميل": "Colleague",
   "عملاء مسجلون": "Registered customers",
+  "المنتجات": "Products",
+  "سجلات منتجات العملاء": "Customer product records",
   "إجمالي الطلبات": "Total orders",
   "قيد المتابعة": "In progress",
   "أصول المصنع": "Factory assets",

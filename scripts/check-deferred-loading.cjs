@@ -122,7 +122,8 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
           data = signedIn ? { user: { ...employee, preferred_language: language, permissions,
             role_name: roleName, production_role_binding: productionBinding } } : { message: "Sign in required" };
         } else if (url.pathname === "/api/public-branding") data = { companyNameAr: "مصنع تجريبي", companyNameEn: "Fixture Factory", logoSrc, defaultLanguage: language };
-        else if (url.pathname === "/api/dashboard") data = {};
+        else if (url.pathname === "/api/dashboard") data = process.argv.includes("--dashboard-products")
+          ? { customers: 422, customer_products: 12345, orders: 22, production_orders: 33, machines: 44, users: 55 } : {};
         else if (url.pathname === "/api/notifications/internal/unread-count") data = { count: 0 };
         else if (url.pathname === "/api/users") data = [employee];
         else if (url.pathname === "/api/company-profile") data = { name: "Fixture Factory", name_ar: "مصنع تجريبي", default_language: language, working_hours_per_day: 8 };
@@ -282,6 +283,28 @@ const { makeReceiptFixture, checkReceiptPagination } = require("./lib/receipt-pa
       return evaluate("window.__observedLoadingText");
     };
     const open = async route => { assets.length = 0; await send("Page.navigate", { url: origin + route }); };
+    if (process.argv.includes("--dashboard-products")) {
+      signedIn = true;
+      permissions = ["admin"];
+      for (const lang of ["ar", "en"]) {
+        language = lang;
+        for (const width of [390, 768, 1440]) {
+          await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 481 });
+          await open("/");
+          await wait("document.querySelectorAll('.stats .stat').length===6&&document.querySelectorAll('.stats .stat')[1].querySelector('strong').textContent==='12,345'");
+          const cards = await evaluate("[...document.querySelectorAll('.stats .stat')].map(card=>({label:card.querySelector('label').textContent,count:card.querySelector('strong').textContent,description:card.querySelector('small').textContent}))");
+          check(`${lang} ${width} products follow customers`, cards.slice(0,2).map(card=>card.label), lang==="ar"?["العملاء","المنتجات"]:["Customers","Products"]);
+          check(`${lang} ${width} total counts customer product records`, cards[1].count, "12,345");
+          check(`${lang} ${width} product description`, cards[1].description, lang==="ar"?"سجلات منتجات العملاء":"Customer product records");
+          check(`${lang} ${width} fits screen`, await evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1"), true);
+          check(`${lang} ${width} responsive columns`, await evaluate("getComputedStyle(document.querySelector('.stats')).gridTemplateColumns.split(' ').length"), width===390?2:width===768?3:6);
+          await fs.writeFile(path.join(temp,`dashboard-${lang}-${width}.jpg`),Buffer.from((await send("Page.captureScreenshot",{format:"jpeg",quality:70})).data,"base64"));
+        }
+      }
+      check("Dashboard has no browser exceptions", errors, []);
+      console.log(`Verified ${checks} dashboard product checks; screenshots: ${temp}`);
+      return;
+    }
     if (liveLanguageAudit) {
       signedIn = true;
       await require("./lib/live-language-browser.cjs")({
