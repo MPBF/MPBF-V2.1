@@ -27,6 +27,15 @@ const groups: Record<string, [string, string]> = {
   discovered: ["جداول البيانات الأخرى", "Other data tables"],
 };
 const knownErrors: Record<string, [string, string]> = {
+  "Unsupported JSON package": ["تنسيق JSON غير مدعوم. استخدم قائمة سجلات مسطحة أو حزمة JSON مصدّرة من النظام.", "Unsupported JSON structure. Use an array of flat records or a JSON package exported by this system."],
+  "Malformed JSON": ["ملف JSON غير صالح. تحقق من تنسيقه ثم أعد رفعه.", "Invalid JSON file. Check its syntax and upload it again."],
+  "JSON rows must be flat objects": ["يجب أن يحتوي ملف JSON على قائمة سجلات بحقول نصية أو رقمية أو منطقية أو فارغة، دون قوائم أو كائنات متداخلة.", "JSON must contain an array of flat records with text, numeric, boolean or null fields, without nested arrays or objects."],
+  "JSON numeric precision unavailable": ["تعذّر الحفاظ على دقة الأرقام في هذا الملف. اكتب الأرقام بين علامتي اقتباس ثم أعد رفعه.", "Numeric precision could not be preserved. Quote numeric values and upload the file again."],
+  "Package checksum mismatch": ["حزمة JSON تغيّرت أو تلفت. أعد تصديرها من النظام ثم ارفعها مجددًا.", "The JSON package was modified or damaged. Export it again and upload the new copy."],
+  "Table checksum mismatch": ["بيانات أحد جداول الحزمة تغيّرت أو تلفت. أعد تصدير الملف ثم ارفعه مجددًا.", "A table in this package was modified or damaged. Export and upload it again."],
+  "Row limit": ["عدد سجلات الملف يتجاوز الحد المسموح وهو 2,000 سجل. قسّم الملف إلى دفعات أصغر.", "The file exceeds the 2,000-record limit. Split it into smaller batches."],
+  "Empty file": ["الملف فارغ ولا يحتوي على سجلات للاستيراد.", "The file is empty and contains no records to import."],
+  "Invalid or duplicate headers": ["أسماء أعمدة الملف فارغة أو غير صالحة أو تتجاوز الحد المسموح.", "File column names are empty, invalid or exceed the allowed limit."],
   "No valid new records to import": ["لا توجد سجلات جديدة صالحة للاستيراد. صحّح السجلات المستبعدة أولًا.", "No valid new records to import. Correct rejected records first."],
   "Selected sales representative is invalid": ["المندوب المحدد غير صالح. اختر مندوب مبيعات من القائمة.", "The selected sales representative is invalid. Choose a sales representative from the list."],
   "Foreign relationship is missing": ["السجل المرتبط غير موجود أو تعذر استيراده. صحّح المرجع أو السجل المرتبط.", "A related record is missing or could not be imported. Correct the reference or the related record."],
