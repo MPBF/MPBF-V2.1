@@ -87,8 +87,8 @@ export function createWhatsAppBridge(db: Database, store?: PrivateMediaStore) {
   router.get("/events",endpoint(async (req,res) => {
     await requireArchiveSchema(db);
     const after = cursor.parse(req.query.after ?? "0");
-    const rows = (await db.query(`SELECT id::text,event_key,origin,payload FROM notification_whatsapp_events
-      WHERE id>$1::bigint ORDER BY id LIMIT 10`,[after])).rows;
+    const rows = (await db.query(`SELECT e.id::text AS id,e.event_key,e.origin,e.payload FROM notification_whatsapp_events e
+      WHERE e.id>$1::bigint ORDER BY e.id LIMIT 10`,[after])).rows;
     res.json({ events: rows, cursor: rows.at(-1)?.id ?? after });
   }));
   // Dedicated, authenticated server-to-server reads only. Browser requests must
@@ -160,8 +160,8 @@ export async function synchronizeWhatsAppArchive(db: Database, fetcher: typeof f
   };
   try {
     // Push only locally-created events. Imported events never loop back.
-    const local = (await db.query(`SELECT id::text,event_key,origin,payload FROM notification_whatsapp_events
-      WHERE id>$1::bigint ORDER BY id LIMIT 10`,[String(state.push_cursor)])).rows;
+    const local = (await db.query(`SELECT e.id::text AS id,e.event_key,e.origin,e.payload FROM notification_whatsapp_events e
+      WHERE e.id>$1::bigint ORDER BY e.id LIMIT 10`,[String(state.push_cursor)])).rows;
     const outgoing = local.filter(e => e.origin === localArchiveOrigin(state.instance_id)).map(({id:_id,...event}) => event);
     if (outgoing.length) await call("/events",{ method:"POST",body:JSON.stringify({events:outgoing}) });
     if (local.length) await db.query(`UPDATE notification_whatsapp_sync SET push_cursor=GREATEST(push_cursor,$1::bigint),
