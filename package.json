@@ -230,7 +230,7 @@
       "@azure/msal-node": "7.1.0"
     },
     "hono": "4.13.18",
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.1",
     "@xmldom/xmldom@0.8": "0.8.15",
     "browserslist": "4.28.9",
     "baseline-browser-mapping": "2.11.21",

@@ -8,6 +8,7 @@ const { test } = require("node:test");
 
 const root = path.resolve(__dirname, "..");
 const blocked = {
+  dompurify: new Set(["3.4.17", "3.4.18"]),
   minimatch: new Set(["11.0.4"]),
   ws: new Set(["8.21.1", "8.21.3"]),
   glob: new Set(["14.0.3"]),
@@ -70,6 +71,81 @@ test("all filesystem-discovered manifests and locks exclude reported package/ver
     }
   }
   console.log(`Checked ${files.length} manifest/config/lock files, including editor metadata and ignored tooling.`);
+});
+
+test("DOMPurify blocks both template-reparse attacks and preserves safe HTML in Chromium", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "dompurify-security-"));
+  try {
+    const purifier = require("dompurify");
+    assert.equal(purifier.version, "3.5.1");
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json")));
+    assert.equal(pkg.overrides.dompurify, purifier.version);
+    const bundle = path.join(path.dirname(require.resolve("dompurify")), "purify.min.js");
+    const inputs = [
+      // GHSA-hrxw-jjj6-2g2j and GHSA-qm7q-q8h9-jg8q: nested forms.
+      "<form><div>{</form><form>{constructor.constructor('alert(1)')()}</form>}",
+      // GHSA-qm7q-q8h9-jg8q: orphaned end tags after template stripping.
+      "<b><i>}<x></x>}{</i>{constructor.constructor('alert(1)')()}</b>}",
+      "<p>{{constructor.constructor('alert(1)')()}}</p>",
+    ];
+    const html = path.join(temp, "regression.html");
+    fs.writeFileSync(html, `<!doctype html><meta charset="utf-8">
+      <script src="${require("node:url").pathToFileURL(bundle).href}"></script>
+      <body><script>
+      try {
+        if (!DOMPurify.isSupported) throw Error("Sanitizer did not initialize");
+        for (const input of ${JSON.stringify(inputs)}) {
+          let clean = DOMPurify.sanitize(input, { SAFE_FOR_TEMPLATES: true });
+          for (let pass = 0; pass < 3; pass++) {
+            const host = document.createElement("div");
+            host.innerHTML = clean;
+            if (/{{|}}/.test(host.textContent)) throw Error("Template expression reassembled");
+            clean = host.innerHTML;
+          }
+        }
+        const normal = DOMPurify.sanitize('<p>Hello <strong>world</strong></p>');
+        if (normal !== '<p>Hello <strong>world</strong></p>') throw Error("Safe markup changed");
+        const unsafe = DOMPurify.sanitize('<img src=x onerror=alert(1)><script>alert(1)<\\/script>');
+        const host = document.createElement("div");
+        host.innerHTML = unsafe;
+        if (host.querySelector("script,[onerror]")) throw Error("Active markup survived");
+        document.body.textContent = "DOMPURIFY_REGRESSIONS_PASSED";
+      } catch (error) { document.body.textContent = "FAILED: " + error.message; }
+      </script>`);
+    const chrome = process.env.CHROMIUM_PATH ||
+      execFileSync("which", ["chromium"], { encoding: "utf8" }).trim();
+    const output = execFileSync(chrome, [
+      "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
+      `--user-data-dir=${path.join(temp, "profile")}`, "--dump-dom",
+      require("node:url").pathToFileURL(html).href,
+    ], { encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "pipe"] });
+    assert.match(output, /<body>DOMPURIFY_REGRESSIONS_PASSED<\/body>/);
+    // Exercise the actual dependency's consumer, not only the sanitizer API.
+    const { jsPDF } = require("jspdf");
+    const pdf = new jsPDF();
+    pdf.text("Security dependency smoke test", 10, 10);
+    assert.ok(pdf.output().startsWith("%PDF-"));
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("DOMPurify manifests and lockfiles throughout the tree use patched versions", () => {
+  const files = manifests();
+  for (const file of files) {
+    const text = fs.readFileSync(file, "utf8");
+    assert.doesNotMatch(text, /dompurify(?:@|["']?\s*:\s*["']?)(?:\^|~)?3\.4\.(?:17|18)(?=[\s:'"(),]|$)/);
+    if (file.endsWith(".json")) {
+      const data = JSON.parse(text);
+      for (const [location, pkg] of Object.entries(data.packages || {})) {
+        if (pkg.name === "dompurify" || location.endsWith("node_modules/dompurify")) {
+          const [major, minor] = pkg.version.split(".").map(Number);
+          assert.ok(major > 3 || (major === 3 && minor >= 5), `${file}: DOMPurify ${pkg.version}`);
+        }
+      }
+    }
+  }
+  console.log(`Verified DOMPurify across ${files.length} filesystem-discovered manifests, configs and locks.`);
 });
 
 test("local security archive contains the reviewed source and patched matcher pin", () => {
