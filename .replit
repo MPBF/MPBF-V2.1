@@ -81,6 +81,7 @@ MPBF_V2_META_BUSINESS_USER_ID = "122273361236264861 "
 [userenv.development]
 PUBLIC_BASE_URL = "https://m.modplastic.com"
 TWILIO_ALLOWED_NUMBERS = "+966550609050,+966539911985"
+WHATSAPP_PRIMARY_URL = "https://v2.mpbf.net"
 
 [userenv.production]
 PUBLIC_BASE_URL = "https://m.modplastic.com"

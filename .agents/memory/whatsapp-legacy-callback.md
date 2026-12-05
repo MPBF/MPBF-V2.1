@@ -16,12 +16,34 @@ Do not treat successful outgoing delivery as proof of incoming routing. Moving
 the callback is a handover that can interrupt the previous receiver and requires
 explicit approval, a rollback plan and a decision on archive replication.
 
-For the handover to the current system, the user explicitly chose
-production-only reception rather than a development archive mirror.
+Keep production as the primary webhook receiver. The user subsequently approved
+enabling archive synchronization with the preview, including copying message
+content into development.
 
-**Why:** the user selected “أوافق للإنتاج فقط” after reviewing that the alternative
-would automatically copy incoming content into development.
+**Why:** after initially choosing production-only reception, the user explicitly
+selected “تفعيل المزامنة مع المعاينة” after reviewing the content-copy consequence.
 
-**How to apply:** keep development archive replication off during this handover.
-Do not restore it merely because the previous architecture used a mirror;
-reenabling transfer requires a separate explicit approval.
+**How to apply:** permit the authenticated archive mirror in development while
+leaving Meta reception on production. This does not authorize enabling sending,
+changing the Meta callback, or storing a second copy of media binaries.
+
+When reconnecting an old mirror, a successful synchronization timestamp alone
+does not establish that the inbound archive is complete.
+
+**Why:** an old saved pull cursor was already ahead of inbound events absent
+from the development journal, so a successful empty pull left them invisible.
+
+**How to apply:** compare journal boundaries and aggregate direction counts.
+If the same approved primary contains missed earlier events, replay its journal
+through the existing deduplicating importer rather than deleting archived rows.
+
+Journal pagination must order by the qualified numeric source column, not an
+unqualified output alias cast to text.
+
+**Why:** PostgreSQL resolves `ORDER BY id` to a selected `id::text` alias,
+placing 10 before 2. The mirror correctly rejects that response as an invalid
+cursor; removing its monotonicity check would risk skipping messages.
+
+**How to apply:** qualify numeric ordering in both push and pull journal reads
+and test across the 9-to-10 boundary. A source-side query correction must reach
+the primary before restarting the mirror can recover earlier missing events.
