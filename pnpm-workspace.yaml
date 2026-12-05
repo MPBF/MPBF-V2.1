@@ -29,7 +29,7 @@ overrides:
   browserslist: 4.28.9
   cross-spawn@7: 7.1.2
   deepmerge: file:packages/mpbf-deepmerge-safe-1.0.0.tgz
-  dompurify: 3.4.17
+  dompurify: 3.5.1
   esbuild: ^0.25.12
   fast-xml-parser: 5.12.1
   follow-redirects@1: 1.16.2
