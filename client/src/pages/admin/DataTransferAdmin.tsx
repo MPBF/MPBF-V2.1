@@ -512,6 +512,9 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
     conflict: rows.filter((row) => row.status === "conflict").length,
     invalid: rows.filter((row) => row.status === "invalid").length,
   });
+  const previewRows = useMemo(() => !preview ? [] : preview.kind === "restore" ? preview.rows :
+    preview.rows.filter(row => row.status === "invalid" || row.status === "conflict" || row.errors.length > 0), [preview]);
+  const validImportCount = preview?.rows.filter(row => row.status === "new" && row.errors.length === 0).length ?? 0;
   const relationNames = (table: TransferTable) => [...new Set(table.relations.map(relation => {
     const target = schema?.tables.find(t => t.name === relation.table);
     return target ? language === "ar" ? target.labelAr : target.labelEn : relation.table;
@@ -691,7 +694,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
           <div className="panel-head"><div><div className="eyebrow">{preview.kind === "restore" ? tr("معاينة الاستعادة", "RESTORE PREVIEW") : tr("قبل التطبيق", "REVIEW BEFORE APPLY")}</div><h3>{tr("مراجعة الصفوف والتغييرات", "Review rows and changes")}</h3><p>{tr("انتهاء المعاينة:", "Preview expires:")} {dateLabel(preview.expiresAt, language)} · <code className="mono">{preview.id}</code></p></div><button type="button" className="btn btn-muted" onClick={() => { if (pendingApply.current) return; setPreview(null); setApprovals({}); setConfirmAdminGrants(false); }} disabled={busy !== "" || Boolean(pendingApply.current)}><X size={15} />{tr("إغلاق", "Close")}</button></div>
           {(() => { const c = counts(preview.rows); return <div className="transfer-preview-summary">
             <strong>{numberLabel(preview.rows.length, language)} {tr("صف", "rows")}</strong>
-            <span className="transfer-status transfer-status--new">{tr("جديد", "New")} · {numberLabel(c.new, language)}</span>
+            <span className="transfer-status transfer-status--new" data-transfer-valid-count>{preview.kind === "import" ? tr("سجلات صحيحة جاهزة للاستيراد", "Valid records ready to import") : tr("جديد", "New")} · {numberLabel(preview.kind === "import" ? validImportCount : c.new, language)}</span>
             {preview.kind === "restore" && <span className="transfer-status transfer-status--existing">{tr("موجود", "Existing")} · {numberLabel(c.existing, language)}</span>}
             <span className="transfer-status transfer-status--conflict">{tr("تعارض", "Conflict")} · {numberLabel(c.conflict, language)}</span>
             <span className="transfer-status transfer-status--invalid">{tr("غير صالح", "Invalid")} · {numberLabel(c.invalid, language)}</span>
@@ -703,7 +706,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
             {preview.kind === "import" && <button type="button" className="btn btn-muted" disabled={busy !== "" || editingRow !== null} onClick={() => void downloadRejected(preview.id, false)}><Download size={15} />{tr("تنزيل التقرير", "Download report")}</button>}
           </div>}
           <div className="transfer-preview-list">
-            {preview.rows.map((row) => {
+            {previewRows.map((row) => {
               const selected = approvals[row.index] || [];
               const isBlocked = row.status === "invalid" || row.status === "conflict";
               const rowChanges = row.status === "new" ? Object.entries(row.values).map(([column, value]) => ({ column, old: null, new: value })) : row.changes;
@@ -733,6 +736,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
               </article>;
             })}
             {preview.rows.length === 0 && <div className="transfer-empty"><strong>{preview.kind === "import" ? tr("لا توجد سجلات جديدة للاستيراد", "No new records to import") : tr("لا توجد صفوف للمعاينة", "No rows to preview")}</strong>{preview.kind === "import" ? tr("جميع السجلات موجودة بالفعل؛ تم تجاوزها دون أي تعديل.", "All records already exist and were skipped without changes.") : tr("لم يتضمن الملف صفوفاً قابلة للعرض.", "The file contained no rows to display.")}</div>}
+            {preview.kind === "import" && preview.rows.length > 0 && previewRows.length === 0 && <div className="transfer-empty"><strong>{tr("لا توجد سجلات تحتاج إلى تصحيح", "No records need correction")}</strong>{tr("السجلات الصحيحة محسوبة في الإجمالي أعلاه، وستُستورد بعد التأكيد.", "Valid records are counted above and will be imported after confirmation.")}</div>}
           </div>
           {preview.rows.some((row) => row.status === "new") && <label className="check-row" style={{ margin: "0 14px 12px" }}>
             <input type="checkbox" disabled={busy==="apply"||uncertain} checked={confirmNew} onChange={(event) => setConfirmNew(event.target.checked)} />
