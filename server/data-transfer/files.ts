@@ -54,8 +54,32 @@ const {parentPort,workerData}=require('node:worker_threads');
    return {name:s.name,headers,rows};
   });
  }else if(ext==='json'){
-  const obj=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-  parentPort.postMessage({json:obj});return;
+  const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes).replace(/^\\uFEFF/,'');
+  let obj;try{
+   // Ordinary row arrays use exact numeric tokens, not rounded JS numbers.
+   // Native bundles retain their original types for checksum verification.
+   obj=JSON.parse(text,text.trimStart().startsWith('[')?(key,value,context)=>{
+    if(typeof value!=='number')return value;
+    if(context?.source)return context.source;
+    if(Number.isSafeInteger(value))return String(value);
+    throw Error('JSON numeric precision unavailable; use quoted numbers');
+   }:undefined);
+  }catch(e){if(e.message==='JSON numeric precision unavailable; use quoted numbers')throw e;throw Error('Malformed JSON');}
+  if(!Array.isArray(obj)){parentPort.postMessage({json:obj});return;}
+  if(!obj.length)throw Error('Empty file');
+  if(obj.length>2000)throw Error('Row limit');
+  const headers=new Set();
+  const rows=obj.map(row=>{
+   if(!row||typeof row!=='object'||Array.isArray(row))throw Error('JSON rows must be flat objects');
+   for(const [key,value] of Object.entries(row)){
+    if(['__proto__','prototype','constructor'].includes(key))throw Error('Invalid or duplicate headers');
+    headers.add(key);
+    if(headers.size>150)throw Error('Invalid or duplicate headers');
+    if(value!==null&&!['string','boolean'].includes(typeof value))throw Error('JSON rows must be flat objects');
+   }
+   return Object.fromEntries(Object.entries(row).map(([key,value])=>[key,typeof value==='boolean'?String(value):value]));
+  });
+  tables=[{name:'file',headers:[...headers],rows}];
  }else throw Error('Unsupported file; use CSV, XLSX or JSON');
  if(tables.reduce((n,t)=>n+t.rows.length,0)>2000)throw Error('Row limit');
  for(const t of tables){if(!t.headers.length||t.headers.length>150||t.headers.some(h=>typeof h!=='string'||!h||h.length>200)||new Set(t.headers).size!==t.headers.length)throw Error('Invalid or duplicate headers');}
@@ -75,7 +99,7 @@ export async function parseFile(bytes: Buffer, filename: string, verifyBundle: (
     worker.once("exit", code => { clearTimeout(timer); if (code !== 0) reject(new Error("File worker failed")); });
   });
   if (result.error) fail(result.error);
-  if (result.json) return verifyBundle(result.json);
+  if (Object.hasOwn(result, "json")) return verifyBundle(result.json);
   return { tables: result.tables, source: "external" };
 }
 export function makeBundle(schema: TransferSchema, data: Record<string, TransferRow[]>, source: string) {

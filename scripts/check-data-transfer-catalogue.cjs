@@ -23,7 +23,7 @@ const WebSocket = require("ws");
   }));
   try {
     await build({stdin:{contents:`import React from "react";import{createRoot}from"react-dom/client";import i18n from "i18next";import{initReactI18next}from"react-i18next";import Panel from "./client/src/pages/admin/DataTransferAdmin";import "./client/src/index.css";window.analytics=[];window.umami={track:(name,data)=>window.analytics.push({name,data})};const lang=new URL(location.href).searchParams.get("lang")||"ar";i18n.use(initReactI18next).init({lng:lang,resources:{ar:{translation:{}},en:{translation:{}}},initImmediate:false});document.documentElement.dir=lang==="ar"?"rtl":"ltr";createRoot(document.getElementById("root")).render(<main style={{padding:16,maxWidth:1200,margin:"auto"}}><Panel/></main>);`,resolveDir:process.cwd(),loader:"tsx"},
-      bundle:true,jsx:"automatic",outfile:path.join(temp,"entry.js"),logLevel:"silent",define:{"process.env.NODE_ENV":'"development"'}});
+      bundle:true,jsx:"automatic",external:["/fonts/*"],outfile:path.join(temp,"entry.js"),logLevel:"silent",define:{"process.env.NODE_ENV":'"development"'}});
     await fs.writeFile(path.join(temp,"selected.csv"),"id,name\n100,Fixture\n");
     server=http.createServer(async(req,res)=>{
       const url=new URL(req.url,"http://fixture");
