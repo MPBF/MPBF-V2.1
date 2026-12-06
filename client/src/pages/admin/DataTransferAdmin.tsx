@@ -27,6 +27,10 @@ const groups: Record<string, [string, string]> = {
   discovered: ["جداول البيانات الأخرى", "Other data tables"],
 };
 const knownErrors: Record<string, [string, string]> = {
+  "Invalid JSON string array": ["قائمة القيم بصيغة JSON غير صالحة. صحّح الأقواس وعلامات الاقتباس.", "Invalid JSON list. Check brackets and quotation marks."],
+  "Array must contain text or null values": ["يجب أن تحتوي القائمة على نصوص أو قيم فارغة فقط، دون كائنات أو قوائم متداخلة.", "The list must contain strings or null values only, without objects or nested lists."],
+  "Product dimensions must be valid whole numbers": ["مقاسات المنتج يجب أن تكون أعدادًا صحيحة؛ العرض والسماكة وطول القص يجب أن تكون أكبر من صفر عند إدخالها.", "Product dimensions must be whole numbers; width, thickness and cutting length must be positive when provided."],
+  "Value must be bounded text without null bytes": ["القيمة تتجاوز 10,000 حرف أو تحتوي محرفًا غير مسموح. للصور الكبيرة، اترك العمود دون ربط.", "The value exceeds 10,000 characters or contains a forbidden character. Leave large image columns unmapped."],
   "Unsupported JSON package": ["تنسيق JSON غير مدعوم. استخدم قائمة سجلات مسطحة أو حزمة JSON مصدّرة من النظام.", "Unsupported JSON structure. Use an array of flat records or a JSON package exported by this system."],
   "Malformed JSON": ["ملف JSON غير صالح. تحقق من تنسيقه ثم أعد رفعه.", "Invalid JSON file. Check its syntax and upload it again."],
   "JSON rows must be flat objects": ["يجب أن يحتوي ملف JSON على قائمة سجلات بحقول نصية أو رقمية أو منطقية أو فارغة، دون قوائم أو كائنات متداخلة.", "JSON must contain an array of flat records with text, numeric, boolean or null fields, without nested arrays or objects."],
