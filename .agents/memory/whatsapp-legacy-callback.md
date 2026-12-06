@@ -16,16 +16,16 @@ Do not treat successful outgoing delivery as proof of incoming routing. Moving
 the callback is a handover that can interrupt the previous receiver and requires
 explicit approval, a rollback plan and a decision on archive replication.
 
-Keep production as the primary webhook receiver. The user subsequently approved
-enabling archive synchronization with the preview, including copying message
-content into development.
+Keep production as the primary webhook receiver. The user now requires
+development and production data isolation, including stopping WhatsApp archive
+synchronization with the preview. Preserve previously copied messages.
 
-**Why:** after initially choosing production-only reception, the user explicitly
-selected “تفعيل المزامنة مع المعاينة” after reviewing the content-copy consequence.
+**Why:** after previously approving the preview mirror, the user explicitly
+selected “إيقاف مزامنة واتساب أيضًا” when asked about full data separation.
 
-**How to apply:** permit the authenticated archive mirror in development while
-leaving Meta reception on production. This does not authorize enabling sending,
-changing the Meta callback, or storing a second copy of media binaries.
+**How to apply:** keep archive replication off without changing Meta reception
+or deleting old archive rows. Never reenable it merely because credentials
+remain configured; a future reactivation needs explicit approval.
 
 When reconnecting an old mirror, a successful synchronization timestamp alone
 does not establish that the inbound archive is complete.
