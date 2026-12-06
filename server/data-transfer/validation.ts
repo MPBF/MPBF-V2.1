@@ -3,6 +3,7 @@ import { approved, hash, type Snapshot } from "./schema";
 import { fail, MAX_ROWS, privateSettingKey } from "./policy";
 import { isSalesRepresentative, validImportRows } from "./import-review";
 import { arrayValue } from "./array-value";
+import { SnapshotIndex } from "./snapshot-index";
 
 // Legacy spreadsheets serialize Date values as JSON strings (including quotes).
 // Decode only temporal columns; ordinary text and JSON must remain exact.
@@ -78,7 +79,6 @@ export function valueFor(column: TransferColumn, value: unknown): string | null 
   }
   return value;
 }
-const same = (a: string | null | undefined, b: string | null | undefined) => a === b;
 function fieldFailure(column: string, message: string): never {
   throw Object.assign(new Error(message), { column, status: 400 });
 }
@@ -90,6 +90,7 @@ export function makePreview(schema: TransferSchema, file: TransferFile, mappings
     new Set(mappings.map(m => m.table)).size !== mappings.length) fail("Choose one mapping per unique table");
   if (file.tables.reduce((n, t) => n + t.rows.length, 0) > MAX_ROWS) fail("Row limit");
   const rows: TransferPreviewRow[] = [];
+  const existing = new SnapshotIndex(graph);
   let sourceIndex = 0;
   for (const mapping of mappings) {
     const table = approved(schema, mapping.table, true);
@@ -140,7 +141,7 @@ export function makePreview(schema: TransferSchema, file: TransferFile, mappings
           row.errors.push({ column:key,message:"Numeric IDs from another source are not trusted; use a stable business code or a verified local JSON package" });
       }
       const key = automaticKey || !mapping.matchKey.length ? `new-row-${row.index}` : hash(mapping.matchKey.map(k => row.values[k]));
-      const matches = automaticKey || !mapping.matchKey.length ? [] : (graph[table.name] ?? []).filter(r => mapping.matchKey.every(k => same(r[k], row.values[k])));
+      const matches = automaticKey || !mapping.matchKey.length ? [] : existing.matches(table.name, mapping.matchKey, row.values);
       if (matches.length === 1) {
         // An existing record is never a proposed update, even if the file's
         // non-key cells differ or are malformed. Identity must still be trusted.
@@ -175,6 +176,7 @@ export function makePreview(schema: TransferSchema, file: TransferFile, mappings
     changed = false;
     const candidates = validImportRows(rows);
     const projected = project(graph, candidates);
+    const projectedIndex = new SnapshotIndex(projected);
     for (const row of candidates) {
     const merged = { ...row.old, ...row.values };
     try {
@@ -182,12 +184,12 @@ export function makePreview(schema: TransferSchema, file: TransferFile, mappings
       const table = approved(schema, row.table, true);
       for (const relation of table.relations) {
         if (relation.columns.every(c => merged[c] != null) &&
-          !projected[relation.table]?.some(r => relation.columns.every((c, i) => r[relation.targets[i]] === merged[c])))
+          !projectedIndex.matches(relation.table, relation.targets, merged, relation.columns).length)
            fieldFailure(relation.columns.join(","), "Foreign relationship is missing");
       }
       for (const key of table.keys) {
         if (key.every(k => merged[k] != null) &&
-          projected[row.table].filter(r => key.every(k => r[k] === merged[k])).length > 1) {
+          projectedIndex.matches(row.table, key, merged).length > 1) {
            row.status = "conflict"; fieldFailure(key.join(","), "Duplicate unique key");
         }
       }
@@ -198,12 +200,12 @@ export function makePreview(schema: TransferSchema, file: TransferFile, mappings
       // Exclude dependency cycles while preserving independent importable rows.
       const pending = [...validImportRows(rows)];
       const available = structuredClone(graph);
+      const availableIndex = new SnapshotIndex(available);
       while (pending.length) {
         const next = pending.findIndex(row => {
           return approved(schema, row.table, true).relations.every(relation =>
             relation.columns.some(column => row.values[column] == null) ||
-            available[relation.table]?.some(target => relation.columns.every((column, i) =>
-              target[relation.targets[i]] === row.values[column])) ||
+            availableIndex.matches(relation.table, relation.targets, row.values, relation.columns).length > 0 ||
             (relation.table === row.table && relation.columns.every((column, i) =>
               row.values[relation.targets[i]] === row.values[column])));
         });
@@ -216,7 +218,7 @@ export function makePreview(schema: TransferSchema, file: TransferFile, mappings
           break;
         }
         const row = pending.splice(next, 1)[0];
-        (available[row.table] ??= []).push(row.values);
+        availableIndex.add(row.table, row.values);
       }
     }
   } while (changed);
