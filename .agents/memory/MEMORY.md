@@ -131,3 +131,4 @@
 - [Monthly payroll policy](monthly-payroll-policy.md) — daily eight-hour basis, basic salary ÷ 30, overtime × 1.5; actual attendance, manual entry and monthly import.
 - [Searchable payroll PDFs](payroll-searchable-pdf.md) — local conversion and matching font metrics; verify downloaded Arabic text with both Poppler and PDF.js.
 - [ExcelJS tail rows](exceljs-tail-rows.md) — end-of-sheet spliceRows may silently retain rows; verify fixture contents or explicitly clear row values.
+- [Error logging privacy](error-logging-privacy.md) — project errors require fixed-field diagnostic projection, not message scrubbing; only recognized codes and server-generated traces.
