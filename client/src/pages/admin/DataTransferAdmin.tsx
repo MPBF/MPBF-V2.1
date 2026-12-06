@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, ArrowLeftRight, Check, CheckCircle2, ChevronDown, Clock3, Download, FileArchive, FileSpreadsheet, FileText, RefreshCw, RotateCcw, Save, ShieldCheck, Upload, X } from "lucide-react";
 import type { TransferApplyResult, TransferApproval, TransferFile, TransferMapping, TransferOperation, TransferPreview, TransferPreviewRow, TransferRow, TransferSchema, TransferTable, TransferTemplate } from "../../../../shared/data-transfer";
@@ -7,8 +8,9 @@ import DatabaseBackupsPanel from "./DatabaseBackupsPanel";
 import { clearableMappingColumns, exactMappingSuggestions, mappedNullColumns, writableMappingColumns } from "../../lib/data-transfer-mapping";
 import ImportRowRepair from "./ImportRowRepair";
 import { analyticsFailure, trackEvent } from "../../lib/analytics";
+import { useTransferNavigationGuard } from "../../lib/use-transfer-navigation-guard";
 
-type Props = { refreshToken?: number };
+type Props = { refreshToken?: number; onDirtyChange?: (dirty: boolean) => void; onBusyChange?: (busy: boolean) => void };
 type ErrorInfo = { message: string; detail: string };
 class TransferRequestError extends Error { constructor(message:string,public status:number){super(message);} }
 // Transfer values must not pass through the ordinary Arabic-digit normalizer.
@@ -121,7 +123,7 @@ async function downloadResponse(url: string, filename: string, method = "GET", b
   URL.revokeObjectURL(objectUrl);
 }
 
-export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
+export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onBusyChange }: Props) {
   const { i18n } = useTranslation();
   const language = i18n.language.startsWith("en") ? "en" : "ar";
   const tr = (ar: string, en: string) => language === "ar" ? ar : en;
@@ -144,6 +146,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [notice, setNotice] = useState("");
+  const [noticeIsRejected, setNoticeIsRejected] = useState(false);
   const [templateName, setTemplateName] = useState("");
   const [selectedTemplate, setSelectedTemplate] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -154,6 +157,13 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
   const [uncertain,setUncertain] = useState(false);
   const [editingRow, setEditingRow] = useState<number | null>(null);
   const [lastImport, setLastImport] = useState<TransferApplyResult | null>(null);
+  const [activeSection, setActiveSection] = useState<"tables" | "backups">("tables");
+  const [backupsMounted, setBackupsMounted] = useState(false);
+  const [backupChildDirty, setBackupChildDirty] = useState(false);
+  const [backupChildBusy, setBackupChildBusy] = useState(false);
+  const [backupRestoreActive, setBackupRestoreActive] = useState(false);
+  const restorePreviewTarget = useRef<HTMLDivElement | null>(null);
+  const tablePreviewTarget = useRef<HTMLDivElement | null>(null);
 
   const selectedFileTable = file?.tables.find((item) => item.name === fileTableName) || null;
   const targetTable = schema?.tables.find((table) => table.name === importTargetName && table.approved && table.importable) || null;
@@ -238,10 +248,12 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
     setConfirmLocalIds(false);
     setConfirmAdminGrants(false);
     setNotice("");
+    setNoticeIsRejected(false);
   };
 
   const refreshSchema = async () => {
     if(pendingApply.current)return;
+    if (sectionDirty && !window.confirm(tr("سيؤدي تحديث المخطط إلى إغلاق ملف الاستيراد والمعاينة الحالية. متابعة؟", "Refreshing the schema will close the current import file and review. Continue?"))) return;
     clearWorkflow();
     setFile(null);
     setFileName("");
@@ -254,6 +266,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
 
   const closeImportWorkflow = () => {
     if (busy !== "" || pendingApply.current) return;
+    if (sectionDirty && !window.confirm(tr("سيؤدي إغلاق الاستيراد إلى إزالة الملف والربط والمعاينة الحالية. متابعة؟", "Closing import removes the current file, mappings and review. Continue?"))) return;
     clearWorkflow();
     setFile(null);
     setFileName("");
@@ -268,7 +281,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
   };
 
   const openImportChooser = (table: TransferTable, button: HTMLButtonElement) => {
-    if (!schema?.ready || !table.approved || !table.importable || busy !== "" || preview || file || pendingApply.current) return;
+    if (!schema?.ready || !table.approved || !table.importable || busy !== "" || preview || file || backupRestoreActive || pendingApply.current) return;
     lastImportButtonRef.current = button;
     clearWorkflow();
     setError(null);
@@ -338,6 +351,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
     setBusy("preview");
     setError(null);
     setNotice("");
+    setNoticeIsRejected(false);
     setPreview(null);
     setApprovals({});
     setConfirmNew(false);
@@ -366,6 +380,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
       setTemplateName("");
       setTemplates(await api("/data-transfer/templates") as TransferTemplate[]);
       setNotice(tr("تم حفظ قالب الربط", "Mapping template saved"));
+      setNoticeIsRejected(false);
     } catch (e) { setError(localError(e, tr)); }
     finally { setBusy(""); }
   };
@@ -388,12 +403,13 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
 
   const applyPreview = async () => {
     if (!preview) return;
+    if (preview.kind === "import" && validImportCount === 0) return;
     const blocked = preview.kind === "restore" && preview.rows.some((row) => row.status === "invalid" || row.status === "conflict");
     if (blocked) return;
     const approvalsPayload: TransferApproval[] = preview.rows
       .filter((row) => row.status === "existing" && (approvals[row.index]?.length ?? 0) > 0)
       .map((row) => ({ index: row.index, columns: approvals[row.index] || [] }));
-    const hasNew = preview.rows.some((row) => row.status === "new");
+    const hasNew = preview.kind === "import" ? validImportCount > 0 : preview.rows.some((row) => row.status === "new");
     if (hasNew && !confirmNew) return;
     if (preview.requiresAdminConfirmation && !confirmAdminGrants) return;
     const started = performance.now();
@@ -410,10 +426,13 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
         method: "POST",
         body: JSON.stringify(payload),
       }) as TransferApplyResult;
-      appliedSuccessfully = true;
-      if (isImport) trackEvent("data_import", { stage: "result", ...context, outcome: "succeeded", inserted_count: result.counts.inserted, rejected_count: result.counts.rejected ?? 0, duration_ms: performance.now() - started });
+      appliedSuccessfully = result.status !== "rejected" && result.counts.inserted > 0;
+      if (isImport) trackEvent("data_import", { stage: "result", ...context, outcome: result.status === "rejected" || result.counts.inserted === 0 ? "rejected" : "succeeded", inserted_count: result.counts.inserted, rejected_count: result.counts.rejected ?? 0, duration_ms: performance.now() - started });
       if (preview.kind === "import") setLastImport(result);
-      setNotice(tr("اكتمل النقل بنجاح", "Transfer completed successfully"));
+      setNotice(isImport && (result.status === "rejected" || result.counts.inserted === 0)
+        ? tr("لم يُدرج أي سجل. راجع السجلات المستبعدة والتقرير.", "No records were inserted. Review the excluded records and report.")
+        : tr("اكتمل النقل بنجاح", "Transfer completed successfully"));
+      setNoticeIsRejected(isImport && (result.status === "rejected" || result.counts.inserted === 0));
       pendingApply.current=null;setUncertain(false);
       setPreview(null);
       setApprovals({});
@@ -447,6 +466,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
       trackEvent("data_import", { stage: "repair", outcome: "ready", record_count: 1, rejected_count: next.rows.filter(row => row.status === "invalid" || row.status === "conflict").length, duration_ms: performance.now() - started });
       setPreview(next); setEditingRow(null); setApprovals({}); setConfirmNew(false); setConfirmAdminGrants(false);
       setNotice(tr("تمت إعادة التحقق من بيانات الاستيراد. راجع الحالة الجديدة قبل التأكيد.", "Import data was revalidated. Review the new status before confirming."));
+      setNoticeIsRejected(false);
     } catch (e) {
       trackEvent("data_import", { stage: "repair", ...analyticsFailure(e), record_count: 1, duration_ms: performance.now() - started });
       setError(localError(e, tr));
@@ -467,6 +487,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
     setBusy(`restore-${operation.id}`);
     setError(null);
     setNotice("");
+    setNoticeIsRejected(false);
     setPreview(null);
     setApprovals({});
     setConfirmNew(false);
@@ -496,6 +517,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
       await downloadResponse("/api/data-transfer/export", `mpbf-transfer-${table.name}.xlsx`, "POST", { tables: [table.name], format: "xlsx", version: schema.version });
       const label = language === "ar" ? table.labelAr : table.labelEn;
       setNotice(tr(`بدأ تنزيل ${label}`, `Download started for ${label}`));
+      setNoticeIsRejected(false);
     } catch (e) { setError(localError(e, tr)); }
     finally { setBusy(""); }
   };
@@ -509,6 +531,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
   const operationStatus = (status: string) => ({
     completed: tr("مكتملة", "Completed"), success: tr("ناجحة", "Succeeded"), failed: tr("فشلت", "Failed"),
     preview: tr("معاينة", "Preview"), applied: tr("تم التطبيق", "Applied"),
+    rejected: tr("لم يُدرج أي سجل", "No records inserted"),
   }[status.toLowerCase()] || status);
   const counts = (rows: TransferPreviewRow[]) => ({
     new: rows.filter((row) => row.status === "new").length,
@@ -518,7 +541,25 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
   });
   const previewRows = useMemo(() => !preview ? [] : preview.kind === "restore" ? preview.rows :
     preview.rows.filter(row => row.status === "invalid" || row.status === "conflict" || row.errors.length > 0), [preview]);
-  const validImportCount = preview?.rows.filter(row => row.status === "new" && row.errors.length === 0).length ?? 0;
+  const validImportCount = preview?.rows.filter(row => row.status === "new" && row.errors.length === 0 && !row.old).length ?? 0;
+  const rejectedImportCount = preview?.rows.filter(row => row.status === "invalid" || row.status === "conflict" || row.errors.length > 0).length ?? 0;
+  const importDirty = Boolean(file || preview?.kind === "import" || editingRow !== null || busy === "file" || busy === "preview" || busy === "correct" || busy === "apply" || uncertain);
+  const backupBusy = busy.startsWith("restore-") || busy.startsWith("backup-") || busy === "restore-preview";
+  const isBusy = Boolean(busy || pendingApply.current || uncertain || backupChildBusy);
+  const sectionDirty = Boolean(importDirty || preview?.kind === "restore" || backupBusy || backupChildDirty || isBusy);
+  const reportDirty = useCallback((dirty: boolean) => onDirtyChange?.(dirty), [onDirtyChange]);
+  const reportBusy = useCallback((busyState: boolean) => onBusyChange?.(busyState), [onBusyChange]);
+  useEffect(() => { reportDirty(sectionDirty); }, [sectionDirty, reportDirty]);
+  useEffect(() => { reportBusy(isBusy); }, [isBusy, reportBusy]);
+  useEffect(() => () => { onDirtyChange?.(false); onBusyChange?.(false); }, [onDirtyChange, onBusyChange]);
+  useTransferNavigationGuard(sectionDirty,isBusy,tr("مغادرة إدارة البيانات والتخلي عن العمل غير المكتمل؟","Leave data administration and discard unfinished work?"));
+  const selectSection = (next: "tables" | "backups") => {
+    if (next === activeSection) return;
+    if (isBusy) return;
+    if (sectionDirty && !window.confirm(tr("لديك تغييرات أو معاينة غير مكتملة. هل تريد الانتقال مع الاحتفاظ بها؟", "An unfinished file, review, or operation is open. Switch sections and keep it in progress?"))) return;
+    if (next === "backups") setBackupsMounted(true);
+    setActiveSection(next);
+  };
   const relationNames = (table: TransferTable) => [...new Set(table.relations.map(relation => {
     const target = schema?.tables.find(t => t.name === relation.table);
     return target ? language === "ar" ? target.labelAr : target.labelEn : relation.table;
@@ -527,17 +568,22 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
   return (
     <div className="transfer-page">
       {error && <div className="transfer-alert" role="alert"><AlertTriangle size={18} /><div><strong>{error.message}</strong><div className="transfer-alert__details" dir="ltr">{error.detail}</div></div><button type="button" className="btn btn-plain transfer-retry" aria-label={tr("إغلاق التنبيه", "Dismiss alert")} onClick={() => setError(null)}><X size={17} /></button></div>}
-      {notice && <div className="success" role="status"><Check size={16} />{notice}<button type="button" className="btn btn-plain transfer-retry" aria-label={tr("إغلاق الرسالة", "Dismiss message")} onClick={() => setNotice("")}><X size={16} /></button></div>}
+      {notice && <div className={noticeIsRejected ? "transfer-result-note transfer-result-note--rejected" : "success"} role="status">{noticeIsRejected ? <AlertTriangle size={16} /> : <Check size={16} />}{notice}<button type="button" className="btn btn-plain transfer-retry" aria-label={tr("إغلاق الرسالة", "Dismiss message")} onClick={() => setNotice("")}><X size={16} /></button></div>}
 
       <header className="transfer-hero">
         <div>
           <div className="eyebrow">{tr("إدارة البيانات • أدوات النظام", "DATA ADMINISTRATION • SYSTEM TOOLS")}</div>
           <h2>{tr("نقل قاعدة البيانات", "Database transfer")}</h2>
-          <p>{tr("صدّر البيانات المعتمدة أو استورد السجلات الجديدة فقط بعد المعاينة والتأكيد. السجلات الموجودة تُتجاوز دون عرضها أو تحديثها.", "Export approved data or import new records only after preview and confirmation. Existing records are skipped without being displayed or updated.")}</p>
+          <p>{tr("تصدير الجداول المعتمدة واستيراد سجلات جديدة بعد مراجعتها.", "Export approved tables and import new records after review.")}</p>
         </div>
         <div className="transfer-hero__icon" aria-hidden="true"><ArrowLeftRight size={25} /></div>
       </header>
 
+      <div className="transfer-admin-tabs" role="tablist" aria-label={tr("أدوات إدارة البيانات", "Data administration tools")}>
+        <button id="transfer-tab-tables" type="button" role="tab" aria-controls="transfer-panel-tables" aria-selected={activeSection === "tables"} className={activeSection === "tables" ? "active" : ""} data-transfer-section="tables" onClick={() => selectSection("tables")}><FileSpreadsheet size={16} />{tr("استيراد وتصدير الجداول", "Table import and export")}</button>
+        <button id="transfer-tab-backups" type="button" role="tab" aria-controls="transfer-panel-backups" aria-selected={activeSection === "backups"} className={activeSection === "backups" ? "active" : ""} data-transfer-section="backups" onClick={() => selectSection("backups")}><FileArchive size={16} />{tr("نسخ قاعدة البيانات", "Database backups")}</button>
+      </div>
+      <div id="transfer-panel-tables" role="tabpanel" aria-labelledby="transfer-tab-tables" hidden={activeSection !== "tables"} aria-hidden={activeSection !== "tables"}>
       {busy === "load" && !schema ? <div className="panel transfer-loading" aria-label={tr("جارٍ التحميل", "Loading")}><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /></div> : null}
       {schema && <>
         <div className="transfer-statusline">
@@ -556,16 +602,16 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
           <div className="transfer-fact"><span>{tr("الاحتفاظ بالنسخ", "Backup retention")}</span><strong>{numberLabel(schema.limits.retentionDays, language)} {tr("يوماً", "days")}</strong></div>
           <div className="transfer-fact"><span>{tr("نمط الاستيراد", "Import mode")}</span><strong>{tr("السجلات الصالحة فقط", "Valid records only")}</strong></div>
         </div>
-        <div className="transfer-footer-note"><ShieldCheck size={16} /><span>{tr("تُستورد السجلات الجديدة الصالحة فقط، وتُتجاوز الموجودة دون تحديث أو حذف. يمكنك تصحيح السجلات غير الصالحة داخل المعاينة أو استيراد الصالحة وتنزيل تقرير بالمستبعدة. الاسترجاع الكامل عملية مستقلة.", "Only valid new records are imported; existing records are skipped without updates or deletion. Correct invalid records in the preview, or import valid ones and download the rejection report. Full restore is separate.")}</span></div>
+        <div className="transfer-footer-note"><ShieldCheck size={16} /><span>{tr("تُضاف السجلات الجديدة الصالحة فقط؛ لا تُحدّث السجلات الموجودة ولا تُحذف. السجلات المرفوضة قابلة للتصحيح أو تنزيل التقرير.", "Only valid new records are added. Existing records are never updated or deleted; rejected records can be corrected or reported.")}</span></div>
         {lastImport && <div className="transfer-import-result" role="status">
           <strong>{tr("نتيجة الاستيراد", "Import result")}</strong>
-          <span>{tr("تم استيراد", "Imported")}: {numberLabel(lastImport.counts.inserted, language)} · {tr("لم يتم استيراد", "Not imported")}: {numberLabel(lastImport.counts.rejected ?? 0, language)}</span>
+          <span>{tr("الحالة", "Status")}: {operationStatus(lastImport.status)} · {tr("تم استيراد", "Inserted")}: {numberLabel(lastImport.counts.inserted, language)} · {tr("لم يتم استيراد", "Not imported")}: {numberLabel(lastImport.counts.rejected ?? 0, language)}</span>
           {!!lastImport.counts.rejected && <button type="button" className="btn btn-muted" disabled={busy !== ""} onClick={() => void downloadRejected(lastImport.id, true)}><Download size={15} />{tr("تقرير السجلات غير المستوردة", "Not-imported records report")}</button>}
         </div>}
 
         <section className="panel transfer-section">
           <div className="panel-head">
-            <div><div className="eyebrow">{tr("فهرس نقل البيانات", "DATA TRANSFER CATALOGUE")}</div><h3>{tr("الجداول المعتمدة", "Approved data tables")}</h3><p>{tr("يعرض الفهرس الجداول المتاحة وفق صلاحيات الاستيراد والتصدير، مع العلاقات المرتبطة بها.", "This catalogue lists tables available under import and export permissions, with their relationships.")}</p></div>
+            <div><h3>{tr("الجداول المعتمدة", "Approved data tables")}</h3></div>
             <span className="tag">{numberLabel(schema.tables.filter((table) => table.approved).length, language)} {tr("معتمد", "approved")}</span>
           </div>
           <div className="transfer-groups">
@@ -594,7 +640,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
                       data-transfer-import={table.name}
                       aria-label={tr(`استيراد ${language === "ar" ? table.labelAr : table.labelEn}`, `Import ${language === "ar" ? table.labelAr : table.labelEn}`)}
                       title={tr(`استيراد ${language === "ar" ? table.labelAr : table.labelEn}`, `Import ${language === "ar" ? table.labelAr : table.labelEn}`)}
-                      disabled={!schema.ready || !table.approved || !table.importable || busy !== "" || Boolean(file && importTargetName) || Boolean(preview) || Boolean(pendingApply.current)}
+                      disabled={!schema.ready || !table.approved || !table.importable || busy !== "" || Boolean(file && importTargetName) || Boolean(preview) || backupRestoreActive || Boolean(pendingApply.current)}
                       onClick={(event) => openImportChooser(table, event.currentTarget)}
                     ><Upload size={12} />{table.importable ? tr("استيراد", "Import") : tr("تصدير فقط", "Export only")}</button>
                     <span className="transfer-chip transfer-chip--muted">{numberLabel(table.columns.length, language)} {tr("عمود", "columns")}</span>
@@ -605,8 +651,6 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
             </details>)}
           </div>
         </section>
-
-        <DatabaseBackupsPanel language={language} />
 
         <input
           ref={fileInputRef}
@@ -694,17 +738,23 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
           </div>
         </section>}
 
-        {preview && <section className="panel transfer-section" aria-live="polite">
+        <div ref={tablePreviewTarget} />
+        {preview && (preview.kind === "restore" ? restorePreviewTarget.current : tablePreviewTarget.current) && createPortal(<section className="panel transfer-section" aria-live="polite">
           <div className="panel-head"><div><div className="eyebrow">{preview.kind === "restore" ? tr("معاينة الاستعادة", "RESTORE PREVIEW") : tr("قبل التطبيق", "REVIEW BEFORE APPLY")}</div><h3>{tr("مراجعة الصفوف والتغييرات", "Review rows and changes")}</h3><p>{tr("انتهاء المعاينة:", "Preview expires:")} {dateLabel(preview.expiresAt, language)} · <code className="mono">{preview.id}</code></p></div><button type="button" className="btn btn-muted" onClick={() => { if (pendingApply.current) return; setPreview(null); setApprovals({}); setConfirmAdminGrants(false); }} disabled={busy !== "" || Boolean(pendingApply.current)}><X size={15} />{tr("إغلاق", "Close")}</button></div>
           {(() => { const c = counts(preview.rows); return <div className="transfer-preview-summary">
-            <strong>{numberLabel(preview.rows.length, language)} {tr("صف", "rows")}</strong>
+            {preview.kind === "restore" && <strong>{numberLabel(preview.rows.length, language)} {tr("صف", "rows")}</strong>}
             <span className="transfer-status transfer-status--new" data-transfer-valid-count>{preview.kind === "import" ? tr("سجلات صحيحة جاهزة للاستيراد", "Valid records ready to import") : tr("جديد", "New")} · {numberLabel(preview.kind === "import" ? validImportCount : c.new, language)}</span>
             {preview.kind === "restore" && <span className="transfer-status transfer-status--existing">{tr("موجود", "Existing")} · {numberLabel(c.existing, language)}</span>}
             <span className="transfer-status transfer-status--conflict">{tr("تعارض", "Conflict")} · {numberLabel(c.conflict, language)}</span>
             <span className="transfer-status transfer-status--invalid">{tr("غير صالح", "Invalid")} · {numberLabel(c.invalid, language)}</span>
             {preview.kind === "restore" && <span className="transfer-chip transfer-chip--muted">{tr("إدراجات محتفظ بها", "Retained inserts")}: {numberLabel(preview.retainedInserts || 0, language)}</span>}
           </div>; })()}
-          {(preview.rows.some((row) => row.status === "invalid" || row.status === "conflict")) && <div className="transfer-callout" style={{ margin: 12 }}><AlertTriangle size={16} /><span>{preview.kind === "import"
+          {preview.kind === "import" && <div className={`transfer-import-plan${validImportCount === 0 ? " is-blocked" : ""}`} data-transfer-import-plan>
+            <div><strong>{tr("قبل التأكيد", "Before confirmation")}</strong><span>{tr("سيُستورد", "Will import")} <b data-transfer-expected-import>{numberLabel(validImportCount, language)}</b> · {tr("سيُستثنى", "Will exclude")} <b data-transfer-expected-excluded>{numberLabel(rejectedImportCount, language)}</b></span></div>
+            {validImportCount === 0 && <p role="alert">{tr("لا توجد سجلات صالحة للاستيراد. صحّح السجلات أو اختر ملفاً آخر؛ لم يُرسل أي طلب تطبيق.", "There are no valid records to import. Correct the rejected records or choose another file; no apply request was sent.")}</p>}
+            {rejectedImportCount > 0 && validImportCount > 0 && <strong className="transfer-import-plan__action">{tr("استثناء غير الصالح واستيراد الصالح", "Exclude invalid records and import valid records")}</strong>}
+          </div>}
+          {(preview.kind === "import" ? rejectedImportCount > 0 : preview.rows.some((row) => row.status === "invalid" || row.status === "conflict")) && <div className="transfer-callout" style={{ margin: 12 }}><AlertTriangle size={16} /><span>{preview.kind === "import"
             ? tr("ستُستبعد السجلات غير الصالحة والمتعارضة، ولن تمنع استيراد السجلات الصالحة. يمكنك تصحيحها قبل الاستيراد أو تنزيل تقرير بها.", "Invalid and conflicting records are excluded without blocking valid records. Correct them before importing or download their report.")
             : tr("يوجد تعارض أو صف غير صالح؛ يمنع التطبيق بالكامل حتى إنشاء معاينة سليمة.", "A conflict or invalid row blocks the entire apply until a clean preview is created.")}</span>
             {preview.kind === "import" && <button type="button" className="btn btn-muted" disabled={busy !== "" || editingRow !== null} onClick={() => void downloadRejected(preview.id, false)}><Download size={15} />{tr("تنزيل التقرير", "Download report")}</button>}
@@ -712,7 +762,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
           <div className="transfer-preview-list">
             {previewRows.map((row) => {
               const selected = approvals[row.index] || [];
-              const isBlocked = row.status === "invalid" || row.status === "conflict";
+              const isBlocked = row.status === "invalid" || row.status === "conflict" || row.errors.length > 0;
               const rowChanges = row.status === "new" ? Object.entries(row.values).map(([column, value]) => ({ column, old: null, new: value })) : row.changes;
               return <article key={`${row.table}-${row.index}`} className="transfer-preview-row">
                 <div className="transfer-preview-row__head">
@@ -722,7 +772,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
                 </div>
                 {rowChanges.length > 0 && <div className="transfer-diffs">
                   {rowChanges.map((diff) => <div className="transfer-diff" key={diff.column}>
-                    {preview.kind === "restore" && row.status === "existing" && !isBlocked ? <label className="transfer-row-approval"><input type="checkbox" checked={selected.includes(diff.column)} onChange={(event) => toggleApproval(row, diff.column, event.target.checked)} />{tr("تطبيق", "Apply")}</label> : <strong>{language === "ar" ? targetTable?.columns.find((column) => column.name === diff.column)?.labelAr || diff.column : targetTable?.columns.find((column) => column.name === diff.column)?.labelEn || diff.column}</strong>}
+                    {preview.kind === "restore" && row.status === "existing" && !isBlocked ? <label className="transfer-row-approval"><input type="checkbox" checked={selected.includes(diff.column)} disabled={busy !== "" || Boolean(pendingApply.current)} onChange={(event) => toggleApproval(row, diff.column, event.target.checked)} />{tr("تطبيق", "Apply")}</label> : <strong>{language === "ar" ? targetTable?.columns.find((column) => column.name === diff.column)?.labelAr || diff.column : targetTable?.columns.find((column) => column.name === diff.column)?.labelEn || diff.column}</strong>}
                     <code>{diff.column}</code>
                     <div className="transfer-diff__value">{diff.old === null ? tr("— لا قيمة سابقة —", "— no previous value —") : diff.old}</div>
                     <div className="transfer-diff__value transfer-diff__value--new">{diff.new === null ? tr("NULL", "NULL") : diff.new}</div>
@@ -730,7 +780,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
                 </div>}
                 {row.errors.length > 0 && <ul className="transfer-row-errors">{row.errors.map((item, index) => {
                   const message = knownErrorMessage(item.message, tr);
-                  return <li key={`${item.column}-${index}`}><code>{item.column}</code>: {message || tr("تعذر التحقق من هذه القيمة", "This value could not be validated")} <details><summary>{tr("تفاصيل فنية", "Technical details")}</summary><code dir="ltr">{item.message || "ROW_VALIDATION_ERROR"}</code></details></li>;
+                  return <li key={`${item.column}-${index}`}>{item.column && <><code>{item.column}</code>: </>}{message || tr("تعذر التحقق من هذه القيمة", "This value could not be validated")} <details><summary>{tr("تفاصيل فنية", "Technical details")}</summary><code dir="ltr">{item.message || "ROW_VALIDATION_ERROR"}</code></details></li>;
                 })}</ul>}
                 {preview.kind === "import" && isBlocked && schema?.tables.some(table => table.name === row.table) && <>
                   {editingRow === row.index
@@ -742,7 +792,7 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
             {preview.rows.length === 0 && <div className="transfer-empty"><strong>{preview.kind === "import" ? tr("لا توجد سجلات جديدة للاستيراد", "No new records to import") : tr("لا توجد صفوف للمعاينة", "No rows to preview")}</strong>{preview.kind === "import" ? tr("جميع السجلات موجودة بالفعل؛ تم تجاوزها دون أي تعديل.", "All records already exist and were skipped without changes.") : tr("لم يتضمن الملف صفوفاً قابلة للعرض.", "The file contained no rows to display.")}</div>}
             {preview.kind === "import" && preview.rows.length > 0 && previewRows.length === 0 && <div className="transfer-empty"><strong>{tr("لا توجد سجلات تحتاج إلى تصحيح", "No records need correction")}</strong>{tr("السجلات الصحيحة محسوبة في الإجمالي أعلاه، وستُستورد بعد التأكيد.", "Valid records are counted above and will be imported after confirmation.")}</div>}
           </div>
-          {preview.rows.some((row) => row.status === "new") && <label className="check-row" style={{ margin: "0 14px 12px" }}>
+          {(preview.kind === "import" ? validImportCount > 0 : preview.rows.some((row) => row.status === "new")) && <label className="check-row" style={{ margin: "0 14px 12px" }}>
             <input type="checkbox" disabled={busy==="apply"||uncertain} checked={confirmNew} onChange={(event) => setConfirmNew(event.target.checked)} />
             <strong>{tr("أوافق صراحةً على إدراج جميع الصفوف الجديدة في هذه المعاينة", "I explicitly approve inserting all new rows in this preview")}</strong>
           </label>}
@@ -752,12 +802,12 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
           </label>}
           <div className="transfer-section-body transfer-inline">
             {uncertain&&<p role="alert">{tr("تعذر تأكيد النتيجة. إعادة المحاولة ترسل نفس العملية دون تكرارها.", "Result not confirmed. Retry sends the exact same operation without duplication.")}</p>}
-            <button type="button" className="btn btn-primary" data-transfer-apply="true" onClick={() => void applyPreview()} disabled={busy !== "" || editingRow !== null || (preview.kind === "restore" && preview.rows.some((row) => row.status === "invalid" || row.status === "conflict")) || (preview.rows.some((row) => row.status === "new") && !confirmNew) || (preview.requiresAdminConfirmation && !confirmAdminGrants) || (!preview.rows.some((row) => row.status === "new") && !preview.rows.some((row) => (approvals[row.index]?.length || 0) > 0))}>
-              <CheckCircle2 size={16} />{busy === "apply" ? tr("جارٍ التطبيق…", "Applying…") : preview.kind === "import" ? tr("استيراد السجلات الجديدة", "Import new records") : tr("تطبيق الموافقات المحددة", "Apply selected approvals")}
+            <button type="button" className="btn btn-primary" data-transfer-apply="true" onClick={() => void applyPreview()} disabled={busy !== "" || editingRow !== null || (preview.kind === "import" && validImportCount === 0) || (preview.kind === "restore" && preview.rows.some((row) => row.status === "invalid" || row.status === "conflict")) || ((preview.kind === "import" ? validImportCount > 0 : preview.rows.some((row) => row.status === "new")) && !confirmNew) || (preview.requiresAdminConfirmation && !confirmAdminGrants) || (!preview.rows.some((row) => row.status === "new") && !preview.rows.some((row) => (approvals[row.index]?.length || 0) > 0))}>
+              <CheckCircle2 size={16} />{busy === "apply" ? tr("جارٍ التطبيق…", "Applying…") : preview.kind === "import" && rejectedImportCount > 0 ? tr("استثناء غير الصالح واستيراد الصالح", "Exclude invalid records and import valid records") : preview.kind === "import" ? tr("استيراد السجلات الصالحة", "Import valid records") : tr("تطبيق الموافقات المحددة", "Apply selected approvals")}
             </button>
             <span className="muted-text">{preview.kind === "import" ? tr("تُضاف السجلات الجديدة فقط. السجلات الموجودة لا تُعرض ولا تُحدّث.", "Only new records are added. Existing records are neither displayed nor updated.") : tr("سيتم تطبيق التغييرات المحددة فقط. لا تتضمن الاستعادة حذف الإدراجات اللاحقة.", "Only selected changes are applied. Restore never deletes later inserts.")}</span>
           </div>
-        </section>}
+        </section>, (preview.kind === "restore" ? restorePreviewTarget.current : tablePreviewTarget.current)!)}
 
         <section className="panel transfer-section">
           <div className="panel-head"><div><div className="eyebrow">{tr("سجل العمليات المحمي", "PROTECTED OPERATION LOG")}</div><h3>{tr("العمليات والنسخ الاحتياطية", "Operations and backups")}</h3><p>{tr("التنزيل محمي ويتاح وفق مدة الاحتفاظ المعروضة أعلاه.", "Downloads are protected and available within the retention period shown above.")}</p></div><Clock3 size={20} color="var(--teal)" /></div>
@@ -769,19 +819,36 @@ export default function DataTransferAdmin({ refreshToken = 0 }: Props) {
                   {operation.counts.updated !== undefined && <span>{tr("محدّث", "Updated")} {numberLabel(operation.counts.updated, language)}</span>}
                   {operation.counts.rows !== undefined && <span>{tr("صف", "Rows")} {numberLabel(operation.counts.rows, language)}</span>}
                   {!!operation.counts.rejected && <span>{tr("لم يتم استيراد", "Not imported")} {numberLabel(operation.counts.rejected, language)}</span>}
-                  {operation.backup && <span className="transfer-chip"><FileArchive size={12} />{tr("نسخة احتياطية", "Backup")}</span>}
                 </div>
               </div>
               <div className="transfer-toolbar">
                 <button type="button" className="btn btn-muted" onClick={async () => { setBusy(`report-${operation.id}`); setError(null); try { await downloadResponse(`/api/data-transfer/operations/${encodeURIComponent(operation.id)}`, `operation-${operation.id}.json`); } catch (e) { setError(localError(e, tr)); } finally { setBusy(""); } }} disabled={busy !== ""}><FileText size={15} />{tr("تنزيل التقرير", "Download report")}</button>
-                {!!operation.counts.rejected && operation.backup && <button type="button" className="btn btn-muted" disabled={busy !== ""} onClick={() => void downloadRejected(operation.id, true)}><Download size={15} />{tr("تقرير السجلات غير المستوردة", "Not-imported records report")}</button>}
-                {operation.backup && <button type="button" className="btn btn-muted" onClick={async () => { setBusy(`backup-${operation.id}`); setError(null); try { await downloadResponse(`/api/data-transfer/backups/${encodeURIComponent(operation.id)}`, `backup-${operation.id}.json`); } catch (e) { setError(localError(e, tr)); } finally { setBusy(""); } }} disabled={busy !== ""}><Download size={15} />{tr("تنزيل النسخة", "Download backup")}</button>}
-                 {operation.backup && <button type="button" className="btn btn-danger" onClick={() => void previewRestore(operation)} disabled={busy !== "" || Boolean(pendingApply.current)}><RotateCcw size={15} />{busy === `restore-${operation.id}` ? tr("جارٍ تجهيز الاستعادة…", "Preparing restore…") : tr("معاينة الاستعادة", "Preview restore")}</button>}
+                {!!operation.counts.rejected && <button type="button" className="btn btn-muted" disabled={busy !== ""} onClick={() => void downloadRejected(operation.id, true)}><Download size={15} />{tr("تقرير السجلات غير المستوردة", "Not-imported records report")}</button>}
               </div>
             </article>)}
           </div> : <div className="transfer-empty"><strong>{tr("لا توجد عمليات مسجلة", "No recorded operations")}</strong>{tr("ستظهر عمليات النقل والنسخ الاحتياطية هنا بعد استخدامها.", "Transfer operations and backups will appear here when available.")}</div>}
         </section>
       </>}
+      </div>
+      <div id="transfer-panel-backups" role="tabpanel" aria-labelledby="transfer-tab-backups" hidden={activeSection !== "backups"} aria-hidden={activeSection !== "backups"}>
+        {backupsMounted && <>
+          <div ref={restorePreviewTarget} />
+          <DatabaseBackupsPanel language={language} lockRestore={importDirty || Boolean(preview)} onBusyChange={setBackupChildBusy} onDirtyChange={setBackupChildDirty} onRestoreStateChange={setBackupRestoreActive} />
+          <section className="panel transfer-section">
+            <div className="panel-head"><div><div className="eyebrow">{tr("نسخ العمليات", "OPERATION BACKUPS")}</div><h3>{tr("نسخ عمليات النقل", "Transfer operation backups")}</h3><p>{tr("تُراجع الاستعادة هنا قبل تطبيق التغييرات المحددة.", "Review a restore here before applying selected changes.")}</p></div><Clock3 size={20} color="var(--teal)" /></div>
+            {importDirty && <div className="transfer-callout"><AlertTriangle size={16} /><span>{tr("أكمل مراجعة استيراد الجداول قبل بدء استعادة نسخة.", "Finish the table import review before starting a restore.")}</span></div>}
+            {operations.filter(operation => operation.backup).length ? <div className="transfer-operations">
+              {operations.filter(operation => operation.backup).map(operation => <article className="transfer-operation" key={operation.id} data-transfer-backup-operation={operation.id}>
+                <div className="transfer-operation-main"><strong>{operationKind(operation.kind)} · <code className="mono">{operation.id}</code></strong><div className="transfer-operation-meta"><span>{dateLabel(operation.createdAt, language)}</span><span className="tag neutral">{operationStatus(operation.status)}</span>{operation.counts.rows !== undefined && <span>{tr("صف", "Rows")} {numberLabel(operation.counts.rows, language)}</span>}</div></div>
+                <div className="transfer-toolbar">
+                  <button type="button" className="btn btn-muted" onClick={async () => { setBusy(`backup-${operation.id}`); setError(null); try { await downloadResponse(`/api/data-transfer/backups/${encodeURIComponent(operation.id)}`, `backup-${operation.id}.json`); } catch (e) { setError(localError(e, tr)); } finally { setBusy(""); } }} disabled={busy !== ""}><Download size={15} />{tr("تنزيل النسخة", "Download backup")}</button>
+                  <button type="button" className="btn btn-danger" onClick={() => { setActiveSection("backups"); void previewRestore(operation); }} disabled={busy !== "" || importDirty || Boolean(preview) || backupRestoreActive || Boolean(pendingApply.current)}><RotateCcw size={15} />{busy === `restore-${operation.id}` ? tr("جارٍ تجهيز الاستعادة…", "Preparing restore…") : tr("معاينة الاستعادة", "Preview restore")}</button>
+                </div>
+              </article>)}
+            </div> : <div className="transfer-empty"><strong>{tr("لا توجد نسخ لعمليات النقل", "No transfer backups")}</strong>{tr("ستظهر النسخ بعد تنفيذ عمليات النقل.", "Operation backups will appear after a transfer is completed.")}</div>}
+          </section>
+        </>}
+      </div>
     </div>
   );
 }

@@ -804,16 +804,25 @@ function Admin({ user }: { user: Row }) {
   const tab = visibleTabs.some(([key])=>key===requestedTab) ? requestedTab : visibleTabs[0]?.[0] || "users";
   const [refreshToken, setRefreshToken] = useState(0);
   const [salaryDirty, setSalaryDirty] = useState(false);
+  const [dataTransferDirty, setDataTransferDirty] = useState(false);
+  const [dataTransferBusy, setDataTransferBusy] = useState(false);
   const selectTab = (next: typeof requestedTab) => {
     if (next === tab) return;
+    if (tab === "data-transfer" && dataTransferBusy) return;
+    if (tab === "data-transfer" && dataTransferDirty && !window.confirm(i18n.language === "en" ? "Leave data administration and discard its unfinished work?" : "مغادرة إدارة البيانات والتخلي عن العمل غير المكتمل؟")) return;
     if (salaryDirty && !window.confirm(i18n.language === "en" ? "Discard unsaved salary changes?" : "تجاهل تغييرات الرواتب غير المحفوظة؟")) return;
     setTab(next);
   };
+  const refreshAdmin = () => {
+    if (tab === "data-transfer" && dataTransferBusy) return;
+    if (tab === "data-transfer" && dataTransferDirty && !window.confirm(i18n.language === "en" ? "Refresh and discard unfinished data-administration work?" : "تحديث الصفحة والتخلي عن العمل غير المكتمل في إدارة البيانات؟")) return;
+    setRefreshToken((token) => token + 1);
+  };
   if (!visibleTabs.length) return <div role="alert">{translate("لا تملك صلاحية تنفيذ هذا الإجراء")}</div>;
   // Each tab starts with page 0 and an empty search; EntityPage clears categoryId outside items.
-  return <><PageHero kicker="مركز الإدارة · صلاحياتك مفعلة" title={translate("الإدارة")} description="إدارة الهوية والأصول والتعريفات من مساحة واحدة منظمة." onRefresh={() => setRefreshToken((token) => token + 1)} actions={<span className="tag"><Shield size={16} /> ADMIN / CORE</span>} /><div className="admin-tabs" role="tablist">{visibleTabs.map(([key, label, Icon]) => <button id={`admin-tab-${key}`} aria-controls={`admin-panel-${key}`} role="tab" aria-selected={tab === key} key={key} className={tab === key ? "active" : ""} onClick={() => selectTab(key)}><Icon size={17} />{key === "salaries" ? i18n.language === "en" ? "Employee salaries" : "الرواتب" : translate(label)}</button>)}</div><div id={`admin-panel-${tab}`} role="tabpanel" aria-labelledby={`admin-tab-${tab}`} style={{ marginTop: 24 }}>
+  return <><PageHero kicker="مركز الإدارة · صلاحياتك مفعلة" title={translate("الإدارة")} description="إدارة الهوية والأصول والتعريفات من مساحة واحدة منظمة." onRefresh={refreshAdmin} actions={<span className="tag"><Shield size={16} /> ADMIN / CORE</span>} /><div className="admin-tabs" role="tablist">{visibleTabs.map(([key, label, Icon]) => <button id={`admin-tab-${key}`} aria-controls={`admin-panel-${key}`} role="tab" aria-selected={tab === key} key={key} className={tab === key ? "active" : ""} onClick={() => selectTab(key)}><Icon size={17} />{key === "salaries" ? i18n.language === "en" ? "Employee salaries" : "الرواتب" : translate(label)}</button>)}</div><div id={`admin-panel-${tab}`} role="tabpanel" aria-labelledby={`admin-tab-${tab}`} style={{ marginTop: 24 }}>
     <DeferredContent key={tab}>
-      {tab === "users" ? <UsersAdmin user={user} refreshToken={refreshToken} /> : tab === "salaries" ? <UserSalaries canManage={can(user, ["manage_payroll", "admin"])} refreshToken={refreshToken} onDirtyChange={setSalaryDirty} /> : tab === "roles" ? <RolesAdmin user={user} refreshToken={refreshToken} writable={can(user, configs.roles.write)} deletable={can(user, configs.roles.del || ["admin"])} /> : tab === "settings" ? <SettingsAdmin refreshToken={refreshToken} /> : tab === "api-integrations" ? <ApiIntegrationsAdmin user={user} refreshToken={refreshToken} /> : tab === "data-transfer" ? <DataTransferAdmin refreshToken={refreshToken} /> : <EntityPage key={tab} kind={tab} user={user} refreshToken={refreshToken} showHero={false} />}
+      {tab === "users" ? <UsersAdmin user={user} refreshToken={refreshToken} /> : tab === "salaries" ? <UserSalaries canManage={can(user, ["manage_payroll", "admin"])} refreshToken={refreshToken} onDirtyChange={setSalaryDirty} /> : tab === "roles" ? <RolesAdmin user={user} refreshToken={refreshToken} writable={can(user, configs.roles.write)} deletable={can(user, configs.roles.del || ["admin"])} /> : tab === "settings" ? <SettingsAdmin refreshToken={refreshToken} /> : tab === "api-integrations" ? <ApiIntegrationsAdmin user={user} refreshToken={refreshToken} /> : tab === "data-transfer" ? <DataTransferAdmin refreshToken={refreshToken} onDirtyChange={setDataTransferDirty} onBusyChange={setDataTransferBusy} /> : <EntityPage key={tab} kind={tab} user={user} refreshToken={refreshToken} showHero={false} />}
     </DeferredContent>
   </div></>;
 }

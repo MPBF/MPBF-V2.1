@@ -11,7 +11,7 @@ const WebSocket = require("ws");
 
 (async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "transfer-catalogue-"));
-  let chrome, server, ws, session, chooser = null, assertions = 0, failExport = false, uncertain = false, commits = 0, previewCase = "new";
+  let chrome, server, ws, session, chooser = null, assertions = 0, failExport = false, uncertain = false, commits = 0, previewCase = "new", confirmAccept=true;
   const requests = [], exceptions = [];
   const id = "00000000-0000-4000-8000-000000000001";
   const check = (name, value) => { assert.ok(value, name); assertions++; console.log(`PASS ${name}`); };
@@ -24,7 +24,12 @@ const WebSocket = require("ws");
   try {
     await build({stdin:{contents:`import React from "react";import{createRoot}from"react-dom/client";import i18n from "i18next";import{initReactI18next}from"react-i18next";import Panel from "./client/src/pages/admin/DataTransferAdmin";import "./client/src/index.css";window.analytics=[];window.umami={track:(name,data)=>window.analytics.push({name,data})};const lang=new URL(location.href).searchParams.get("lang")||"ar";i18n.use(initReactI18next).init({lng:lang,resources:{ar:{translation:{}},en:{translation:{}}},initImmediate:false});document.documentElement.dir=lang==="ar"?"rtl":"ltr";createRoot(document.getElementById("root")).render(<main style={{padding:16,maxWidth:1200,margin:"auto"}}><Panel/></main>);`,resolveDir:process.cwd(),loader:"tsx"},
       bundle:true,jsx:"automatic",external:["/fonts/*"],outfile:path.join(temp,"entry.js"),logLevel:"silent",define:{"process.env.NODE_ENV":'"development"'}});
+    // Match Vite's theme-token injection; esbuild alone does not run PostCSS.
+    const cssPath=path.join(temp,"entry.css");
+    await fs.writeFile(cssPath,(await fs.readFile("client/src/styles/theme-tokens.css","utf8"))+"\n"+
+      (await fs.readFile("client/src/styles/accessibility.css","utf8"))+"\n"+(await fs.readFile(cssPath,"utf8")));
     await fs.writeFile(path.join(temp,"selected.csv"),"id,name\n100,Fixture\n");
+    await fs.writeFile(path.join(temp,"synthetic.mpbfbak"),"Not a real backup; state-retention test only");
     server=http.createServer(async(req,res)=>{
       const url=new URL(req.url,"http://fixture");
       if(url.pathname.startsWith("/api/")){
@@ -49,18 +54,22 @@ const WebSocket = require("ws");
             {index:2,table:"customers",status:"new",values:{id:"102",...body.values},old:null,changes:[],errors:[]},
           ]}));
         }
+        if(url.pathname.endsWith("/operations"))return res.end(JSON.stringify([{id,kind:"import",status:"completed",counts:{inserted:1},createdAt:"2026-12-01T00:00:00Z",backup:true}]));
+        if(url.pathname.endsWith("/restore-preview"))return res.end(JSON.stringify({id,version:"fixture",expiresAt:"2099-01-01T00:00:00Z",kind:"restore",rows:[]}));
         if(url.pathname.endsWith("/preview")){
           const row={index:0,table:body.mappings[0].table,status:"new",values:{id:"100",name:"Fixture"},old:null,changes:[],errors:[]};
-          const rows=previewCase==="existing"?[]:previewCase==="invalid"?[row,{...row,index:2,status:"invalid",values:{id:"102"},sourceValues:{id:"102",name:"",...(row.table==="customers"?{sales_rep_id:"999"}:{})},errors:[{column:"name",message:"Required field missing for new row"}]}]:[row];
+          const invalid={...row,index:2,status:"invalid",values:{id:"102"},sourceValues:{id:"102",name:"",...(row.table==="customers"?{sales_rep_id:"999"}:{})},errors:[{column:"name",message:"Required field missing for new row"}]};
+          const rows=previewCase==="existing"?[]:previewCase==="invalid"?[row,invalid]:previewCase==="zero-valid"?[invalid]:[row];
           return res.end(JSON.stringify({id,version:"fixture",expiresAt:"2099-01-01T00:00:00Z",kind:"import",importMode:"new-only",rows}));
         }
         if(url.pathname.endsWith("/apply")){
           if(!commits)commits++;
           if(uncertain){uncertain=false;res.writeHead(503);return res.end('{"message":"HTTP_503"}');}
-          return res.end(JSON.stringify({id,status:"completed",counts:{inserted:1,updated:0,...(previewCase==="invalid"?{rejected:1}:{})}}));
+          return res.end(JSON.stringify({id,status:previewCase==="all-rejected"?"rejected":"completed",counts:{inserted:previewCase==="all-rejected"?0:1,updated:0,...(["invalid","all-rejected"].includes(previewCase)?{rejected:1}:{})}}));
         }
         return res.end("[]");
       }
+      if(url.pathname.startsWith("/fonts/")){try{res.setHeader("Content-Type","font/woff2");return res.end(await fs.readFile(path.join("public/fonts",path.basename(url.pathname))));}catch{res.writeHead(404);return res.end();}}
       if(["/entry.js","/entry.css"].includes(url.pathname)){res.setHeader("Content-Type",url.pathname.endsWith(".js")?"text/javascript":"text/css");return res.end(await fs.readFile(path.join(temp,url.pathname.slice(1))));}
       res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/entry.css"></head><body><div id="root"></div><script src="/entry.js"></script></body></html>');
     });
@@ -69,10 +78,11 @@ const WebSocket = require("ws");
     const debug=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error("Chrome startup timeout")),12000);chrome.stderr.on("data",data=>{const match=data.toString().match(/DevTools listening on (ws:\/\/\S+)/);if(match){clearTimeout(timer);resolve(match[1]);}});});
     ws=new WebSocket(debug);await once(ws,"open");
     let counter=0;const pending=new Map();
-    ws.on("message",raw=>{const msg=JSON.parse(raw.toString());if(msg.id&&pending.has(msg.id)){const p=pending.get(msg.id);pending.delete(msg.id);msg.error?p.reject(Error(msg.error.message)):p.resolve(msg.result);}if(msg.method==="Page.fileChooserOpened")chooser=msg.params;if(msg.method==="Runtime.exceptionThrown")exceptions.push(msg.params.exceptionDetails.text);});
+    ws.on("message",raw=>{const msg=JSON.parse(raw.toString());if(msg.id&&pending.has(msg.id)){const p=pending.get(msg.id);pending.delete(msg.id);msg.error?p.reject(Error(msg.error.message)):p.resolve(msg.result);}if(msg.method==="Page.fileChooserOpened")chooser=msg.params;if(msg.method==="Page.javascriptDialogOpening")void send("Page.handleJavaScriptDialog",{accept:confirmAccept});if(msg.method==="Runtime.exceptionThrown")exceptions.push(msg.params.exceptionDetails.text);});
     const send=(method,params={},attached=true)=>new Promise((resolve,reject)=>{const cid=++counter;pending.set(cid,{resolve,reject});ws.send(JSON.stringify({id:cid,method,params,...(attached&&session?{sessionId:session}:{})}));});
     const target=await send("Target.createTarget",{url:"about:blank"},false);
     session=(await send("Target.attachToTarget",{targetId:target.targetId,flatten:true},false)).sessionId;
+    await send("Page.bringToFront");
     await send("Runtime.enable");await send("Page.enable");await send("Page.setInterceptFileChooserDialog",{enabled:true});
     await send("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:temp},false);
     const evaluate=async expression=>{const r=await send("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true,userGesture:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.text);return r.result.value;};
@@ -82,11 +92,24 @@ const WebSocket = require("ws");
       requests.length=0;commits=0;
       await send("Page.navigate",{url:`http://127.0.0.1:${server.address().port}/?lang=${lang}`});
       await wait("document.querySelectorAll('[data-transfer-export]').length===9");
+      await wait("!document.querySelector('[data-transfer-export=customers]').disabled");
+      await evaluate("history.pushState(null,'',location.href+'&history=fixture')");
+      check(`${lang} navigation fixture creates a same-document history entry`,await evaluate("location.search.includes('history=fixture')"));
       check(`${lang} catalogue groups start collapsed`,await evaluate("[...document.querySelectorAll('details.transfer-group')].every(group=>!group.open)"));
       await evaluate("document.querySelectorAll('.transfer-group summary').forEach(summary=>summary.click())");
       check(`${lang} obsolete update-policy copy removed`,await evaluate("!document.body.textContent.includes('إضافة ومعاينة وتحديث بموافقة؛ لا حذف. الحقول المحسوبة والأسرار محمية.')"));
       check(`${lang} other data tables group is last`,await evaluate("document.querySelector('.transfer-group:last-child [data-transfer-export=customers]')!==null"));
-      check(`${lang} catalogue appears before backups`,await evaluate("Boolean(document.querySelector('.transfer-groups').compareDocumentPosition(document.querySelector('.db-backups-panel')) & Node.DOCUMENT_POSITION_FOLLOWING)"));
+      check(`${lang} tables and backups are separate lazy-mounted panels`,await evaluate("!document.querySelector('#transfer-panel-tables').hidden&&document.querySelector('#transfer-panel-backups').hidden&&!document.querySelector('.db-backups-panel')"));
+      await evaluate("document.querySelector('#transfer-tab-tables').focus()");
+      await send("Input.dispatchKeyEvent",{type:"keyDown",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
+      await send("Input.dispatchKeyEvent",{type:"keyUp",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
+      check(`${lang} backup tab is keyboard reachable with visible focus`,await evaluate("document.activeElement.id==='transfer-tab-backups'&&getComputedStyle(document.activeElement).outlineStyle!=='none'"));
+      await send("Input.dispatchKeyEvent",{type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13,text:"\r",unmodifiedText:"\r"});
+      await send("Input.dispatchKeyEvent",{type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+      await wait("document.querySelector('#transfer-tab-backups').getAttribute('aria-selected')==='true'");
+      check(`${lang} keyboard tab activation updates its associated panel`,await evaluate("!document.querySelector('#transfer-panel-backups').hidden&&document.querySelector('#transfer-panel-tables').hidden"));
+      await click("#transfer-tab-tables");
+      check(`${lang} table history has no backup or restore controls`,await evaluate("!document.querySelector('#transfer-panel-tables [data-transfer-backup-operation]')"));
       check(`${lang} controlled transfer section removed`,await evaluate("!document.body.textContent.includes('نقل مضبوط')&&!document.body.textContent.includes('CONTROLLED TRANSFER')"));
       check(`${lang} import capability stays enforced`,await evaluate("document.querySelector('[data-transfer-import=readonly_table]').disabled"));
       await click('[data-transfer-export="users"]');
@@ -114,6 +137,21 @@ const WebSocket = require("ws");
       await setNameMapping("name");
       await wait("document.querySelectorAll('.transfer-null-option').length===1");
       check(`${lang} remapping does not silently restore consent to clear`,await evaluate("!document.querySelector('.transfer-null-option input').checked"));
+      confirmAccept=false;await click("#transfer-tab-backups");
+      check(`${lang} declining section warning retains the import`,await evaluate("!document.querySelector('#transfer-panel-tables').hidden&&!!document.querySelector('.transfer-import-workflow')"));
+      if(await evaluate("Boolean(window.navigation)")){
+        await evaluate("window.guardURL=location.href;try{history.pushState(null,'',location.href+'&leave=attempt')}catch{}");
+        check(`${lang} SPA navigation cannot discard work after cancellation`,await evaluate("location.href===window.guardURL&&!!document.querySelector('.transfer-import-workflow')"));
+        await evaluate("window.guardBackSeen=false;navigation.addEventListener('navigate',()=>{window.guardBackSeen=true},{once:true});history.back()");
+        await wait("window.guardBackSeen");
+        check(`${lang} browser back cancellation retains file and route`,await evaluate("location.href===window.guardURL&&!!document.querySelector('.transfer-import-workflow')"));
+      }
+      confirmAccept=true;await click("#transfer-tab-backups");
+      await wait("!!document.querySelector('.db-backups-panel')");
+      check(`${lang} backups open separately and cannot restore over unfinished import`,await evaluate("document.querySelector('#transfer-panel-tables').hidden&&!document.querySelector('#transfer-panel-backups').hidden&&document.querySelector('.db-backup-upload input').disabled&&!!document.querySelector('[data-transfer-backup-operation]')"));
+      for(const width of [390,768,1280]){await send("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:width<481});check(`${lang} backups ${width}px layout fits device`,await evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1"));}
+      await click("#transfer-tab-tables");
+      check(`${lang} switching back preserves uploaded file and mapping`,await evaluate("document.querySelector('.transfer-import-file').textContent.includes('selected.csv')&&document.querySelectorAll('.transfer-mapping-row select')[1].value==='name'"));
       for(const width of [390,768,1280]){await send("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:width<481});check(`${lang} ${width}px page has no horizontal overflow`,await evaluate("document.documentElement.scrollWidth<=innerWidth+1"));if(width===1280)check(`${lang} desktop fits five table cards per row`,await evaluate("getComputedStyle(document.querySelector('.transfer-table-grid')).gridTemplateColumns.split(' ').length===5"));const shot=await send("Page.captureScreenshot",{format:"jpeg",quality:65});await fs.writeFile(path.join(temp,`${lang}-${width}.jpg`),Buffer.from(shot.data,"base64"));}
       await click(".transfer-import-workflow .transfer-safety-check input");
       await click(".transfer-import-workflow button.btn-primary");
@@ -130,17 +168,24 @@ const WebSocket = require("ws");
       await click(".transfer-import-workflow button.btn-primary");
       await wait("document.querySelectorAll('.transfer-preview-row').length===1");
       check(`${lang} mixed preview shows only the record needing repair`,await evaluate("document.querySelectorAll('.transfer-preview-row').length===1&&!!document.querySelector('[data-transfer-repair=\"2\"]')&&document.querySelector('[data-transfer-valid-count]').textContent.includes('1')"));
+      check(`${lang} exclusion action states exact expected and excluded counts`,await evaluate("document.querySelector('[data-transfer-expected-import]').textContent.includes('1')&&document.querySelector('[data-transfer-expected-excluded]').textContent.includes('1')&&document.querySelector('[data-transfer-apply]').textContent.includes("+JSON.stringify(lang==="ar"?"استثناء غير الصالح واستيراد الصالح":"Exclude invalid records and import valid records")+")"));
       await evaluate("document.querySelector('.transfer-preview-list').closest('section').querySelector('input[type=checkbox]').click()");
       check(`${lang} invalid records no longer block confirmed valid additions`,await evaluate(`!${applySelector}.disabled&&document.querySelector('.transfer-row-errors').textContent.includes('name')`));
       check(`${lang} invalid preview has never applied`,!requests.some(r=>r.path.endsWith("/apply")));
       await click("[data-transfer-repair='2']");
       await wait("!!document.querySelector('.transfer-repair-form')");
       await evaluate("(()=>{const input=document.querySelector('.transfer-repair-fields input[aria-label=name]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Corrected name');input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+      await click("#transfer-tab-backups");await click("#transfer-tab-tables");
+      check(`${lang} repair draft survives section navigation`,await evaluate("document.querySelector('.transfer-repair-fields input[aria-label=name]').value==='Corrected name'"));
       await click(".transfer-repair-form button[type=submit]");
       await wait("!document.querySelector('.transfer-repair-form')&&document.querySelectorAll('.transfer-status--invalid').length===1");
       check(`${lang} repaired record disappears and increases the valid count`,await evaluate("document.querySelectorAll('.transfer-preview-row').length===0&&document.querySelector('[data-transfer-valid-count]').textContent.includes('2')"));
       check(`${lang} name repair posts only explicit edits and revalidates`,requests.some(r=>r.path.endsWith("/correct")&&r.body.index===2&&r.body.values.name==="Corrected name"));
       check(`${lang} corrected rows require fresh import confirmation`,await evaluate(`${applySelector}.disabled`));
+      previewCase="zero-valid";
+      await click(".transfer-import-workflow button.btn-primary");
+      await wait("document.querySelector('[data-transfer-valid-count]')?.textContent.includes('0')");
+      check(`${lang} zero valid cannot apply and explains rejection`,await evaluate(`${applySelector}.disabled&&document.querySelector('[data-transfer-import-plan]').textContent.toLowerCase().includes(${JSON.stringify(lang==="ar"?"لا توجد سجلات صالحة":"no valid records")})`));
       previewCase="existing";
       await click(".transfer-import-workflow button.btn-primary");
       await wait("document.querySelector('.transfer-preview-list .transfer-empty')!==null");
@@ -153,6 +198,8 @@ const WebSocket = require("ws");
       uncertain=true;await evaluate(`${applySelector}.click()`);
       await wait("!!document.querySelector('[role=alert]')&&!"+applySelector+".disabled");
       check(`${lang} unresolved apply blocks catalogue target changes`,await evaluate("[...document.querySelectorAll('[data-transfer-import],[data-transfer-export]')].every(b=>b.disabled)"));
+      await click("#transfer-tab-backups");
+      check(`${lang} uncertain apply cannot switch into backup tools`,await evaluate("!document.querySelector('#transfer-panel-tables').hidden"));
       const first=requests.filter(r=>r.path.endsWith("/apply"))[0].body;
       check(`${lang} import submits no existing-row approvals`,first.approvals.length===0&&first.confirmNew===true);
       await evaluate(`${applySelector}.click()`);
@@ -164,6 +211,30 @@ const WebSocket = require("ws");
       await wait("!document.querySelector('.transfer-import-result button').disabled");
       check(`${lang} completed rejection report is downloadable`,requests.some(r=>r.path.endsWith(`/operations/${id}/rejected`)));
       check(`${lang} completed workflow releases catalogue`,await evaluate("!document.querySelector('[data-transfer-import=customers]').disabled"));
+      previewCase="all-rejected";chooser=null;await click('[data-transfer-import="customers"]');
+      for(let i=0;i<80&&!chooser;i++)await new Promise(r=>setTimeout(r,30));
+      await send("DOM.setFileInputFiles",{backendNodeId:chooser.backendNodeId,files:[path.join(temp,"selected.csv")]});
+      await wait("!!document.querySelector('.transfer-import-workflow')");
+      await click(".transfer-import-workflow .transfer-safety-check input");
+      await click(".transfer-import-workflow button.btn-primary");
+      await wait("!!document.querySelector('[data-transfer-apply]')");
+      await evaluate("document.querySelector('.transfer-preview-list').closest('section').querySelector('input[type=checkbox]').click()");
+      await evaluate(`${applySelector}.click()`);
+      await wait("!document.querySelector('.transfer-import-workflow')");
+      check(`${lang} all rejected save never announces success`,await evaluate("document.querySelector('.transfer-import-result').textContent.includes('0')&&!document.querySelector('.transfer-page>.success')&&!!document.querySelector('.transfer-result-note--rejected')"));
+      await click("#transfer-tab-backups");chooser=null;await click(".db-backup-upload input");
+      for(let i=0;i<80&&!chooser;i++)await new Promise(r=>setTimeout(r,30));
+      await send("DOM.setFileInputFiles",{backendNodeId:chooser.backendNodeId,files:[path.join(temp,"synthetic.mpbfbak")]});
+      await wait("document.querySelector('.db-backup-upload').textContent.includes('synthetic.mpbfbak')");
+      await click("#transfer-tab-tables");await click("#transfer-tab-backups");
+      check(`${lang} backup file survives tab navigation without uploading`,await evaluate("document.querySelector('.db-backup-upload').textContent.includes('synthetic.mpbfbak')")&&!requests.some(r=>r.path==="/api/database-backups/preview"));
+      await click(".db-backup-text-button");await wait("!document.querySelector('.db-backup-text-button')");
+      await click("[data-transfer-backup-operation] .btn-danger");
+      await wait("!!document.querySelector('#transfer-panel-backups [data-transfer-apply]')");
+      check(`${lang} transfer restore review stays exclusively in backups`,await evaluate("!document.querySelector('#transfer-panel-tables [data-transfer-apply]')&&!!document.querySelector('#transfer-panel-backups [data-transfer-apply]')"));
+      await evaluate("document.querySelector('#transfer-panel-backups [data-transfer-apply]').closest('section').querySelector('.panel-head button').click()");
+      await click("#transfer-tab-tables");
+      previewCase="invalid";
       chooser=null;await click('[data-transfer-import="customers"]');
       for(let i=0;i<80&&!chooser;i++)await new Promise(r=>setTimeout(r,30));
       await send("DOM.setFileInputFiles",{backendNodeId:chooser.backendNodeId,files:[]});
