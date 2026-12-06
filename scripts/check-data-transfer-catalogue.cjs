@@ -11,15 +11,16 @@ const WebSocket = require("ws");
 
 (async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "transfer-catalogue-"));
-  let chrome, server, ws, session, chooser = null, assertions = 0, failExport = false, uncertain = false, commits = 0, previewCase = "new", confirmAccept=true;
+  let chrome, server, ws, session, chooser = null, assertions = 0, failExport = false, uncertain = false, commits = 0, previewCase = "new", confirmAccept=true, richUpload=false;
   const requests = [], exceptions = [];
   const id = "00000000-0000-4000-8000-000000000001";
   const check = (name, value) => { assert.ok(value, name); assertions++; console.log(`PASS ${name}`); };
   const column = (name) => ({name,labelAr:name,labelEn:name,type:"character varying",nullable:name!=="id",
     default:null,generated:false,writable:true,maxLength:200,precision:null,scale:null});
+  const richHeaders=["id","name","universal_thickness","front_print_colors","back_print_colors","cliche_front_design","cliche_back_design",...Array.from({length:23},(_,i)=>`field_${i+1}`)];
   const tables = ["customers","customer_products","users","readonly_table","categories","items","machines","orders","suppliers"].map(name=>({
     name,labelAr:name,labelEn:name,group:name==="customers"?"discovered":"catalogue",approved:true,exportable:true,importable:name!=="readonly_table",
-    reasonAr:"إضافة ومعاينة وتحديث بموافقة؛ لا حذف. الحقول المحسوبة والأسرار محمية.",reasonEn:"",keys:[["id"]],relations:[],columns:[column("id"),column("name"),column("unmapped"),{...column("universal_thickness"),writable:false},...(name==="customers"?[column("sales_rep_id")]:[])],
+    reasonAr:"إضافة ومعاينة وتحديث بموافقة؛ لا حذف. الحقول المحسوبة والأسرار محمية.",reasonEn:"",keys:[["id"]],relations:[],columns:[column("id"),column("name"),column("unmapped"),{...column("universal_thickness"),writable:false},...(name==="customers"?[column("sales_rep_id")]:[]),...(name==="customer_products"?richHeaders.slice(3).map(key=>column(key)):[])],
   }));
   try {
     await build({stdin:{contents:`import React from "react";import{createRoot}from"react-dom/client";import i18n from "i18next";import{initReactI18next}from"react-i18next";import Panel from "./client/src/pages/admin/DataTransferAdmin";import "./client/src/index.css";window.analytics=[];window.umami={track:(name,data)=>window.analytics.push({name,data})};const lang=new URL(location.href).searchParams.get("lang")||"ar";i18n.use(initReactI18next).init({lng:lang,resources:{ar:{translation:{}},en:{translation:{}}},initImmediate:false});document.documentElement.dir=lang==="ar"?"rtl":"ltr";createRoot(document.getElementById("root")).render(<main style={{padding:16,maxWidth:1200,margin:"auto"}}><Panel/></main>);`,resolveDir:process.cwd(),loader:"tsx"},
@@ -44,7 +45,7 @@ const WebSocket = require("ws");
           res.setHeader("Content-Type","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
           res.setHeader("Content-Disposition",'attachment; filename="fixture.xlsx"');return res.end(Buffer.from("isolated-download-fixture"));
         }
-        if(url.pathname.endsWith("/read-file"))return res.end(JSON.stringify({receipt:id,source:"external",tables:[{name:"customers",headers:["id","name","universal_thickness"],rows:[{id:"100",name:"Fixture",universal_thickness:"50"}]}]}));
+        if(url.pathname.endsWith("/read-file"))return res.end(JSON.stringify({receipt:id,source:"external",tables:[{name:"customers",headers:richUpload?richHeaders:["id","name","universal_thickness"],rows:richUpload?[Object.fromEntries(richHeaders.map(key=>[key,key==="id"?"100":key.includes("colors")?'["أحمر",null]':"Fixture"]))]:[{id:"100",name:"Fixture",universal_thickness:"50"}]}]}));
         if(url.pathname.endsWith("/sales-representatives"))return res.end(JSON.stringify([{id:90,display_name:"Fixture representative",display_name_ar:"مندوب تجريبي"}]));
         if(url.pathname.endsWith("/rejected")){res.setHeader("Content-Type","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");return res.end(Buffer.from("isolated-rejection-report-fixture"));}
         if(url.pathname.endsWith("/correct")){
@@ -127,10 +128,14 @@ const WebSocket = require("ws");
       await wait("!!document.querySelector('.transfer-import-workflow')");
       check(`${lang} clicked target wins over file table name`,await evaluate("document.querySelector('.transfer-import-workflow .panel-head code').textContent==='customer_products'"));
       check(`${lang} file selection cannot apply without preview`,!requests.some(r=>r.path.endsWith("/apply")));
+      check(`${lang} mapping table starts collapsed without losing automatic bindings`,await evaluate("document.querySelector('[data-transfer-mapping-toggle]').getAttribute('aria-expanded')==='false'&&document.querySelector('#transfer-mapping-editor').hidden&&document.querySelector('[data-transfer-mapping-select=name]').value==='name'"));
+      await click("[data-transfer-mapping-toggle]");
+      check(`${lang} advanced settings start collapsed while preview stays reachable`,await evaluate("!document.querySelector('.transfer-advanced').open&&document.querySelector('.transfer-import-workflow button.btn-primary').getBoundingClientRect().height>0"));
+      await click(".transfer-advanced summary");
       await wait("document.querySelectorAll('.transfer-null-option').length===1");
       check(`${lang} clearing offers only the mapped nullable name, not unmapped or required columns`,await evaluate("document.querySelector('.transfer-null-option code').textContent==='name'"));
       await click(".transfer-null-option input");
-      const setNameMapping=async value=>evaluate(`(()=>{const select=document.querySelectorAll('.transfer-mapping-row select')[1];Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,${JSON.stringify(value)});select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+      const setNameMapping=async value=>evaluate(`(()=>{const select=document.querySelector('[data-transfer-mapping-select=name]');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,${JSON.stringify(value)});select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
       await setNameMapping("");
       await wait("document.querySelectorAll('.transfer-null-option').length===0");
       check(`${lang} unmapping removes the stale clearing choice`,await evaluate("document.querySelectorAll('.transfer-null-option').length===0"));
@@ -151,7 +156,7 @@ const WebSocket = require("ws");
       check(`${lang} backups open separately and cannot restore over unfinished import`,await evaluate("document.querySelector('#transfer-panel-tables').hidden&&!document.querySelector('#transfer-panel-backups').hidden&&document.querySelector('.db-backup-upload input').disabled&&!!document.querySelector('[data-transfer-backup-operation]')"));
       for(const width of [390,768,1280]){await send("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:width<481});check(`${lang} backups ${width}px layout fits device`,await evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1"));}
       await click("#transfer-tab-tables");
-      check(`${lang} switching back preserves uploaded file and mapping`,await evaluate("document.querySelector('.transfer-import-file').textContent.includes('selected.csv')&&document.querySelectorAll('.transfer-mapping-row select')[1].value==='name'"));
+      check(`${lang} switching back preserves uploaded file and mapping`,await evaluate("document.querySelector('.transfer-import-file').textContent.includes('selected.csv')&&document.querySelector('[data-transfer-mapping-select=name]').value==='name'"));
       for(const width of [390,768,1280]){await send("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:width<481});check(`${lang} ${width}px page has no horizontal overflow`,await evaluate("document.documentElement.scrollWidth<=innerWidth+1"));if(width===1280)check(`${lang} desktop fits five table cards per row`,await evaluate("getComputedStyle(document.querySelector('.transfer-table-grid')).gridTemplateColumns.split(' ').length===5"));const shot=await send("Page.captureScreenshot",{format:"jpeg",quality:65});await fs.writeFile(path.join(temp,`${lang}-${width}.jpg`),Buffer.from(shot.data,"base64"));}
       await click(".transfer-import-workflow .transfer-safety-check input");
       await click(".transfer-import-workflow button.btn-primary");
@@ -254,6 +259,40 @@ const WebSocket = require("ws");
       check(`${lang} representative can be selected from local options and revalidated`,requests.some(r=>r.path.endsWith("/correct")&&r.body.values.sales_rep_id==="90"));
       const analytics=await evaluate("window.analytics.filter(e=>e.name==='data_import')");
       check(`${lang} preview and repair analytics contain aggregate counts only`,analytics.some(e=>e.data.stage==="preview"&&e.data.outcome==="ready")&&analytics.some(e=>e.data.stage==="repair"&&e.data.outcome==="ready")&&!JSON.stringify(analytics).includes("sales_rep_id"));
+      await click(".transfer-import-workflow .panel-head button");
+      richUpload=true;chooser=null;await click('[data-transfer-import="customer_products"]');
+      for(let i=0;i<80&&!chooser;i++)await new Promise(r=>setTimeout(r,30));
+      await send("DOM.setFileInputFiles",{backendNodeId:chooser.backendNodeId,files:[path.join(temp,"selected.csv")]});
+      await wait("document.querySelectorAll('[data-transfer-mapping-select]').length===30");
+      if(await evaluate("document.querySelector('[data-transfer-mapping-toggle]').getAttribute('aria-expanded')!=='true'"))await click("[data-transfer-mapping-toggle]");
+      check(`${lang} fresh same-name upload automatically maps all eligible fields`,await evaluate("document.querySelector('[data-transfer-mapping-select=front_print_colors]').value==='front_print_colors'&&document.querySelector('[data-transfer-mapping-select=field_23]').value==='field_23'"));
+      check(`${lang} product images and derived fields stay visibly skipped`,await evaluate("document.querySelector('[data-transfer-mapping-select=cliche_front_design]').value===''&&document.querySelector('[data-transfer-mapping-select=cliche_back_design]').value===''&&document.querySelector('[data-transfer-mapping-select=universal_thickness]').value===''&&document.querySelector('[data-transfer-mapping-row=universal_thickness] small').textContent.length>0"));
+      for(const width of [390,768,1280]){
+        await send("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:width<481});
+        await evaluate("document.querySelector('[data-transfer-mapping-summary]').scrollIntoView({block:'start'})");
+        const metrics=await evaluate("({page:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth,height:document.querySelector('.transfer-mapping-table-wrap').getBoundingClientRect().height,content:document.querySelector('.transfer-mapping-table-wrap').scrollHeight})");
+        if(!(metrics.page<=metrics.viewport+1&&metrics.height<=352&&metrics.content>350))console.log("Mapping dimensions",metrics,await evaluate("[...document.querySelectorAll('#transfer-panel-tables *')].filter(e=>e.getBoundingClientRect().width>390).slice(-12).map(e=>({tag:e.tagName,cls:e.className,width:e.getBoundingClientRect().width}))"));
+        check(`${lang} 30-column mapping ${width}px is bounded without page overflow`,metrics.page<=metrics.viewport+1&&metrics.height<=352&&metrics.content>350);
+        const shot=await send("Page.captureScreenshot",{format:"jpeg",quality:65});await fs.writeFile(path.join(temp,`${lang}-mapping-${width}.jpg`),Buffer.from(shot.data,"base64"));
+      }
+      await evaluate("(()=>{const input=document.querySelector('[data-transfer-mapping-search]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'front_print');input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+      await wait("document.querySelectorAll('[data-transfer-mapping-row]').length===1");
+      check(`${lang} mapping search narrows rows without clearing other bindings`,await evaluate("document.querySelector('[data-transfer-mapping-select=front_print_colors]').value==='front_print_colors'"));
+      await click("#transfer-tab-backups");await click("#transfer-tab-tables");
+      check(`${lang} mapping search survives section navigation`,await evaluate("document.querySelector('[data-transfer-mapping-search]').value==='front_print'"));
+      await evaluate("(()=>{const input=document.querySelector('[data-transfer-mapping-search]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'');input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+      await wait("document.querySelectorAll('[data-transfer-mapping-row]').length===30");
+      await click(".transfer-import-workflow .transfer-safety-check input");
+      await setNameMapping("id");
+      check(`${lang} duplicate destination is explained and blocks preview`,await evaluate("!!document.querySelector('.transfer-map-duplicate')&&document.querySelector('.transfer-import-workflow button.btn-primary').disabled"));
+      await setNameMapping("name");
+      check(`${lang} mapping changes require renewed local-ID confirmation`,await evaluate("!document.querySelector('.transfer-import-workflow .transfer-safety-check input').checked"));
+      await click(".transfer-import-workflow .transfer-safety-check input");
+      check(`${lang} correcting duplicate restores preview without resetting other mappings`,await evaluate("!document.querySelector('.transfer-import-workflow button.btn-primary').disabled&&document.querySelector('[data-transfer-mapping-select=field_23]').value==='field_23'"));
+      await evaluate("(()=>{const select=document.querySelector('[data-transfer-mapping-select=id]');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,'');select.dispatchEvent(new Event('change',{bubbles:true}));})()");
+      check(`${lang} missing required source field is named explicitly`,await evaluate("document.querySelector('[data-transfer-missing-fields]')?.textContent.includes('id')"));
+      await click(".transfer-import-workflow .panel-head button");
+      richUpload=false;
       previewCase="new";
     }
     check("no uncaught browser exceptions",exceptions.length===0);

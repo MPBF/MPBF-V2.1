@@ -17,7 +17,7 @@
 .transfer-section { min-width:0; }
 .transfer-section .panel-head { flex-wrap:wrap; }
 .transfer-section .panel-head p { margin:3px 0 0; color:var(--muted); font-size:12px; }
-.transfer-section-body { padding:16px; }
+.transfer-section-body { padding:16px; min-width:0; }
 .transfer-callout { display:flex; gap:10px; align-items:flex-start; padding:12px 14px; background:var(--theme-data-transfer-admin-transfer-callout-surface); border-inline-start:3px solid var(--yellow); color:var(--theme-data-transfer-admin-transfer-callout-text); line-height:1.7; font-size:12px; }
 .transfer-callout svg { flex:0 0 auto; margin-top:2px; color:var(--theme-data-transfer-admin-transfer-callout-svg-text); }
 .transfer-password-note { display:flex; align-items:flex-start; gap:7px; margin-top:8px; padding:8px 9px; background:var(--theme-data-transfer-admin-transfer-password-note-surface); border-inline-start:2px solid var(--teal); color:var(--muted); font-size:10px; line-height:1.6; }
@@ -68,7 +68,7 @@
 .transfer-import-target code { margin-inline-start:auto; direction:ltr; font:10px "IBM Plex Mono",monospace; overflow-wrap:anywhere; }
 .transfer-file-type { padding:8px 10px; background:var(--theme-data-transfer-admin-transfer-statusline-surface); border:1px solid var(--line); color:var(--teal-deep); font:11px "IBM Plex Mono",monospace; }
 .transfer-mapping-heading { padding:10px 0; border-top:1px solid var(--line); }
-.transfer-flow-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px; }
+.transfer-flow-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px; align-items:start; }
 .transfer-field { display:grid; gap:6px; min-width:0; }
 .transfer-field label { font-size:12px; font-weight:700; color:var(--muted); }
 .transfer-field input:not([type=checkbox]),.transfer-field select { min-height:40px; width:100%; min-width:0; border:1px solid var(--line); border-radius:6px; padding:8px 10px; background:var(--theme-data-transfer-admin-transfer-field-input-not-type-checkbox-surface); color:var(--ink); }
@@ -155,3 +155,54 @@
   .transfer-import-target code { margin-inline-start:0; }
   .transfer-repair-fields { grid-template-columns:minmax(0,1fr); }
 }
+
+.transfer-mapping-summary { display:grid; grid-template-columns:minmax(150px,.7fr) minmax(0,2fr) auto; align-items:center; gap:12px; padding:12px; border:1px solid var(--line); background:var(--theme-data-transfer-admin-transfer-statusline-surface); }
+.transfer-mapping-summary > div:first-child { display:grid; gap:3px; }
+.transfer-mapping-summary > div:first-child strong { color:var(--ink); font-size:13px; }
+.transfer-mapping-summary > div:first-child span,.transfer-mapping-tools > span { color:var(--muted); font-size:10px; }
+.transfer-mapping-counts { display:flex; flex-wrap:wrap; gap:6px; }
+.transfer-mapping-counts span { display:inline-flex; align-items:center; gap:5px; padding:5px 8px; border:1px solid var(--line); background:var(--panel); color:var(--muted); font-size:10px; }
+.transfer-mapping-counts b { color:var(--ink); font:700 11px "IBM Plex Mono",monospace; }
+.transfer-mapping-counts .is-mapped b { color:var(--teal-deep); }
+.transfer-mapping-counts .is-required { border-color:var(--theme-data-transfer-admin-transfer-alert-border); color:var(--theme-data-transfer-admin-transfer-alert-text); }
+.transfer-mapping-counts .is-required b { color:var(--danger); }
+.transfer-mapping-toggle { white-space:nowrap; }
+.transfer-mapping-toggle svg { transition:transform .16s; }
+.transfer-mapping-toggle[aria-expanded=true] svg { transform:rotate(180deg); }
+.transfer-import-steps { display:flex; align-items:center; gap:9px; padding:12px 2px; color:var(--muted); }
+.transfer-import-steps span { display:flex; align-items:center; gap:5px; font-size:10px; font-weight:700; }
+.transfer-import-steps span.is-complete { color:var(--teal-deep); }
+.transfer-import-steps span.is-current { color:var(--ink); }
+.transfer-import-steps i { width:clamp(12px,6vw,56px); height:1px; background:var(--line); }
+.transfer-mapping-tools { display:flex; align-items:center; gap:9px; padding:8px; background:var(--theme-data-transfer-admin-transfer-group-head-surface); border:1px solid var(--line); border-bottom:0; }
+.transfer-mapping-tools label { color:var(--muted); font-size:11px; font-weight:700; }
+.transfer-mapping-tools input { flex:1; min-width:100px; min-height:36px; padding:7px 9px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font:inherit; font-size:12px; }
+.transfer-mapping-table-wrap { max-height:350px; overflow:auto; border:1px solid var(--line); overscroll-behavior:contain; }
+.transfer-mapping-table { width:100%; min-width:0; border-collapse:collapse; table-layout:fixed; font-size:12px; }
+.transfer-mapping-table th { position:sticky; z-index:1; top:0; padding:8px 10px; background:var(--theme-data-transfer-admin-transfer-group-head-surface); color:var(--muted); font-size:10px; text-align:start; }
+.transfer-mapping-table th:first-child { width:32%; }
+.transfer-mapping-table th:nth-child(2) { width:36px; }
+.transfer-mapping-table td { padding:5px 8px; border-top:1px solid var(--line); white-space:normal; }
+.transfer-mapping-table tr.is-skipped td { background:var(--theme-data-transfer-admin-transfer-empty-surface); }
+.transfer-mapping-table td code { display:block; overflow-wrap:anywhere; font:11px "IBM Plex Mono",monospace; }
+.transfer-mapping-table td small { display:block; color:var(--muted); font-size:10px; margin-top:3px; }
+.transfer-mapping-table select { width:100%; min-height:36px; padding:5px 8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font:inherit; font-size:11px; }
+.transfer-mapping-table select:focus-visible,.transfer-mapping-tools input:focus-visible { outline:2px solid var(--teal-deep); outline-offset:1px; }
+.transfer-map-duplicate { margin-top:8px; padding:9px 11px; border-inline-start:3px solid var(--danger); background:var(--theme-data-transfer-admin-transfer-alert-surface); color:var(--theme-data-transfer-admin-transfer-alert-text); font-size:11px; line-height:1.5; }
+.transfer-advanced { margin-top:12px; padding:10px; border:1px solid var(--line); min-width:0; }
+.transfer-advanced > summary { cursor:pointer; color:var(--teal-deep); font-weight:700; font-size:12px; overflow-wrap:anywhere; }
+.transfer-advanced > summary small { margin-inline-start:8px; color:var(--muted); font-weight:400; }
+.transfer-advanced > summary:focus-visible { outline:2px solid var(--teal-deep); outline-offset:3px; }
+.transfer-null-box { max-height:200px; overflow:auto; }
+@media(max-width:700px) {
+  .transfer-mapping-summary { grid-template-columns:1fr auto; }
+  .transfer-mapping-summary > div:first-child { grid-column:1/-1; }
+  .transfer-mapping-counts { grid-column:1/-1; }
+  .transfer-mapping-toggle { grid-column:1/-1; justify-self:start; }
+  .transfer-mapping-tools { align-items:stretch; flex-direction:column; }
+  .transfer-mapping-table th:first-child { width:34%; }
+  .transfer-mapping-table th:nth-child(2) { width:26px; }
+  .transfer-mapping-table td { padding:5px 4px; }
+  .transfer-mapping-table select { min-height:40px; padding:4px; font-size:10px; }
+}
+@media(prefers-reduced-motion:reduce) { .transfer-mapping-toggle svg { transition:none; } }

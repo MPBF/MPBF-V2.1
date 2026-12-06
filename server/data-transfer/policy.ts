@@ -49,6 +49,14 @@ export const labels: Record<string, string> = {
   overrun_percentage: "نسبة الزيادة", status: "الحالة",
   username: "اسم المستخدم", display_name: "الاسم المعروض", display_name_ar: "الاسم المعروض بالعربية",
   role_id: "الدور", permissions: "صلاحيات الدور", customer_id: "العميل", item_id: "الصنف",
+  width: "العرض", thickness: "السماكة", left_facing: "الجانب الأيسر", right_facing: "الجانب الأيمن",
+  universal_thickness: "السماكة المحسوبة", density: "الكثافة", cutting_length_cm: "طول القص",
+  front_print_colors: "ألوان الوجه الأمامي", back_print_colors: "ألوان الوجه الخلفي",
+  cliche_front_design: "تصميم الوجه الأمامي", cliche_back_design: "تصميم الوجه الخلفي",
+  master_batch_id: "لون الماستر باتش", printing_cylinder: "سلندر الطباعة", raw_material: "الخامة",
+  unit_weight_kg: "وزن الوحدة", unit_quantity: "عدد الوحدات", cutting_unit: "وحدة القص",
+  bag_weight_grams: "وزن الكيس", bags_per_kilo: "أكياس الكيلو", package_weight_kg: "وزن العبوة",
+  is_printed: "مطبوع", size_caption: "المقاس", punching: "التخريم", notes: "ملاحظات", created_at: "تاريخ الإنشاء",
 };
 export const MAX_BYTES = 5 * 1024 * 1024;
 export const MAX_ROWS = 2000;

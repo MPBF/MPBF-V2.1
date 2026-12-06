@@ -79,6 +79,11 @@ export function valueFor(column: TransferColumn, value: unknown): string | null 
   return value;
 }
 const same = (a: string | null | undefined, b: string | null | undefined) => a === b;
+function fieldFailure(column: string, message: string): never {
+  throw Object.assign(new Error(message), { column, status: 400 });
+}
+const errorColumn = (error: unknown) =>
+  typeof (error as { column?: unknown })?.column === "string" ? (error as { column: string }).column : "";
 export function makePreview(schema: TransferSchema, file: TransferFile, mappings: TransferMapping[], graph: Snapshot, confirmLocalIds = false, corrections: TransferCorrection[] = []): TransferPreviewRow[] {
   if (!Array.isArray(mappings) || !mappings.length || mappings.length > 10 ||
     new Set(mappings.map(m => m.fileTable)).size !== mappings.length ||
@@ -178,16 +183,16 @@ export function makePreview(schema: TransferSchema, file: TransferFile, mappings
       for (const relation of table.relations) {
         if (relation.columns.every(c => merged[c] != null) &&
           !projected[relation.table]?.some(r => relation.columns.every((c, i) => r[relation.targets[i]] === merged[c])))
-          fail("Foreign relationship is missing");
+           fieldFailure(relation.columns.join(","), "Foreign relationship is missing");
       }
       for (const key of table.keys) {
         if (key.every(k => merged[k] != null) &&
           projected[row.table].filter(r => key.every(k => r[k] === merged[k])).length > 1) {
-          row.status = "conflict"; fail("Duplicate unique key");
+           row.status = "conflict"; fieldFailure(key.join(","), "Duplicate unique key");
         }
       }
     }
-    catch (e) { row.errors.push({ column: "", message: (e as Error).message }); if (row.status !== "conflict") row.status = "invalid"; changed = true; }
+    catch (e) { row.errors.push({ column: errorColumn(e), message: (e as Error).message }); if (row.status !== "conflict") row.status = "invalid"; changed = true; }
     }
     if (!changed) {
       // Exclude dependency cycles while preserving independent importable rows.
@@ -247,9 +252,9 @@ export function validateBusiness(table: string, row: TransferRow, graph: Snapsho
     for (const field of ["width", "left_facing", "right_facing", "thickness", "cutting_length_cm"]) {
       if (row[field] == null) continue;
       const value = Number(row[field]);
-      if (!Number.isSafeInteger(value) || value < 0 || (["width", "thickness", "cutting_length_cm"].includes(field) && value === 0)) fail("Product dimensions must be valid whole numbers");
+      if (!Number.isSafeInteger(value) || value < 0 || (["width", "thickness", "cutting_length_cm"].includes(field) && value === 0)) fieldFailure(field, "Product dimensions must be valid whole numbers");
     }
-    if (row.density != null && (!Number.isFinite(Number(row.density)) || Number(row.density) <= 0)) fail("Product density must be positive");
+    if (row.density != null && (!Number.isFinite(Number(row.density)) || Number(row.density) <= 0)) fieldFailure("density", "Product density must be positive");
   }
   const has = (table: string, value: string) => graph[table]?.some(r => r.id === value);
   if (["customers", "categories"].includes(table) && !row.name?.trim()) fail("English name is required");
