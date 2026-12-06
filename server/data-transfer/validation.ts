@@ -2,6 +2,7 @@ import type { TransferColumn, TransferCorrection, TransferFile, TransferMapping,
 import { approved, hash, type Snapshot } from "./schema";
 import { fail, MAX_ROWS, privateSettingKey } from "./policy";
 import { isSalesRepresentative, validImportRows } from "./import-review";
+import { arrayValue } from "./array-value";
 
 // Legacy spreadsheets serialize Date values as JSON strings (including quotes).
 // Decode only temporal columns; ordinary text and JSON must remain exact.
@@ -28,6 +29,7 @@ export function valueFor(column: TransferColumn, value: unknown): string | null 
   }
   if (typeof value !== "string" || value.includes("\0") || value.length > 10000) fail("Value must be bounded text without null bytes");
   if (column.maxLength !== null && [...value].length > column.maxLength) fail("Text exceeds column length");
+  if (column.type === "ARRAY") return arrayValue(value);
   if (["smallint", "integer", "bigint"].includes(column.type)) {
     if (!/^-?\d+$/.test(value)) fail("Whole number required");
     const limits = column.type === "smallint" ? [-32768n, 32767n] :
