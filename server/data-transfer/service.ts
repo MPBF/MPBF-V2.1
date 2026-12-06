@@ -1,7 +1,7 @@
 import { randomUUID, randomBytes } from "node:crypto";
 import bcrypt from "bcrypt";
 import type { TransferApproval, TransferCorrection, TransferFile, TransferFileReference, TransferMapping, TransferOperation, TransferPreview, TransferPreviewRow, TransferRow, TransferTemplate } from "../../shared/data-transfer";
-import { approved, discover, hash, readRows, snapshot, stable, type Queryable, type Snapshot, type TransferPool } from "./schema";
+import { approved, discover, hash, readRows, relatedTables, snapshot, stable, type Queryable, type Snapshot, type TransferPool } from "./schema";
 import { fail, identifier, MAX_ROWS, RETENTION_DAYS, productDerived, protectedColumn } from "./policy";
 import { csvExport, csvZipExport, excelExport, makeBundle, parseFile, verifyBundleShape } from "./files";
 import { makePreview, project, validateBusiness } from "./validation";
@@ -32,10 +32,15 @@ export class DataTransferService {
     const children = await q.query(`SELECT DISTINCT child.relname AS name FROM pg_constraint c
       JOIN pg_class child ON child.oid=c.conrelid JOIN pg_namespace cn ON cn.oid=child.relnamespace
       JOIN pg_class parent ON parent.oid=c.confrelid JOIN pg_namespace pn ON pn.oid=parent.relnamespace
-      WHERE c.contype='f' AND cn.nspname=$1 AND pn.nspname=$1 AND parent.relname=ANY($2::text[])`, [this.namespace, names]);
+      WHERE c.contype='f' AND cn.nspname=$1 AND pn.nspname=$1 AND parent.relname=ANY($2::text[])
+      UNION SELECT t.relname AS name FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
+      WHERE n.nspname=$1 AND t.relkind IN ('r','p') AND t.relname IN ('users','roles')`, [this.namespace, names]);
     // The tool itself creates previews/audits/backups between its guard checks.
     // Following users' actor_id children into these tables would invalidate
     // every import through our own bookkeeping, not through a business edit.
+    // Always guard/lock the complete account and role rows (including hidden
+    // security columns), but do not expand an independent import through all
+    // children of accounts merely because actor authorization needs protection.
     return [...new Set<string>([...names,...children.rows.map(r=>r.name)])]
       .filter(name => !/^(?:data_transfer_|database_backup_)/.test(name)).sort();
   }
@@ -157,7 +162,7 @@ export class DataTransferService {
       await q.query("BEGIN ISOLATION LEVEL REPEATABLE READ"); await this.setup(q);
       const schema = await this.ready(q);
       if (schema.version !== version || (file.schemaVersion && file.source === "same-database" && file.schemaVersion !== version)) fail("Schema changed; refresh and preview again", 409);
-      const graph = await snapshot(q, schema, this.namespace);
+      const graph = await snapshot(q, schema, this.namespace, relatedTables(schema, mappings.map(m => m.table)));
       const guard = await this.guard(q, Object.keys(graph));
       const rows = makePreview(schema, file, mappings, graph, confirmLocalIds, corrections);
       const candidates = validImportRows(rows);
@@ -261,7 +266,7 @@ export class DataTransferService {
       await q.query("BEGIN ISOLATION LEVEL REPEATABLE READ"); await this.setup(q);
       const schema = await this.ready(q);
       if (schema.version !== document.preview.version) fail("Schema changed; create a new preview", 409);
-      const graph = await snapshot(q, schema, this.namespace);
+      const graph = await snapshot(q, schema, this.namespace, Object.keys(document.graph));
       if (await this.guard(q, Object.keys(graph)) !== document.guard || hash(graph) !== hash(document.graph)) fail("Data or relationships changed; create a new preview", 409);
       const backup = { schemaVersion: schema.version, graph, guard: document.guard,
         rows: selected.map(r => ({ table: r.table, old: r.old, changes: r.changes, index: r.index })) };
@@ -403,7 +408,7 @@ export class DataTransferService {
       await q.query("BEGIN ISOLATION LEVEL REPEATABLE READ"); await this.setup(q);
       const schema = await this.ready(q);
       if (schema.version !== backup.document.schemaVersion) fail("Schema changed; restore requires policy review", 409);
-      const graph = await snapshot(q, schema, this.namespace);
+      const graph = await snapshot(q, schema, this.namespace, Object.keys(backup.document.graph));
       const rows: TransferPreviewRow[] = [];
       for (const entry of applied.filter(r => r.old)) {
         const table = approved(schema, entry.table, true);

@@ -1,7 +1,7 @@
 import http from "node:http";
 
 import connectPgSimple from "connect-pg-simple";
-import express, { type NextFunction, type Request, type Response } from "express";
+import express from "express";
 import session from "express-session";
 
 import { enforcePasswordChange, populateUser } from "./auth";
@@ -12,6 +12,8 @@ import { createWhatsAppWebhook, startNotificationWorker } from "./notifications/
 import { startAttendanceNotificationWorker } from "./notifications/attendance";
 import { createWhatsAppBridge, startWhatsAppArchiveWorker } from "./notifications/bridge";
 import type { Database } from "./integrations/common";
+import { apiErrorHandler } from "./middleware/api-error-handler";
+import { logSafeError } from "./utils/safe-error-log";
 
 const app = express();
 const isProduction = process.env.NODE_ENV === "production";
@@ -65,31 +67,7 @@ app.use("/api", enforcePasswordChange);
 app.use("/api", api);
 app.use("/api", (_req, res) => res.status(404).json({ message: "المسار غير موجود" }));
 
-app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  console.error("API error:", error instanceof Error ? error.message : error);
-  if (res.headersSent) return;
-  if ((error as { name?: string })?.name === "ZodError") {
-    return res.status(400).json({
-      message: "البيانات المدخلة غير صالحة",
-      details: (error as { issues?: unknown }).issues,
-    });
-  }
-  const status = Number((error as { status?: number })?.status) || 500;
-  const code = (error as { code?: unknown; cause?: { code?: unknown } })?.code
-    ?? (error as { cause?: { code?: unknown } })?.cause?.code;
-  if (code === "P0011") return res.status(409).json({
-    message: "لا يمكن تعديل خطة أو حالة أمر بدأ تنفيذه أو حذف سجلاته؛ استخدم إجراءات الإنتاج",
-    message_en: "A started production plan cannot be edited or deleted. Use the production actions.",
-  });
-  if (status === 413) {
-    const limit = /^\/api\/(?:orders|customer-products)(?:\/|\?|$)/.test(_req.originalUrl) ? "16 ميجابايت" : "10 ميجابايت";
-    return res.status(413).json({ message: `حجم البيانات أكبر من الحد المسموح به (${limit})` });
-  }
-  res.status(status).json({
-    message: status === 500 ? "حدث خطأ داخلي" : String((error as Error)?.message || error),
-    ...(typeof code === "string" && code ? { code } : {}),
-  });
-});
+app.use(apiErrorHandler);
 
 async function start() {
   const server = http.createServer(app);
@@ -107,7 +85,7 @@ async function start() {
 }
 
 void start().catch((error) => {
-  console.error("Unable to start server:", error);
+  logSafeError(error, "server_start_error");
   void pool.end();
   void sessionPool.end();
   process.exitCode = 1;
