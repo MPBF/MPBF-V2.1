@@ -58,13 +58,16 @@ const {parentPort,workerData}=require('node:worker_threads');
   let obj;try{
    // Ordinary row arrays use exact numeric tokens, not rounded JS numbers.
    // Native bundles retain their original types for checksum verification.
-   obj=JSON.parse(text,text.trimStart().startsWith('[')?(key,value,context)=>{
+    obj=JSON.parse(text,text.trimStart().startsWith('[')?function(key,value,context){
     if(typeof value!=='number')return value;
+     // Numeric array elements are not text: do not let exact-number conversion
+     // silently turn unsupported lists into valid string lists.
+     if(Array.isArray(this))throw Error('Array must contain text or null values');
     if(context?.source)return context.source;
     if(Number.isSafeInteger(value))return String(value);
     throw Error('JSON numeric precision unavailable; use quoted numbers');
    }:undefined);
-  }catch(e){if(e.message==='JSON numeric precision unavailable; use quoted numbers')throw e;throw Error('Malformed JSON');}
+   }catch(e){if(e.message==='JSON numeric precision unavailable; use quoted numbers'||e.message==='Array must contain text or null values')throw e;throw Error('Malformed JSON');}
   if(!Array.isArray(obj)){parentPort.postMessage({json:obj});return;}
   if(!obj.length)throw Error('Empty file');
   if(obj.length>2000)throw Error('Row limit');
@@ -75,9 +78,13 @@ const {parentPort,workerData}=require('node:worker_threads');
     if(['__proto__','prototype','constructor'].includes(key))throw Error('Invalid or duplicate headers');
     headers.add(key);
     if(headers.size>150)throw Error('Invalid or duplicate headers');
-    if(value!==null&&!['string','boolean'].includes(typeof value))throw Error('JSON rows must be flat objects');
+    if(Array.isArray(value)){
+     if(value.some(item=>item!==null&&typeof item!=='string'))throw Error('Array must contain text or null values');
+    }else if(value!==null&&!['string','boolean'].includes(typeof value))throw Error('JSON rows must be flat objects');
    }
-   return Object.fromEntries(Object.entries(row).map(([key,value])=>[key,typeof value==='boolean'?String(value):value]));
+   // Keep the transport exact-text contract. Destination-aware validation
+   // later converts JSON string lists only for actual PostgreSQL ARRAY fields.
+   return Object.fromEntries(Object.entries(row).map(([key,value])=>[key,Array.isArray(value)?JSON.stringify(value):typeof value==='boolean'?String(value):value]));
   });
   tables=[{name:'file',headers:[...headers],rows}];
  }else throw Error('Unsupported file; use CSV, XLSX or JSON');

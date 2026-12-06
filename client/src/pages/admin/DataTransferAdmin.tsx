@@ -35,7 +35,14 @@ const knownErrors: Record<string, [string, string]> = {
   "Value must be bounded text without null bytes": ["القيمة تتجاوز 10,000 حرف أو تحتوي محرفًا غير مسموح. للصور الكبيرة، اترك العمود دون ربط.", "The value exceeds 10,000 characters or contains a forbidden character. Leave large image columns unmapped."],
   "Unsupported JSON package": ["تنسيق JSON غير مدعوم. استخدم قائمة سجلات مسطحة أو حزمة JSON مصدّرة من النظام.", "Unsupported JSON structure. Use an array of flat records or a JSON package exported by this system."],
   "Malformed JSON": ["ملف JSON غير صالح. تحقق من تنسيقه ثم أعد رفعه.", "Invalid JSON file. Check its syntax and upload it again."],
-  "JSON rows must be flat objects": ["يجب أن يحتوي ملف JSON على قائمة سجلات بحقول نصية أو رقمية أو منطقية أو فارغة، دون قوائم أو كائنات متداخلة.", "JSON must contain an array of flat records with text, numeric, boolean or null fields, without nested arrays or objects."],
+  "JSON rows must be flat objects": ["يجب أن يحتوي JSON على قائمة سجلات. الحقول تدعم النصوص والأرقام والقيم المنطقية والفارغة وقوائم النصوص، دون كائنات متداخلة.", "JSON must contain an array of records with text, numeric, boolean, null or string-list fields, without nested objects."],
+  "Whole number required": ["أدخل عددًا صحيحًا دون كسور.", "Enter a whole number without fractions."],
+  "Integer out of range": ["العدد خارج النطاق المسموح لهذا الحقل.", "The number is outside the allowed range for this field."],
+  "Exact decimal text required": ["أدخل رقمًا عشريًا صالحًا دون فواصل آلاف.", "Enter a valid decimal number without thousands separators."],
+  "Decimal scale exceeded": ["عدد المنازل العشرية أكبر من المسموح؛ صحّح القيمة دون تقريب تلقائي.", "Too many decimal places; correct the value. No automatic rounding is applied."],
+  "Text exceeds column length": ["النص أطول من الحد المسموح لهذا الحقل.", "The text exceeds this field's allowed length."],
+  "Product density must be positive": ["كثافة المنتج يجب أن تكون أكبر من صفر.", "Product density must be greater than zero."],
+  "Duplicate match key in file": ["المعرّف مكرر داخل الملف؛ صحّح السجلات المتعارضة.", "The match key is duplicated in this file; correct the conflicting records."],
   "JSON numeric precision unavailable": ["تعذّر الحفاظ على دقة الأرقام في هذا الملف. اكتب الأرقام بين علامتي اقتباس ثم أعد رفعه.", "Numeric precision could not be preserved. Quote numeric values and upload the file again."],
   "Package checksum mismatch": ["حزمة JSON تغيّرت أو تلفت. أعد تصديرها من النظام ثم ارفعها مجددًا.", "The JSON package was modified or damaged. Export it again and upload the new copy."],
   "Table checksum mismatch": ["بيانات أحد جداول الحزمة تغيّرت أو تلفت. أعد تصدير الملف ثم ارفعه مجددًا.", "A table in this package was modified or damaged. Export and upload it again."],
@@ -131,10 +138,13 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
   const [operations, setOperations] = useState<TransferOperation[]>([]);
   const [templates, setTemplates] = useState<TransferTemplate[]>([]);
   const [file, setFile] = useState<TransferFile | null>(null);
+  const [fileIdentity, setFileIdentity] = useState(0);
   const [fileName, setFileName] = useState("");
   const [fileTableName, setFileTableName] = useState("");
   const [importTargetName, setImportTargetName] = useState("");
   const [mappingColumns, setMappingColumns] = useState<Record<string, string>>({});
+  const [mappingSearch, setMappingSearch] = useState("");
+  const [mappingExpanded, setMappingExpanded] = useState(false);
   const [matchKey, setMatchKey] = useState<string[]>([]);
   const [nullColumns, setNullColumns] = useState<string[]>([]);
   const [mappingConfigs, setMappingConfigs] = useState<Record<string, TransferMapping>>({});
@@ -150,6 +160,7 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
   const [templateName, setTemplateName] = useState("");
   const [selectedTemplate, setSelectedTemplate] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const initializedMappingKey = useRef("");
   const importTargetRef = useRef("");
   const workflowHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const lastImportButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -167,6 +178,7 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
 
   const selectedFileTable = file?.tables.find((item) => item.name === fileTableName) || null;
   const targetTable = schema?.tables.find((table) => table.name === importTargetName && table.approved && table.importable) || null;
+  const mappingSchemaKey = `${fileIdentity}:${file?.receipt || fileName}|${schema?.version || ""}|${targetTable?.name || ""}|${selectedFileTable?.name || ""}|${selectedFileTable?.headers.join("\u001f") || ""}`;
   const compatibleTemplates = useMemo(
     () => templates.filter((template) => schema && template.version === schema.version),
     [templates, schema?.version],
@@ -224,8 +236,11 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
       setMappingColumns({});
       setMatchKey([]);
       setNullColumns([]);
+      initializedMappingKey.current = "";
       return;
     }
+    if (initializedMappingKey.current === mappingSchemaKey) return;
+    initializedMappingKey.current = mappingSchemaKey;
     const stored = mappingConfigs[selectedFileTable.name];
     if (stored?.table === targetTable.name) {
       const columns = writableMappingColumns(selectedFileTable.headers, targetTable, stored.columns);
@@ -237,7 +252,7 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
       setMatchKey(targetTable.keys[0] || []);
       setNullColumns([]);
     }
-  }, [selectedFileTable?.name, targetTable?.name, mappingConfigs]);
+  }, [mappingSchemaKey, mappingConfigs]);
 
   const clearWorkflow = () => {
     if(pendingApply.current)return;
@@ -311,6 +326,7 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
     }
     const requestedTarget = importTargetRef.current;
     if (!requestedTarget || !schema?.tables.some((table) => table.name === requestedTarget && table.approved && table.importable)) return;
+    setFileIdentity(identity => identity + 1);
     clearWorkflow();
     setBusy("file");
     setError(null);
@@ -564,6 +580,44 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
     const target = schema?.tables.find(t => t.name === relation.table);
     return target ? language === "ar" ? target.labelAr : target.labelEn : relation.table;
   }))].join(" · ");
+  const fieldLabel = (name: string, table?: TransferTable | null) => {
+    return name.split(",").map(key => {
+      const column = table?.columns.find(item => item.name === key);
+      return column ? language === "ar" ? column.labelAr : column.labelEn : key;
+    }).join(language === "ar" ? "، " : ", ");
+  };
+  const missingRequiredColumns = targetTable?.columns.filter(column =>
+    column.writable && !column.generated && !column.nullable && column.default === null &&
+    !Object.values(mappingColumns).includes(column.name),
+  ) ?? [];
+  const mappingCounts = useMemo(() => {
+    if (!selectedFileTable || !targetTable) return { mapped: 0, skipped: 0, derived: 0, required: 0 };
+    const headers = selectedFileTable.headers;
+    const mapped = headers.filter(header => Boolean(mappingColumns[header]));
+    const skipped = headers.length - mapped.length;
+    const mappedTargets = new Set(Object.values(mappingColumns).filter(Boolean));
+    const derived = targetTable.columns.filter(column =>
+      !mappedTargets.has(column.name) && (!column.writable || column.generated || column.default !== null),
+    ).length;
+    const required = targetTable.columns.filter(column =>
+      column.writable && !column.generated && !column.nullable && column.default === null &&
+      !Object.values(mappingColumns).includes(column.name),
+    ).length;
+    return { mapped: mapped.length, skipped, derived, required };
+  }, [selectedFileTable, targetTable, mappingColumns]);
+  const filteredMappingHeaders = useMemo(() => {
+    if (!selectedFileTable || !targetTable) return [];
+    const query = mappingSearch.trim().toLocaleLowerCase();
+    return selectedFileTable.headers.filter(header => {
+      if (!query) return true;
+      const destination = targetTable.columns.find(column => column.name === mappingColumns[header]);
+      return `${header} ${destination?.name || ""} ${destination?.labelAr || ""} ${destination?.labelEn || ""}`.toLocaleLowerCase().includes(query);
+    });
+  }, [selectedFileTable, targetTable, mappingSearch, mappingColumns]);
+  const duplicateDestinations = useMemo(() => {
+    const mapped = Object.values(mappingColumns).filter(Boolean);
+    return [...new Set(mapped.filter((column, index) => mapped.indexOf(column) !== index))];
+  }, [mappingColumns]);
 
   return (
     <div className="transfer-page">
@@ -657,14 +711,14 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
           className="transfer-hidden-file-input"
           data-transfer-file-input="true"
           type="file"
-          accept=".csv,.xlsx,.xls,.json,.zip,application/json,text/csv,application/zip"
+          accept=".csv,.xlsx,.json,application/json,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           aria-label={tr("اختر ملفاً لاستيراده إلى الجدول المحدد", "Choose a file to import into the selected table")}
           onChange={handleFile}
         />
 
         {importTargetName && file && targetTable && <section className="panel transfer-section transfer-import-workflow" aria-live="polite">
           <div className="panel-head">
-            <div><div className="eyebrow">{tr("استيراد جدول محدد", "SINGLE-TABLE IMPORT")}</div><h3 ref={workflowHeadingRef} tabIndex={-1}>{tr("استيراد إلى", "Import into")} {language === "ar" ? targetTable.labelAr : targetTable.labelEn}</h3><p>{tr("الوجهة ثابتة لهذا المسار؛ اختر جدول المصدر واربط الأعمدة لمراجعة التغييرات قبل التطبيق.", "The target is locked for this workflow. Choose a source table and map its columns to review changes before applying.")} · <code className="mono">{targetTable.name}</code></p></div>
+            <div><div className="eyebrow">{tr("استيراد جدول محدد", "SINGLE-TABLE IMPORT")}</div><h3 ref={workflowHeadingRef} tabIndex={-1}>{tr("استيراد إلى", "Import into")} {language === "ar" ? targetTable.labelAr : targetTable.labelEn}</h3><p><code className="mono">{targetTable.name}</code></p></div>
             <button type="button" className="btn btn-muted" onClick={closeImportWorkflow} disabled={busy !== "" || Boolean(pendingApply.current)}><X size={15} />{tr("إغلاق الاستيراد", "Close import")}</button>
           </div>
           <div className="transfer-section-body">
@@ -674,7 +728,7 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
               <input type="checkbox" checked={confirmLocalIds} disabled={busy !== "" || Boolean(pendingApply.current)} onChange={(event) => { clearWorkflow(); setConfirmLocalIds(event.target.checked); }} />
               <span><strong>{tr("أؤكد أن المعرّفات الرقمية في الملف تشير إلى سجلات قاعدة البيانات الحالية", "I confirm numeric IDs in this file refer to records in the current database")}</strong><small>{tr("قد تشير المعرّفات الأساسية أو المرتبطة إلى سجلات مختلفة في قاعدة أخرى؛ اترك التأكيد غير محدد ما لم تتحقق من مصدرها.", "Primary or foreign IDs may refer to different records in another database; leave unchecked unless you have verified their source.")}</small></span>
             </label>}
-            <div className="transfer-password-note"><ShieldCheck size={15} /><span>{tr("عند استيراد مستخدمين جدد، يحفظ الخادم تجزئة كلمة مرور عشوائية غير قابلة للاستخدام ويلزم تغييرها؛ يعيّن المسؤول كلمة صالحة من إدارة المستخدمين. لا تُستورد كلمات مرور المستخدمين الحاليين ولا تُصدّر أو تُحدّث.", "For new users, the server stores a random, unusable password hash and requires a change; an admin sets a usable password in user management. Existing users’ passwords are never imported, exported or updated.")}</span></div>
+            {targetTable.name === "users" && <div className="transfer-password-note"><ShieldCheck size={15} /><span>{tr("عند استيراد مستخدمين جدد، يحفظ الخادم تجزئة كلمة مرور عشوائية غير قابلة للاستخدام ويلزم تغييرها؛ يعيّن المسؤول كلمة صالحة من إدارة المستخدمين. لا تُستورد كلمات مرور المستخدمين الحاليين ولا تُصدّر أو تُحدّث.", "For new users, the server stores a random, unusable password hash and requires a change; an admin sets a usable password in user management. Existing users’ passwords are never imported, exported or updated.")}</span></div>}
             <div className="transfer-import-target"><span>{tr("جدول الوجهة", "Target table")}</span><strong>{language === "ar" ? targetTable.labelAr : targetTable.labelEn}</strong><code className="mono">{targetTable.name}</code></div>
             <div className="transfer-flow-grid" style={{ marginTop: 14 }}>
               <div className="transfer-field"><label htmlFor="transfer-file-table">{tr("جدول المصدر في الملف", "Source table in file")}</label><select id="transfer-file-table" value={fileTableName} disabled={busy !== "" || Boolean(pendingApply.current)} onChange={(event) => { rememberCurrentMapping(); clearWorkflow(); setFileTableName(event.target.value); }}>
@@ -683,11 +737,37 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
               <div className="transfer-field"><label>{tr("تنسيق الملف", "File format")}</label><div className="transfer-file-type">{fileName.split(".").pop()?.toUpperCase() || tr("ملف", "File")}</div></div>
             </div>
             {selectedFileTable && <div style={{ marginTop: 14 }}>
-              <div className="panel-head transfer-mapping-heading"><div><strong>{tr("ربط الأعمدة", "Column mapping")}</strong><small className="cell-sub">{tr("تم اقتراح المطابقة الدقيقة غير الملتبسة فقط؛ الحقل الفارغ يتجاوز العمود.", "Only exact, unambiguous matches are suggested; an empty target skips the column.")}</small></div></div>
-              <div className="transfer-mapping-list">
-                {selectedFileTable.headers.map((header) => <div className="transfer-mapping-row" key={header}>
-                  <code>{header}</code><ArrowLeftRight className="transfer-map-arrow" size={15} />
-                  <select aria-label={`${tr("وجهة العمود", "Column target")} ${header}`} value={mappingColumns[header] || ""} disabled={busy !== "" || Boolean(pendingApply.current)} onChange={(event) => {
+              <div className="transfer-mapping-summary" data-transfer-mapping-summary>
+                <div><strong>{tr("ربط الأعمدة", "Column mapping")}</strong><span>{tr("مطابقة دقيقة تلقائية", "Exact automatic matches")}</span></div>
+                <div className="transfer-mapping-counts" aria-live="polite">
+                  <span className="is-mapped">{tr("مربوط", "Mapped")} <b>{numberLabel(mappingCounts.mapped, language)}</b></span>
+                  <span>{tr("متجاوز", "Skipped")} <b>{numberLabel(mappingCounts.skipped, language)}</b></span>
+                  <span>{tr("مشتق", "Derived")} <b>{numberLabel(mappingCounts.derived, language)}</b></span>
+                  <span className={mappingCounts.required ? "is-required" : ""}>{tr("مطلوب غير مربوط", "Required unmapped")} <b>{numberLabel(mappingCounts.required, language)}</b></span>
+                </div>
+                <button type="button" className="btn btn-muted transfer-mapping-toggle" data-transfer-mapping-toggle aria-expanded={mappingExpanded} aria-controls="transfer-mapping-editor" onClick={() => setMappingExpanded(value => !value)}>
+                  {mappingExpanded ? tr("إخفاء الربط", "Hide mappings") : tr("مراجعة الربط", "Review mappings")} <ChevronDown size={15} />
+                </button>
+              </div>
+              {missingRequiredColumns.length > 0 && <p className="transfer-map-duplicate" data-transfer-missing-fields>{tr("حقول مطلوبة غير مربوطة:", "Required fields not mapped:")} {missingRequiredColumns.map(column => fieldLabel(column.name, targetTable)).join(language === "ar" ? "، " : ", ")}</p>}
+              <div className="transfer-import-steps" aria-label={tr("مراحل الاستيراد", "Import stages")}>
+                <span className="is-complete"><CheckCircle2 size={14} />{tr("اختيار الملف", "Choose")}</span><i />
+                <span className={!preview ? "is-current" : "is-complete"}>{preview ? <CheckCircle2 size={14} /> : <FileSpreadsheet size={14} />}{tr("مراجعة الربط", "Review")}</span><i />
+                <span className={preview ? "is-current" : ""}><ShieldCheck size={14} />{tr("تأكيد", "Confirm")}</span>
+              </div>
+              <div id="transfer-mapping-editor" hidden={!mappingExpanded}>
+              <div className="transfer-mapping-tools">
+                <label htmlFor="transfer-mapping-search">{tr("بحث في الأعمدة", "Search columns")}</label>
+                <input id="transfer-mapping-search" data-transfer-mapping-search type="search" value={mappingSearch} placeholder={tr("اسم عمود المصدر أو الوجهة", "Source or destination field")} onChange={event => setMappingSearch(event.target.value)} />
+                <span>{numberLabel(selectedFileTable.headers.length, language)} {tr("عمود مصدر", "source columns")}</span>
+              </div>
+              <div className="transfer-mapping-table-wrap">
+              <table className="transfer-mapping-table" data-transfer-mapping-table>
+                <thead><tr><th>{tr("عمود الملف", "File column")}</th><th aria-label={tr("الاتجاه", "Direction")}></th><th>{tr("حقل الوجهة", "Destination field")}</th></tr></thead>
+                <tbody>
+                {filteredMappingHeaders.map((header) => <tr key={header} data-transfer-mapping-row={header} className={!mappingColumns[header] ? "is-skipped" : ""}>
+                  <td><code dir="auto">{header}</code>{!mappingColumns[header] && <small>{targetTable.columns.some(column => column.name === header && !column.writable) ? tr("محسوب تلقائيًا", "Calculated automatically") : tr("لن يُستورد", "Not imported")}</small>}</td><td><ArrowLeftRight className="transfer-map-arrow" size={15} /></td>
+                  <td><select data-transfer-mapping-select={header} aria-label={`${tr("وجهة العمود", "Column target")} ${header}`} value={mappingColumns[header] || ""} disabled={busy !== "" || Boolean(pendingApply.current)} onChange={(event) => {
                     clearWorkflow();
                     const columns = { ...mappingColumns, [header]: event.target.value };
                     setMappingColumns(columns);
@@ -699,9 +779,16 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
                       const localIdConfirmationNeeded = foreignNumeric && !confirmLocalIds;
                       return <option key={column.name} value={column.name} disabled={localIdConfirmationNeeded}>{language === "ar" ? column.labelAr : column.labelEn} · {column.name}{localIdConfirmationNeeded ? ` — ${tr("يتطلب تأكيد المعرّفات المحلية", "requires local-ID confirmation")}` : ""}</option>;
                     })}
-                  </select>
-                </div>)}
+                  </select></td>
+                </tr>)}
+                {!filteredMappingHeaders.length && <tr><td colSpan={3}>{tr("لا توجد أعمدة مطابقة للبحث", "No columns match this search")}</td></tr>}
+                </tbody>
+              </table>
               </div>
+              {duplicateDestinations.length > 0 && <div className="transfer-map-duplicate" role="alert">{tr("توجد وجهات مكررة. اختر وجهة مختلفة أو تجاوز أحد الأعمدة:", "Duplicate destinations detected. Choose a different field or skip one source column:")} {duplicateDestinations.map(name => fieldLabel(name, targetTable)).join("، ")}</div>}
+              </div>
+              <details className="transfer-advanced">
+              <summary>{tr("خيارات المطابقة والقيم الفارغة والقوالب", "Matching, blank-value and template options")} <small>{matchKey.join(" + ") || "—"}{nullColumns.length > 0 ? ` · NULL: ${numberLabel(nullColumns.length, language)}` : ""}</small></summary>
               <div className="transfer-flow-grid" style={{ marginTop: 12 }}>
                 <div className="transfer-field"><label htmlFor="transfer-key">{tr("مفتاح مطابقة السجلات الموجودة", "Existing-row match key")}</label>
                   <select id="transfer-key" value={JSON.stringify(matchKey)} disabled={!targetTable.keys.length || busy !== "" || Boolean(pendingApply.current)} onChange={(event) => { clearWorkflow(); setMatchKey(JSON.parse(event.target.value) as string[]); }}>
@@ -726,11 +813,14 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
                 <button type="button" className="btn btn-muted" onClick={useTemplate} disabled={!selectedTemplate || busy !== "" || Boolean(pendingApply.current)}><ChevronDown size={15} />{tr("تطبيق القالب", "Apply template")}</button>
                 <input aria-label={tr("اسم القالب", "Template name")} placeholder={tr("اسم القالب", "Template name")} value={templateName} disabled={busy !== "" || Boolean(pendingApply.current)} onChange={(event) => setTemplateName(event.target.value)} />
                 <button type="button" className="btn btn-muted" onClick={() => void saveTemplate()} disabled={!templateName.trim() || busy !== "" || Boolean(pendingApply.current)}><Save size={15} />{tr("حفظ الربط", "Save mapping")}</button>
+              </div>
+              </details>
+              <div className="transfer-template-row">
                 <button type="button" className="btn btn-primary" onClick={() => {
                   rememberCurrentMapping();
                   const mapping = currentMapping();
                   if (mapping) void createPreview(mapping);
-                }} disabled={!targetTable || !selectedFileTable || (file.source === "external" && !confirmLocalIds) || busy !== "" || Boolean(pendingApply.current)}>
+                }} disabled={!targetTable || !selectedFileTable || duplicateDestinations.length > 0 || (file.source === "external" && !confirmLocalIds) || busy !== "" || Boolean(pendingApply.current)}>
                   <FileSpreadsheet size={16} />{busy === "preview" ? tr("جارٍ إعداد المعاينة…", "Preparing preview…") : tr("معاينة الاستيراد", "Preview import")}
                 </button>
               </div>
@@ -780,7 +870,8 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
                 </div>}
                 {row.errors.length > 0 && <ul className="transfer-row-errors">{row.errors.map((item, index) => {
                   const message = knownErrorMessage(item.message, tr);
-                  return <li key={`${item.column}-${index}`}>{item.column && <><code>{item.column}</code>: </>}{message || tr("تعذر التحقق من هذه القيمة", "This value could not be validated")} <details><summary>{tr("تفاصيل فنية", "Technical details")}</summary><code dir="ltr">{item.message || "ROW_VALIDATION_ERROR"}</code></details></li>;
+                  const errorTable = schema?.tables.find(table => table.name === row.table);
+                  return <li key={`${item.column}-${index}`}>{item.column && <><strong>{fieldLabel(item.column, errorTable)}</strong>: </>}{message || tr("تعذر التحقق من هذه القيمة", "This value could not be validated")} <details><summary>{tr("تفاصيل فنية", "Technical details")}</summary><code dir="ltr">{item.message || "ROW_VALIDATION_ERROR"}</code></details></li>;
                 })}</ul>}
                 {preview.kind === "import" && isBlocked && schema?.tables.some(table => table.name === row.table) && <>
                   {editingRow === row.index

@@ -31,9 +31,10 @@ assert.deepEqual(file.tables[0].rows[1], { name: "Next", phone: "0500000000", ac
 assert.equal(Object.hasOwn(file.tables[0].rows[1], "blank"), false);
 assert.equal(bundles, 0);
 checks += 6;
-for (const text of ['[null]', '[1]', '["row"]', '[[]]', '[{"nested":{}}]', '[{"nested":[]}]']) {
-  await rejects(text, /JSON rows must be flat objects/);
+for (const text of ['[null]', '[1]', '["row"]', '[[]]', '[{"nested":{}}]']) {
+  await rejects(text, /JSON rows must be flat objects|Array must contain text or null values/);
 }
+assert.equal((await parse('[{"colors":[]}]')).tables[0].rows[0].colors, "[]"); checks++;
 await rejects("[]", /Empty file/);
 await rejects("[{", /Malformed JSON/);
 await rejects("null", /Unsupported JSON package/);
@@ -61,7 +62,7 @@ if (process.argv[2]) {
   assert.equal(imported.tables[0].rows.length, original.length);
   for (let i = 0; i < original.length; i++) {
     for (const [key, value] of Object.entries(original[i])) {
-      assert.equal(imported.tables[0].rows[i][key], value === null ? null : String(value));
+      assert.equal(imported.tables[0].rows[i][key], value === null ? null : Array.isArray(value) ? JSON.stringify(value) : String(value));
     }
   }
   console.log(`Uploaded fixture: ${original.length} rows verified without database access.`);
