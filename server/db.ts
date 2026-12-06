@@ -30,7 +30,9 @@ function loadDotEnvFile() {
   }
 }
 
-loadDotEnvFile();
+// Published instances must use their runtime-provided production credentials,
+// never a workspace .env accidentally included in a publish snapshot.
+if (process.env.NODE_ENV !== "production") loadDotEnvFile();
 
 neonConfig.webSocketConstructor = ws;
 

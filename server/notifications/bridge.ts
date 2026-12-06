@@ -5,7 +5,7 @@ import { safeEqual } from "../integrations/security";
 import { appendArchivePacket, archiveOutbound, archivePacket, packetKey, localArchiveOrigin, readArchiveState } from "./archive";
 import { readSettings } from "./service";
 import type { WhatsAppRuntimeStatus } from "../../shared/whatsapp-archive";
-import { bridgeSecret, primaryUrl } from "./bridge-config";
+import { archiveSyncEnabled, bridgeSecret, primaryUrl } from "./bridge-config";
 import { applyAttendanceAuthority, attendanceAuthorityInput } from "./attendance-authority";
 import { readStoredMedia, sendMedia, startWhatsAppMediaWorker, type PrivateMediaStore } from "./media";
 import { WHATSAPP_MEDIA_FILE_LIMIT, WHATSAPP_MEDIA_TYPES } from "../../shared/whatsapp-media";
@@ -35,8 +35,9 @@ export async function whatsappRuntimeStatus(db: Database): Promise<WhatsAppRunti
   const sync = ready ? (await db.query(`SELECT last_success_at,error_code FROM notification_whatsapp_sync WHERE id=1`)).rows[0] : null;
   const last = ready ? (await db.query(`SELECT max(created_at) AS stamp FROM notification_whatsapp_events
     WHERE payload->>'kind'='webhook'`)).rows[0]?.stamp : null;
-  const secret = bridgeSecret();
-  const primary = primaryUrl();
+  const enabled = archiveSyncEnabled();
+  const secret = enabled ? bridgeSecret() : null;
+  const primary = enabled ? primaryUrl() : null;
   return { environment: production ? "production" : "development", schema_ready: ready, last_webhook_at: last ?? null,
     sync: { mode: production ? "primary" : "mirror", configured: !!secret && (production || !!primary),
       primary_url: primary, last_success_at: sync?.last_success_at ?? null, error_code: sync?.error_code ?? null } };
@@ -59,6 +60,13 @@ async function importEnvelopes(db: Database, entries: Envelope[]) {
 // Attendance claims are a separate, fixed-purpose capability, not archive events.
 export function createWhatsAppBridge(db: Database, store?: PrivateMediaStore) {
   const router = Router();
+  // Block both directions, including old authenticated mirrors, without
+  // disabling the independent, authenticated attendance authority.
+  router.use(["/events", "/media"], (_req,res,next) => {
+    res.set("Cache-Control","no-store");
+    if (!archiveSyncEnabled()) return res.status(503).json({ code:"ARCHIVE_SYNC_DISABLED" });
+    next();
+  });
   router.use((req,res,next) => {
     try {
       const key = bridgeSecret();
@@ -109,6 +117,8 @@ export function createWhatsAppBridge(db: Database, store?: PrivateMediaStore) {
 }
 
 export async function readPrimaryMedia(key: string, fetcher: typeof fetch = fetch) {
+  if (!archiveSyncEnabled())
+    throw httpError(503,"جلب مرفقات الإنتاج إلى المعاينة معطّل لفصل البيئتين","Production attachment access from preview is disabled to isolate environments");
   const url = primaryUrl(), secret = bridgeSecret();
   if (!url || !secret) throw httpError(503,"مزامنة المصدر الأساسي غير مهيأة","Primary archive synchronization is not configured");
   try {
@@ -142,6 +152,7 @@ export async function readPrimaryMedia(key: string, fetcher: typeof fetch = fetc
 
 export async function synchronizeWhatsAppArchive(db: Database, fetcher: typeof fetch = fetch) {
   if (process.env.NODE_ENV === "production") return { synchronized:false, reason:"PRIMARY_ENVIRONMENT" };
+  if (!archiveSyncEnabled()) return { synchronized:false, reason:"ARCHIVE_SYNC_DISABLED" };
   const url = primaryUrl(), secret = bridgeSecret();
   if (!url || !secret) return { synchronized:false, reason:"SYNC_NOT_CONFIGURED" };
   await requireArchiveSchema(db);

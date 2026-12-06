@@ -76,6 +76,13 @@ If a credential still can't be decrypted (e.g. the previous secret was lost), co
 - **Multi-channel Notifications**: Integrates with Meta WhatsApp Business API, Taqnyat SMS, and Twilio WhatsApp for alerts and customer communication.
 
 ### Internal notification inbox
+Development and production data must remain isolated. WhatsApp archive
+replication is disabled by default and currently configured off through
+`WHATSAPP_ARCHIVE_SYNC_ENABLED=false`; a retained peer URL or key must not
+reenable it. Preserve copied history and the independent authenticated
+attendance-authority checks. See `docs/environment-data-isolation.md` for the
+connection audit, verification commands, and production verification limits.
+
 WhatsApp archive and same-number development/production replication are documented
 in `docs/whatsapp-archive-and-sync.md`. Apply the reviewed additive notification
 installer in development only; never use startup DDL or broad schema pushes.

@@ -45,14 +45,24 @@ Keep Meta's `messages` subscription enabled; enabling any extra echo field
 depends on account capabilities and requires separate provider configuration.
 The receiving endpoint remains independent of the outbound enabled switch.
 
-The default operating model is production as the primary archive, development
-as its mirror. If development sleeps, production still persists received events.
+The approved operating model is isolated development and production archives:
+cross-environment replication is **off**. Existing copied messages are retained.
+The supported optional mirror model keeps production as the primary archive.
+If development sleeps, production still persists received events.
 When development returns, it resumes after the durable cursor. Autoscale wakes
 for incoming HTTP requests; this is not a guarantee of external provider uptime.
 No changes to Meta configuration, public domains, or actual test sends are made
 by the migration or synchronization code.
 
 ## Configure replication after publishing
+
+Replication now requires `WHATSAPP_ARCHIVE_SYNC_ENABLED=true` explicitly.
+Its default is disabled; the current approved configuration is `false`.
+Do not enable it without renewed owner approval to copy conversation content.
+When disabled, background/manual synchronization makes no remote calls, archive
+event GET/POST and bridge media routes reject access, and preview cannot fetch
+production attachments. Local signed reception and local history remain active.
+The runtime status reports synchronization unconfigured while disabled.
 
 Set the same dedicated random **`WHATSAPP_SYNC_SECRET`** in the appropriate
 Secrets environments (32–500 characters). Do not reuse the Meta access token,
@@ -62,7 +72,7 @@ Set **`WHATSAPP_PRIMARY_URL`** to the verified HTTPS production origin only
 (no path/query/credentials). Production runs with `NODE_ENV=production`;
 development runs with `NODE_ENV=development`. Restart/re-publish after changes.
 
-Only when configured, the development worker pushes its locally-created archive
+Only when explicitly enabled and configured, the development worker pushes its locally-created archive
 events and pulls the production journal every 15 seconds. Production imports
 development outbound history, not executable send requests. The worker also
 archives local outgoing records independently of synchronization configuration.
@@ -72,9 +82,12 @@ Endpoints `/api/notifications/bridge/events` (GET/POST) require the dedicated
 secret in a Bearer header, have fixed archive-only capabilities, restrict events
 to the configured WABA and phone ID, and return no-store responses. Mirror
 requests use HTTPS with redirects prohibited. Never expose this secret in chat.
-Rotate it in both environments when needed. Disabling/removing it stops only
-replication and development's attendance-authority checks, not the local signed
-webhook, production's local authority or manually confirmed regular sending.
+Rotate it in both environments when needed. Use the archive-specific enabled
+flag to stop replication: do not remove the shared key or primary origin merely
+to disable archive copying. Those settings are also used by development's
+attendance-authority checks, which must remain authenticated and fail closed.
+Disabling the archive flag does not change local signed reception, production's
+attendance authority, consent, or manually confirmed regular sending.
 
 Journal imports are transactional and deduplicated by a stable canonical hash.
 Writers hold one transaction-scoped advisory lock before allocating journal IDs;
