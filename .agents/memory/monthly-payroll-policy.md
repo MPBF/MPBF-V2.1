@@ -19,6 +19,12 @@ The original assigned-shift workday rule is superseded by the owner's final dail
 
 **How to apply:** Preserve the monetary rate parameters independently of attendance entitlement; do not restore shift-based absence or deduct the reserved break from a complete ordinary day's salary.
 
+The owner explicitly reconfirmed that a complete ordinary attendance day earns seven basic hours without salary shortfall, including seven hours worked without a break.
+
+**Why:** When asked whether counting the full day as seven basic hours matched the intended policy, the owner answered «نعم، الاحتساب صحيح».
+
+**How to apply:** Preserve this entitlement when reviewing attendance or aligning payroll calculations; do not change the full-day requirement to eight net hours.
+
 Food and other allowances are monthly salary components; the later approved absence rule below supersedes the original no-proration rule. Approved leave is excluded from automatic absence deductions and presented for paid/unpaid review. Payroll has separate permissions from attendance access. Attendance retrieval, manual daily entries and monthly Excel import operate on separate payroll records; refreshing attendance must not overwrite manual edits without confirmation.
 
 **Why:** The user explicitly approved the proposed payroll design including these safeguards.
