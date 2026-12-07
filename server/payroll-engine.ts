@@ -95,7 +95,7 @@ export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTot
     const day = days.get(date);
     if (!day || day.status === "pending") { pending++; continue; }
     if (day.status === "worked") {
-      if (day.source === "attendance" && day.attendanceTotals) {
+      if (day.attendanceTotals) {
         overtimeMinutes += day.attendanceTotals.overtimeMinutes;
         if (day.scheduled !== false && day.attendanceTotals.basicTargetMinutes > 0)
           deductionMinutes += 480 * day.attendanceTotals.shortfallMinutes / day.attendanceTotals.basicTargetMinutes;
@@ -170,8 +170,19 @@ export function markManualChanges(before: PayrollEntry[], after: PayrollEntry[])
     const prev = original.get(`${entry.userId}:${day.date}`);
     if (isDeepStrictEqual(prev, day)) continue;
     if (!day.note && day.status !== "pending") payrollError(`A review note is required: ${entry.userId} / ${day.date}`);
+    // A note does not change the trusted payroll inputs on an attendance day.
     day.source = "manual";
-    delete day.attendanceTotals;
+    const sameAttendance = prev && prev.status === day.status && prev.minutes === day.minutes;
+    if (sameAttendance && prev.attendanceTotals) {
+      // Keep the previously verified totals and preserve the note on a refresh.
+      day.attendanceTotals = prev.attendanceTotals;
+    } else {
+      delete day.attendanceTotals;
+    }
+    if (sameAttendance) {
+      day.scheduled = prev.scheduled;
+      continue;
+    }
     // Editing hours/notes does not change the stored assignment designation.
     // A newly entered worked/absent day explicitly designates a workday.
     day.scheduled = day.status === "worked" && prev?.status === "worked" && typeof prev.scheduled === "boolean"

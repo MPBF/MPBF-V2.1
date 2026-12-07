@@ -117,11 +117,12 @@ router.post("/:month/preview", write, route(async (req, res) => {
     markManualChanges(current.entries, entries);
     entries = entries.map(entry => {
       const previous = current.entries.find(old => old.userId === entry.userId);
-      // Editing one row must not recalculate untouched historical colleagues.
-      const same = previous && isDeepStrictEqual(
-        { ...entry, calculationVersion: undefined },
-        { ...previous, other: previous.other ?? "0.00", calculationVersion: undefined },
-      );
+      const financialInputs = (value: PayrollEntry) => ({
+        salary: value.salary, food: value.food, other: value.other ?? "0.00", monthlySummary: value.monthlySummary,
+        days: value.days.map(({ date, status, minutes, scheduled, attendanceTotals }) =>
+          ({ date, status, minutes, scheduled, attendanceTotals })),
+      });
+      const same = previous && isDeepStrictEqual(financialInputs(entry), financialInputs(previous));
       if (entry.monthlySummary && Number(entry.salary) <= 0) {
         payrollError(`Missing positive basic salary for employee ID: ${entry.userId}`);
       }

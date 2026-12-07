@@ -38,16 +38,36 @@ and `attendance_day_exceptions`. Existing closed attendance gets a consistent
 completed status; event timestamps, checkout values and financial snapshots
 are preserved. No business tables are reset.
 
-`npx tsx scripts/apply-daily-attendance-migration.ts` is development-only.
-Apply the reviewed SQL explicitly to other environments only after the required
-approval. There is no startup DDL. The expiry worker starts once with the server,
-runs every minute and reconciles again on attendance interaction, under the
-same per-user lock used for punches and corrections.
+Migration `0033_attendance_policy_effective_date.sql` records the first Riyadh
+accounting date for the new absence policy. It uses the first employee check-in
+with a daily policy snapshot if daily sessions already exist, or the Riyadh date
+of the migration for a new rollout. Reruns preserve the recorded date. Historical
+sessions use the shift recorded on the session. Payroll refresh keeps the older
+assignment rules and leaves uncertain or conflicting attendance pending.
 
-Central location policy must be explicitly reviewed and saved under HR audit.
-Migration copies an existing site only when all active shift definitions agree
-on a valid geofence configuration. Otherwise employee recording fails closed;
-the system never guesses coordinates or disables location protection.
+### Release checks
+
+1. Rehearse migrations `0032` and `0033` in order on an isolated copy of the
+   previous schema. Confirm that the effective Riyadh date matches the agreed
+   rollout and that historical attendance and payroll snapshots are preserved.
+   Apply the reviewed SQL separately from application startup.
+2. Approve the central location policy before starting the release. Migration
+   `0032` copies the configuration only when all active shift definitions agree.
+   If the scope is ambiguous, prepare the approved `attendance_session_policy`
+   setting as part of the database rollout. Confirm the configuration in a staging
+   instance through the HR audit screen.
+3. Production startup checks the schema, indexes, effective date and location
+   policy before listening. It performs no migrations. Keep the previous
+   application version available until staging has verified check-in, checkout,
+   the audit report and a payroll preview.
+4. Revoke the exposed Meta app secret and WhatsApp token at the provider.
+   Configure the replacements using the documented secret and connector settings.
+   [Notification operations](notifications-operations.md).
+
+The development runner `npx tsx scripts/apply-daily-attendance-migration.ts`
+applies both migrations to the configured development database. The expiry worker
+runs every minute and reconciles on attendance interaction under the same
+per-user lock used for punches and corrections.
 
 Only confirmations for actual new attendance punches continue under the
 existing notification settings. Fixed-shift start/end reminders are not generated

@@ -8,9 +8,9 @@ import { db } from "./db";
 import { dayRange, monthRange, summarizeAttendance } from "./hr-report";
 import { correctAttendance, correctionInput, correctAttendanceBulk, bulkCorrectionInput } from "./hr-correction";
 import attendanceWorkbookRouter from "./attendance-workbook";
-import { ATTENDANCE_POLICY_KEY, attendancePolicyInput, readAttendancePolicy } from "./attendance-policy";
+import { ATTENDANCE_POLICY_KEY, attendancePolicyInput, readAttendanceEffectiveDate, readAttendancePolicy } from "./attendance-policy";
 import { reconcileAttendanceSessions } from "./attendance-session-expiry";
-import { calculateAttendanceSession, DEFAULT_ATTENDANCE_POLICY } from "../shared/attendance-calculation";
+import { calculateAttendanceSession, calculateLegacyAttendanceSession } from "../shared/attendance-calculation";
 
 const router = Router();
 const hrAdmin = requireAnyPermission("manage_hr", "manage_attendance", "admin");
@@ -208,6 +208,8 @@ router.get("/attendance-events", handle(async (req, res) => {
     shift_name_ar: shift_definitions.name_ar,
     shift_name_en: shift_definitions.name_en,
     expected_minutes: attendance_sessions.expected_minutes,
+    check_in_at: attendance_sessions.check_in_at,
+    check_out_at: attendance_sessions.check_out_at,
     policy_snapshot: attendance_sessions.policy_snapshot,
     session_status: attendance_sessions.session_status,
     source: attendance_events.source,
@@ -471,11 +473,13 @@ router.post("/attendance-sessions/:id/checkout", handle(async (req, res) => {
     const originalEvents = await tx.select({ id: attendance_events.id, action: attendance_events.action,
       at: attendance_events.occurred_at }).from(attendance_events)
       .where(eq(attendance_events.session_id, current.id));
-    const calculation = calculateAttendanceSession([
+    const movements = [
       ...originalEvents,
       ...(latest.action === "break_start" ? [{ action: "break_end", at: breakEndAt! }] : []),
       { action: "check_out", at: occurredAt },
-    ], new Date(), current.policy ?? DEFAULT_ATTENDANCE_POLICY);
+    ];
+    const calculation = current.policy ? calculateAttendanceSession(movements, new Date(), current.policy)
+      : calculateLegacyAttendanceSession(movements, new Date(), 0);
     if (calculation.state !== "completed")
       return { error: { status: 409, message: "حركات الجلسة غير صالحة؛ استخدم التصحيح الكامل" } };
     if (latest.action === "break_start") {
@@ -542,7 +546,7 @@ router.get("/attendance-summary", handle(async (req, res) => {
   if (sectionId) userConditions.push(eq(users.section_id, sectionId));
   const monthStart = new Date(range.start.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const monthEnd = new Date(range.end.getTime() - 1 + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const [employeeRows, sessionRows, assignmentRows, leaves, exceptions] = await Promise.all([
+  const [employeeRows, sessionRows, assignmentRows, leaves, exceptions, effectiveDate] = await Promise.all([
     db.select({
       id: users.id,
       username: users.username,
@@ -594,6 +598,7 @@ router.get("/attendance-summary", handle(async (req, res) => {
     db.select().from(attendance_day_exceptions).where(and(
       gte(attendance_day_exceptions.accounting_date, monthStart), lte(attendance_day_exceptions.accounting_date, monthEnd),
     )),
+    readAttendanceEffectiveDate(),
   ]);
   const eventRows = await db.select({
     id: attendance_events.id,
@@ -612,10 +617,18 @@ router.get("/attendance-summary", handle(async (req, res) => {
       sessionRows.length ? inArray(attendance_events.session_id, sessionRows.map((session) => session.id)) : sql`false`,
     ),
   )).orderBy(attendance_events.occurred_at, attendance_events.id);
+  const eventsByUser = new Map<number, typeof eventRows>();
+  for (const event of eventRows) {
+    const own = eventsByUser.get(event.userId) ?? [];
+    own.push(event);
+    eventsByUser.set(event.userId, own);
+  }
+  const now = new Date();
   const rows = employeeRows.map((employee) => ({
     ...employee,
-    ...summarizeAttendance(employee.id, eventRows, assignmentRows, range, new Date(), sessionRows, {
+    ...summarizeAttendance(employee.id, eventsByUser.get(employee.id) ?? [], assignmentRows, range, now, sessionRows, {
       serviceStart: employee.serviceStart ?? (employee.createdAt ? new Date(+employee.createdAt + 10800000).toISOString().slice(0, 10) : null),
+      effectiveDate,
       approvedLeaves: leaves.filter(leave => leave.userId === employee.id),
       exceptions: exceptions.filter(exception => exception.user_id === employee.id).map(exception => exception.accounting_date),
     }),

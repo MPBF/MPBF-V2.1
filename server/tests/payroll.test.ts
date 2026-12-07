@@ -108,6 +108,21 @@ describe("daily payroll rules", () => {
     markManualChanges([], [edited]);
     expect(edited.days[0]).toMatchObject({ source: "manual", scheduled: true });
   });
+  test("a note preserves verified standard-day pay and rejects altered derived figures", () => {
+    const before = fullEntry();
+    before.days[0] = { ...day(before.days[0].date, 420), source: "attendance", scheduled: true,
+      attendanceTotals: { basicMinutes: 420, overtimeMinutes: 0, shortfallMinutes: 0, basicTargetMinutes: 420 } };
+    const after = structuredClone(before);
+    after.days[0].note = "Reviewed note only";
+    after.days[0].attendanceTotals!.overtimeMinutes = 120;
+    markManualChanges([before], [after]);
+    expect(after.days[0]).toMatchObject({ source: "manual", attendanceTotals: before.days[0].attendanceTotals });
+    expect(calculatePayroll(after, month)).toEqual(calculatePayroll(before, month));
+    const changedTime = structuredClone(after);
+    changedTime.days[0].minutes = 300;
+    markManualChanges([after], [changedTime]);
+    expect(changedTime.days[0].attendanceTotals).toBeUndefined();
+  });
   test("editing unscheduled attendance notes preserves trusted shortfall exemption", () => {
     const before = fullEntry();
     before.days[0] = { ...day(`${month}-01`, 120), source: "attendance", scheduled: false };
@@ -128,7 +143,7 @@ describe("actual attendance extraction", () => {
   test("overnight shift is wholly in its start month", () => {
     const events = timeline(1, "2026-11-30", "19:00", "2026-12-01", "03:00");
     const result = build([{ id: 1, userId: 1, date: "2026-11-30", checkIn: events[0].at, checkOut: events[1].at, windowEnd: events[1].at }], events);
-    expect(result.days[29]).toMatchObject({ date: "2026-11-30", minutes: 420, status: "worked" });
+    expect(result.days[29]).toMatchObject({ date: "2026-11-30", minutes: 480, status: "worked" });
   });
   test("multiple historical sessions in one accounting day require review", () => {
     const first = timeline(1, "2026-11-01", "07:00", "2026-11-01", "12:00");
@@ -164,9 +179,20 @@ describe("actual attendance extraction", () => {
     expect(rows[9].status).toBe("pending");
     expect(rows[10].status).toBe("pending");
   });
+  test("refresh keeps historical hours and does not invent a historical absence without an assignment", () => {
+    const events = timeline(1, "2026-11-06", "08:00", "2026-11-06", "16:00");
+    const session = { id: 1, userId: 1, date: "2026-11-06", checkIn: events[0].at,
+      checkOut: events[1].at, windowEnd: events[1].at, policy: null };
+    const [entry] = attendancePayroll(month, employee, [], [session], events, [], [], now, "2026-11-08");
+    expect(entry.days[5]).toMatchObject({ status: "worked", minutes: 480 });
+    expect(entry.days[5].attendanceTotals).toBeUndefined();
+    expect(entry.days[6].status).toBe("rest");
+    expect(entry.days[7].status).toBe("absent");
+    expect(calculatePayroll({ ...entry, salary: "3000.00" }, month).overtimeMinutes).toBe(0);
+  });
   test("legacy overnight check-in anchors cross-month checkout correctly", () => {
     const events = timeline(1, "2026-11-30", "19:00", "2026-12-01", "03:00").map(event => ({ ...event, sessionId: null }));
-    expect(build([], events).days[29].minutes).toBe(420);
+    expect(attendancePayroll(month, employee, assignment, [], events, [], [], now, "2026-12-01")[0].days[29].minutes).toBe(480);
   });
 });
 
@@ -377,6 +403,8 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       CREATE TABLE attendance_events (id integer,user_id integer,session_id integer,action text,occurred_at timestamptz);
       CREATE TABLE administrative_requests (user_id integer,type text,status text,leave_start_date date,leave_end_date date);
       CREATE TABLE attendance_day_exceptions(user_id integer,accounting_date date);
+      CREATE TABLE system_settings(setting_key text PRIMARY KEY,setting_value text);
+      INSERT INTO system_settings VALUES ('attendance_session_effective_date','2026-01-01');
       ${readFileSync("migrations/0029_monthly_payroll.sql", "utf8")}
       ${readFileSync("migrations/0030_payroll_approval.sql", "utf8")}
       ${readFileSync("migrations/0031_employee_salaries.sql", "utf8")}`);
@@ -399,6 +427,25 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     expect((await request("/preview", "POST", { revision: 0, kind: "manual", entries: [] }, "view_payroll")).status).toBe(403);
     expect((await request("/import-preview", "POST", {}, "view_payroll")).status).toBe(403);
     expect((await request("/commit", "POST", {}, "manage_hr")).status).toBe(403);
+  });
+  test("a note-only preview preserves the financial calculation version and totals", async () => {
+    const testMonth = "2024-10";
+    const saved: PayrollEntry = { userId: 1, salary: "3000.00", food: "600.00", calculationVersion: 1,
+      days: monthDays(testMonth).map(date => ({ date, minutes: 0, status: "rest", source: "attendance", note: "" })) };
+    saved.days[0] = { ...saved.days[0], minutes: 420, status: "worked", scheduled: true, note: "Verified session",
+      attendanceTotals: { basicMinutes: 420, overtimeMinutes: 0, shortfallMinutes: 0, basicTargetMinutes: 420 } };
+    saved.days[1] = { ...saved.days[1], status: "absent", note: "No attendance" };
+    await pool.query("INSERT INTO payroll_months(month,revision,status,entries,updated_by) VALUES($1,1,'draft',$2,1)",
+      [testMonth, JSON.stringify([saved])]);
+    const changed = structuredClone(saved);
+    changed.days[0].note = "Reviewed by HR";
+    const response = await fetch(origin + "/" + testMonth + "/preview", { method: "POST",
+      headers: { "Content-Type": "application/json", "X-Permissions": "manage_payroll" },
+      body: JSON.stringify({ revision: 1, kind: "manual", entries: [changed] }) });
+    expect(response.status).toBe(200);
+    const preview = await response.json() as { entries: PayrollEntry[]; totals: ReturnType<typeof payrollTotals> };
+    expect(preview.entries[0].calculationVersion).toBe(1);
+    expect(preview.totals["1"]).toEqual(calculatePayroll(saved, testMonth));
   });
   test("historical Excel isolates stored entries, totals and status with payroll permissions in both languages", async () => {
     const historicalMonth = "2025-02";
@@ -574,7 +621,8 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
   test("real attendance retrieval, template download and Excel commit preserve original attendance", async () => {
     await pool.query(`INSERT INTO shift_definitions VALUES ('synthetic','08:00','16:00',0);
       INSERT INTO user_shift_assignments(user_id,shift_id,assigned_at) VALUES (1,'synthetic','2026-01-01T00:00:00+03:00');
-      INSERT INTO attendance_sessions VALUES(1,1,'2026-11-01','2026-11-01T08:00:00+03:00','2026-11-01T18:00:00+03:00','2026-11-01T16:00:00+03:00');
+      INSERT INTO attendance_sessions VALUES(1,1,'2026-11-01','2026-11-01T08:00:00+03:00','2026-11-01T18:00:00+03:00','2026-11-01T23:00:00+03:00',
+        '{"maxSessionMinutes":900,"basicWindowMinutes":480,"basicBreakMinutes":60}','completed');
       INSERT INTO attendance_events VALUES(1,1,1,'check_in','2026-11-01T08:00:00+03:00'),(2,1,1,'check_out','2026-11-01T18:00:00+03:00');`);
     const before = await pool.query("SELECT * FROM attendance_events ORDER BY id");
     const preview = await request("/preview", "POST", { revision: 3, kind: "attendance", replaceManual: true });
