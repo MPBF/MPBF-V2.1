@@ -76,3 +76,12 @@ boundary-crossing active events separately from monthly history, and avoid doubl
 counting. The owner's final daily-session instructions explicitly supersede
 earlier fixed shift access windows and assignment requirements; follow
 `docs/daily-attendance-sessions.md` rather than reinstating those older rules.
+
+Preserve the owner's explicitly selected daily-policy effective date of
+2026-01-01 when restoring required settings after test-data cleanup.
+
+**Why:** During publishing repair, the owner chose 2026-01-01 instead of the
+proposed current-day start date.
+
+**How to apply:** Do not derive a new effective date from an empty attendance
+history or silently reset it to the day of a later migration or publish.
