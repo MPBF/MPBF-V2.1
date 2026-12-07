@@ -1,4 +1,5 @@
-import { attendanceDay, calculateAttendanceSession, isAttendanceFriday, type AttendancePolicy, type SessionMovement } from "../shared/attendance-calculation";
+import { attendanceDay, calculateAttendanceSession, calculateLegacyAttendanceSession, isAttendanceFriday, overlappingAttendanceDays, type AttendancePolicy, type SessionMovement } from "../shared/attendance-calculation";
+import { legacyShiftOccurrence } from "./legacy-attendance-shift";
 
 export type ReportEvent = {
   id: number; userId: number; assignmentId: number | null;
@@ -42,34 +43,54 @@ export type AttendanceAbsenceContext = {
   serviceStart?: string | null;
   approvedLeaves?: { start: string | null; end: string | null }[];
   exceptions?: string[];
+  effectiveDate?: string;
 };
 
 /** One accounting source for administration, reports and session-based payroll. */
 export function summarizeAttendance(
-  userId: number, events: ReportEvent[], _assignments: ReportAssignment[],
+  userId: number, events: ReportEvent[], assignments: ReportAssignment[],
   range: { start: Date; end: Date }, now = new Date(), sessions: ReportSession[] = [],
   context: AttendanceAbsenceContext = {},
 ): AttendanceTotals {
   const first = attendanceDay(range.start), last = attendanceDay(range.end);
   const inRange = (day: string) => day >= first && day < last;
-  const groups: { day: string; events: SessionMovement[]; session?: ReportSession }[] = [];
+  const groups: { day: string; events: SessionMovement[]; session?: ReportSession; expected?: number }[] = [];
+  const ownAssignments = assignments.filter(assignment => assignment.userId === userId);
+  const ownEvents = events.filter(event => event.userId === userId);
+  const bySession = new Map<number, SessionMovement[]>();
+  for (const event of ownEvents) {
+    if (event.sessionId == null) continue;
+    const list = bySession.get(event.sessionId) ?? [];
+    list.push({ id: event.id, action: event.action, at: event.occurredAt });
+    bySession.set(event.sessionId, list);
+  }
   for (const session of sessions.filter(row => row.userId === userId && inRange(row.shiftDate))) {
-    groups.push({ day: session.shiftDate, session, events: events
-      .filter(event => event.userId === userId && event.sessionId === session.id)
-      .map(event => ({ id: event.id, action: event.action, at: event.occurredAt })) });
+    groups.push({ day: session.shiftDate, session, events: bySession.get(session.id) ?? [] });
   }
   // Retain old records without inventing a checkout or splitting overnight work.
   let legacy: SessionMovement[] = [];
+  let legacyExpected: number | undefined;
   const finishLegacy = () => {
     if (legacy.length) {
       const day = attendanceDay(legacy[0].at);
-      if (inRange(day)) groups.push({ day, events: legacy });
+      if (inRange(day)) groups.push({ day, events: legacy, expected: legacyExpected });
       legacy = [];
+      legacyExpected = undefined;
     }
   };
-  for (const event of events.filter(row => row.userId === userId && row.sessionId == null)
+  for (const event of ownEvents.filter(row => row.sessionId == null)
     .sort((a, b) => +a.occurredAt - +b.occurredAt || a.id - b.id)) {
-    if (event.action === "check_in") finishLegacy();
+    if (event.action === "check_in") {
+      finishLegacy();
+      const day = attendanceDay(event.occurredAt);
+      if (context.effectiveDate && day < context.effectiveDate) {
+        const assignment = ownAssignments.find(item => item.id === event.assignmentId) ??
+          ownAssignments.find(item => item.assignedAt <= event.occurredAt &&
+            (!item.unassignedAt || item.unassignedAt > event.occurredAt));
+        const shift = assignment && legacyShiftOccurrence(day, { ...assignment, grace: assignment.lateCheckoutMinutes ?? 0 });
+        legacyExpected = shift && assignment ? Math.max(0, shift.durationMinutes - assignment.breakMinutes) : 0;
+      }
+    }
     legacy.push({ id: event.id, action: event.action, at: event.occurredAt });
     if (event.action === "check_out") finishLegacy();
   }
@@ -78,19 +99,21 @@ export function summarizeAttendance(
   const incomplete = new Set<string>(), worked = new Set<string>();
   let workedMinutes = 0, overtimeMinutes = 0, absentDays = 0;
   const spans: { day: string; start: number; end: number }[] = [];
-  const results = groups.map(group => ({ group, result: calculateAttendanceSession(
-    group.events, now, group.session?.policy ?? undefined, group.session?.sessionStatus === "missing_checkout",
-  ) }));
+  const results = groups.map(group => {
+    const session = group.session;
+    const closed = session?.sessionStatus === "missing_checkout";
+    const expected = session && !session.policy ? session.expectedMinutes : group.expected;
+    const result = expected === undefined
+      ? calculateAttendanceSession(group.events, now, session?.policy ?? undefined, closed)
+      : calculateLegacyAttendanceSession(group.events, now, expected, closed);
+    return { group, result };
+  });
   for (const { group, result } of results) {
     if (result.state === "completed") spans.push({ day: group.day,
       start: +new Date(group.events.find(event => event.action === "check_in")!.at),
       end: +new Date(group.events.find(event => event.action === "check_out")!.at) });
   }
-  const conflicting = new Set<string>();
-  spans.sort((a, b) => a.start - b.start);
-  for (let i = 0; i < spans.length; i++) for (let j = i + 1; j < spans.length && spans[j].start < spans[i].end; j++) {
-    conflicting.add(spans[i].day); conflicting.add(spans[j].day);
-  }
+  const conflicting = overlappingAttendanceDays(spans);
   const counts = new Map<string, number>();
   for (const group of groups) counts.set(group.day, (counts.get(group.day) ?? 0) + 1);
   for (const { group, result } of results) {
@@ -112,9 +135,16 @@ export function summarizeAttendance(
   const today = attendanceDay(now);
   for (let cursor = range.start; cursor < range.end; cursor = new Date(+cursor + 86_400_000)) {
     const day = attendanceDay(cursor);
-    if (day >= today || isAttendanceFriday(day) || present.has(day) ||
+    if (present.has(day) ||
       (context.serviceStart && day < context.serviceStart) || context.exceptions?.includes(day) ||
       undatedLeave || leaves.some(leave => leave.start && leave.end && leave.start <= day && leave.end >= day)) continue;
+    if (context.effectiveDate && day < context.effectiveDate) {
+      const weekday = new Date(day + "T12:00:00+03:00").getUTCDay();
+      if (weekday === 5 || weekday === 6 || !ownAssignments.some(assignment => {
+        const shift = legacyShiftOccurrence(day, { ...assignment, grace: assignment.lateCheckoutMinutes ?? 0 });
+        return shift && shift.endWithGrace < +now;
+      })) continue;
+    } else if (day >= today || isAttendanceFriday(day)) continue;
     absentDays++;
   }
   return { workedMinutes: Math.round(workedMinutes), overtimeMinutes: Math.round(overtimeMinutes),

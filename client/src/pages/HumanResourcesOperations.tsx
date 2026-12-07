@@ -6,7 +6,7 @@ import { analyticsFailure, trackEvent } from "../lib/analytics";
 import { hrApi } from "../lib/hr-api";
 import { buildAuditCalendar, calendarCorrectionGroup, isDatedAuditLeave, type AuditApprovedLeave } from "../lib/hr-audit-calendar";
 import { groupAttendanceEvents, type AttendanceAction, type AttendanceAuditGroup } from "../lib/hr-audit-grouping";
-import { auditSessionState, auditWorkMinutes } from "../lib/hr-audit-hours";
+import { auditConflictingDays, auditSessionState, auditWorkMinutes } from "../lib/hr-audit-hours";
 import { buildBulkCorrections } from "../lib/hr-bulk-correction";
 import { resolveCorrectionTimes, type CorrectionAction } from "../lib/hr-correction-time";
 import { riyadhDateTimeInput, riyadhDateTimeToIso } from "../lib/riyadh-time";
@@ -205,6 +205,7 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
   const sections = useMemo(() => Array.from(new Map(employees.filter((employee) => employee.section_id).map((employee) => [employee.section_id!, sectionName(employee)])).entries()), [employees]);
   const filteredEmployees = useMemo(() => employees.filter((employee) => !filters.section || employee.section_id === filters.section), [employees, filters.section]);
   const auditGroups = useMemo(() => groupAttendanceEvents(events), [events]);
+  const conflictingDays = useMemo(() => auditConflictingDays(auditGroups), [auditGroups]);
   const calendarEmployees = useMemo(() => filteredEmployees.filter((employee) => !filters.user || String(employee.id) === filters.user), [filteredEmployees, filters.user]);
   const auditCalendarRows = useMemo(() => calendarLeaves == null ? [] : buildAuditCalendar(
     month, calendarEmployees, auditGroups, calendarLeaves,
@@ -667,16 +668,17 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
             breaksOutsideShift
           );
           const sessionState = auditSessionState(group);
-          const incomplete = !hasCheckIn || !hasCheckOut || malformedClosed || sessionState !== "completed";
+          const conflicting = conflictingDays.has(group.user_id + ":" + group.shift_date);
+          const incomplete = conflicting || !hasCheckIn || !hasCheckOut || malformedClosed || sessionState !== "completed";
           const { workedMinutes, overtimeMinutes } = auditWorkMinutes(group, incomplete);
           const overdueOpen = sessionState === "missing_checkout";
-          const redRow = overdueOpen || malformedClosed;
+          const redRow = overdueOpen || malformedClosed || conflicting;
           return <tr key={group.key} className={redRow ? "hr-audit-overdue" : undefined}>
             <td className="hr-audit-select-cell"><label className="hr-audit-select-label" title={correctionFromGroup(group).duplicateActions.length ? auditTranslate("راجع الحركات المكررة قبل التصحيح الجماعي.", "Review duplicate events before bulk correction.") : undefined}><input type="checkbox" className="hr-audit-select-checkbox" checked={selectedAuditKeys.includes(group.key)} disabled={loading || busy !== "" || correctionFromGroup(group).duplicateActions.length > 0 || (selectedAuditKeys.length >= 100 && !selectedAuditKeys.includes(group.key))} aria-label={auditTranslate("تحديد {{employee}} بتاريخ {{date}}", "Select {{employee}} on {{date}}", { employee: employeeName(person), date: group.shift_date })} onChange={(event) => setSelectedAuditKeys((current) => event.target.checked ? [...current, group.key] : current.filter((key) => key !== group.key))} /></label></td>
             <td>{(index + 1).toLocaleString(intlLocale())}</td><td>{group.shift_date}{leaveBadge}</td><td className="hr-employee-cell"><strong>{reportArabicName(person)}</strong><small>{reportEnglishName(person)}</small></td><td>{timeCell(group.checkIns)}</td><td>{timeCell(group.breakStarts)}</td><td>{timeCell(group.breakEnds)}</td><td>{timeCell(group.checkOuts)}</td><td>{shiftName}</td>
             <td className="hr-audit-minutes" dir="ltr">{formatAuditMinutes(workedMinutes)}</td>
             <td className="hr-audit-minutes" dir="ltr">{formatAuditMinutes(overtimeMinutes)}</td>
-            <td><button className={`hr-audit-status ${incomplete ? "incomplete" : "complete"}`} type="button" aria-label={auditTranslate("تصحيح حالة حضور {{employee}} بتاريخ {{date}}", "Correct attendance status for {{employee}} on {{date}}", { employee: employeeName(person), date: group.shift_date })} onClick={() => setCorrection(correctionFromGroup(group))}>{overdueOpen ? auditTranslate("انصراف مفقود", "Missing checkout") : incomplete ? auditTranslate("غير مكتمل", "Incomplete") : auditTranslate("مكتمل", "Complete")}</button></td>
+            <td><button className={`hr-audit-status ${incomplete ? "incomplete" : "complete"}`} type="button" aria-label={auditTranslate("تصحيح حالة حضور {{employee}} بتاريخ {{date}}", "Correct attendance status for {{employee}} on {{date}}", { employee: employeeName(person), date: group.shift_date })} onClick={() => setCorrection(correctionFromGroup(group))}>{conflicting ? auditTranslate("جلسات متعارضة", "Conflicting sessions") : overdueOpen ? auditTranslate("انصراف مفقود", "Missing checkout") : incomplete ? auditTranslate("غير مكتمل", "Incomplete") : auditTranslate("مكتمل", "Complete")}</button></td>
           </tr>;
         })}</tbody></table>{loading && <div className="hr-empty" aria-live="polite">{translate("جارٍ التحميل…")}</div>}{!loading && !error && !auditCalendarRows.length && <div className="hr-empty">{auditTranslate("لا يوجد موظفون مطابقون للفلاتر.", "No employees match the filters.")}</div>}</div>
       </>}

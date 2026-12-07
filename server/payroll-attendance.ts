@@ -1,6 +1,7 @@
 import type { PayrollEntry } from "@shared/payroll";
 import { emptyDay, monthDays } from "./payroll-engine";
-import { calculateAttendanceSession, isAttendanceFriday, type AttendancePolicy } from "../shared/attendance-calculation";
+import { legacyShiftOccurrence } from "./legacy-attendance-shift";
+import { calculateAttendanceSession, isAttendanceFriday, overlappingAttendanceDays, type AttendancePolicy } from "../shared/attendance-calculation";
 
 export type PayEmployee = { id: number; serviceStart: string | null; createdAt: Date | null };
 export type PayAssignment = { userId: number; start: string; end: string; assignedAt: Date; unassignedAt: Date | null; grace: number };
@@ -32,19 +33,32 @@ export function verifiedMinutes(events: PayEvent[], now: Date) {
 }
 
 export function attendancePayroll(
-  month: string, employees: PayEmployee[], _assignments: PayAssignment[], sessions: PaySession[],
-  events: PayEvent[], leaves: PayLeave[], previous: PayrollEntry[], now = new Date(),
+  month: string, employees: PayEmployee[], assignments: PayAssignment[], sessions: PaySession[],
+  events: PayEvent[], leaves: PayLeave[], previous: PayrollEntry[], now = new Date(), effectiveDate?: string,
 ): PayrollEntry[] {
   const dates = monthDays(month);
+  const eventsByUser = new Map<number, PayEvent[]>();
+  const eventsBySession = new Map<number, PayEvent[]>();
+  for (const event of events) {
+    const own = eventsByUser.get(event.userId) ?? [];
+    own.push(event);
+    eventsByUser.set(event.userId, own);
+    if (event.sessionId != null) {
+      const sessionEvents = eventsBySession.get(event.sessionId) ?? [];
+      sessionEvents.push(event);
+      eventsBySession.set(event.sessionId, sessionEvents);
+    }
+  }
   return employees.map(employee => {
     const old = previous.find(entry => entry.userId === employee.id);
     const ownLeaves = leaves.filter(a => a.userId === employee.id);
     const undated = ownLeaves.some(leave => !leave.start || !leave.end || leave.start > leave.end);
-    const ownEvents = events.filter(event => event.userId === employee.id);
+    const ownEvents = eventsByUser.get(employee.id) ?? [];
+    const ownAssignments = assignments.filter(assignment => assignment.userId === employee.id);
     const groups = new Map<string, { events: PayEvent[]; session?: PaySession }[]>();
     const put = (date: string, group: { events: PayEvent[]; session?: PaySession }) => groups.set(date, [...(groups.get(date) ?? []), group]);
     for (const session of sessions.filter(s => s.userId === employee.id)) {
-      put(session.date, { session, events: ownEvents.filter(event => event.sessionId === session.id) });
+      put(session.date, { session, events: (eventsBySession.get(session.id) ?? []).filter(event => event.userId === employee.id) });
     }
     // Legacy events: pair complete timelines across midnight by actual check-in day.
     let legacy: PayEvent[] = [];
@@ -56,12 +70,9 @@ export function attendancePayroll(
     if (legacy.length) put(localDay(legacy[0].at), { events: legacy });
     const spans = [...groups.entries()].flatMap(([date, entries]) => entries.flatMap(group => {
       const result = verifiedMinutes(group.events, now);
-      return result ? [{ date, start: result.start, end: result.end }] : [];
-    })).sort((a, b) => a.start - b.start);
-    const conflictingDays = new Set<string>();
-    for (let i = 0; i < spans.length; i++) for (let j = i + 1; j < spans.length && spans[j].start < spans[i].end; j++) {
-      conflictingDays.add(spans[i].date); conflictingDays.add(spans[j].date);
-    }
+      return result ? [{ day: date, start: result.start, end: result.end }] : [];
+    }));
+    const conflictingDays = overlappingAttendanceDays(spans);
     return {
       userId: employee.id, salary: old?.salary ?? "0.00", food: old?.food ?? "0.00", other: old?.other ?? "0.00",
       days: dates.map(date => {
@@ -87,6 +98,15 @@ export function attendancePayroll(
           if (minutes > 1440) return emptyDay(date, "pending", "Conflicting daily duration");
           if (dayGroups.length !== 1) return emptyDay(date, "pending", "Multiple daily sessions require review");
           const group = dayGroups[0];
+          if (group.session ? !group.session.policy : effectiveDate && date < effectiveDate) {
+            const shifts = ownAssignments.flatMap(shift => legacyShiftOccurrence(date, {
+              ...shift, startTime: shift.start, endTime: shift.end,
+            }) ?? []);
+            if (shifts.some(shift => shift.endWithGrace > +now) ||
+              (group.session && group.session.windowEnd > now))
+              return emptyDay(date, "pending", "Incomplete or ongoing attendance; review required");
+            return { ...emptyDay(date, "worked", "Verified historical attendance"), minutes, scheduled: shifts.length > 0 };
+          }
           const calculation = calculateAttendanceSession(group.events.map(event => ({
             id: event.id, action: event.action, at: event.at,
           })), now, group.session?.policy ?? undefined,
@@ -98,13 +118,20 @@ export function attendancePayroll(
             attendanceTotals: { basicMinutes: calculation.basicMinutes!, overtimeMinutes: calculation.overtimeMinutes!,
               shortfallMinutes: calculation.shortfallMinutes!, basicTargetMinutes: calculation.basicTargetMinutes } };
         }
-        if (isAttendanceFriday(date)) return emptyDay(date, "rest", "Friday weekly rest");
+        const historicalDay = effectiveDate !== undefined && date < effectiveDate;
+        if (!historicalDay && isAttendanceFriday(date)) return emptyDay(date, "rest", "Friday weekly rest");
         if (ownLeaves.some(leave => leave.exception && leave.start && leave.end && leave.start <= date && leave.end >= date))
           return emptyDay(date, "rest", "Approved administrative attendance exception");
         if (ownLeaves.some(leave => leave.start && leave.end && leave.start <= date && leave.end >= date)) {
           return emptyDay(date, "pending", "Approved leave: choose paid or unpaid");
         }
-        if (date >= localDay(now)) return emptyDay(date, "pending", "Accounting day has not ended");
+        if (historicalDay) {
+          const shifts = ownAssignments.flatMap(shift => legacyShiftOccurrence(date, {
+            ...shift, startTime: shift.start, endTime: shift.end,
+          }) ?? []);
+          if (!shifts.length) return emptyDay(date, "rest", "No assigned shift");
+          if (shifts.some(shift => shift.endWithGrace > +now)) return emptyDay(date, "pending", "Shift has not ended");
+        } else if (date >= localDay(now)) return emptyDay(date, "pending", "Accounting day has not ended");
         if (undated) return emptyDay(date, "pending", "Approved leave has no reliable date range");
         return emptyDay(date, "absent", "Workday ended without attendance");
       }),
