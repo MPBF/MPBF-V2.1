@@ -145,15 +145,29 @@ export const attendance_sessions = pgTable(
     expected_minutes: integer("expected_minutes").notNull(),
     check_in_at: timestamp("check_in_at", { withTimezone: true }).notNull(),
     check_out_at: timestamp("check_out_at", { withTimezone: true }),
+    session_status: varchar("session_status", { length: 24 }).notNull().default("open"),
+    closed_at: timestamp("closed_at", { withTimezone: true }),
+    policy_snapshot: jsonb("policy_snapshot").$type<import("./attendance-calculation").AttendancePolicy>(),
     created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("uniq_attendance_session_occurrence").on(table.user_id, table.shift_start_at),
     index("idx_attendance_sessions_user_date").on(table.user_id, table.shift_date),
+    uniqueIndex("uniq_attendance_daily_session").on(table.user_id, table.shift_date).where(sql`${table.policy_snapshot} IS NOT NULL`),
+    uniqueIndex("uniq_attendance_open_session").on(table.user_id).where(sql`${table.policy_snapshot} IS NOT NULL AND ${table.session_status} = 'open' AND ${table.check_out_at} IS NULL`),
     check("attendance_session_time_check", sql`${table.shift_start_at} < ${table.shift_end_at} AND ${table.window_start_at} <= ${table.shift_start_at} AND ${table.window_end_at} >= ${table.shift_end_at}`),
     check("attendance_session_checkout_check", sql`${table.check_out_at} IS NULL OR ${table.check_out_at} >= ${table.check_in_at}`),
   ],
 );
+
+export const attendance_day_exceptions = pgTable("attendance_day_exceptions", {
+  id: serial("id").primaryKey(),
+  user_id: integer("user_id").notNull().references(() => users.id),
+  accounting_date: date("accounting_date").notNull(),
+  reason: text("reason").notNull(),
+  created_by: integer("created_by").notNull().references(() => users.id),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [uniqueIndex("uniq_attendance_day_exception").on(table.user_id, table.accounting_date)]);
 
 export const attendance_events = pgTable(
   "attendance_events",

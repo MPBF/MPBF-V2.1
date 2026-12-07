@@ -1,4 +1,4 @@
-import { administrative_requests, attendance_events, attendance_sessions, sections, shift_definitions, user_shift_assignments, user_violations, users } from "@shared/schema";
+import { administrative_requests, attendance_day_exceptions, attendance_events, attendance_sessions, sections, shift_definitions, system_settings, user_shift_assignments, user_violations, users } from "@shared/schema";
 import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
@@ -8,6 +8,9 @@ import { db } from "./db";
 import { dayRange, monthRange, summarizeAttendance } from "./hr-report";
 import { correctAttendance, correctionInput, correctAttendanceBulk, bulkCorrectionInput } from "./hr-correction";
 import attendanceWorkbookRouter from "./attendance-workbook";
+import { ATTENDANCE_POLICY_KEY, attendancePolicyInput, readAttendancePolicy } from "./attendance-policy";
+import { reconcileAttendanceSessions } from "./attendance-session-expiry";
+import { calculateAttendanceSession, DEFAULT_ATTENDANCE_POLICY } from "../shared/attendance-calculation";
 
 const router = Router();
 const hrAdmin = requireAnyPermission("manage_hr", "manage_attendance", "admin");
@@ -77,6 +80,47 @@ function handle(fn: (req: Request, res: Response) => Promise<unknown>) {
 
 router.use(hrAdmin);
 router.use("/attendance-workbook", attendanceWorkbookRouter);
+
+router.get("/attendance-policy", handle(async (_req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  res.json(await readAttendancePolicy());
+}));
+router.put("/attendance-policy", handle(async (req, res) => {
+  const value = attendancePolicyInput.parse(req.body);
+  await db.insert(system_settings).values({
+    setting_key: ATTENDANCE_POLICY_KEY, setting_value: JSON.stringify(value), updated_by: req.user!.id, updated_at: new Date(),
+  }).onConflictDoUpdate({ target: system_settings.setting_key, set: {
+    setting_value: JSON.stringify(value), updated_by: req.user!.id, updated_at: new Date(),
+  } });
+  res.json({ ...value, configured: true });
+}));
+
+router.get("/attendance-exceptions", handle(async (req, res) => {
+  const month = textFilter(req.query.month);
+  const { end } = monthRange(month);
+  res.json(await db.select().from(attendance_day_exceptions).where(and(
+    gte(attendance_day_exceptions.accounting_date, `${month}-01`),
+    lt(attendance_day_exceptions.accounting_date, new Date(+end + 10800000).toISOString().slice(0, 10)),
+  )).orderBy(attendance_day_exceptions.accounting_date, attendance_day_exceptions.user_id));
+}));
+router.post("/attendance-exceptions", handle(async (req, res) => {
+  const input = z.object({ user_id: z.number().int().positive(),
+    accounting_date: z.string(), reason: z.string().trim().min(1).max(1000) }).strict().parse(req.body);
+  dayRange(input.accounting_date);
+  const [employee] = await db.select({ id: users.id }).from(users).where(and(
+    eq(users.id, input.user_id), eq(users.include_in_attendance, true), eq(users.is_system_user, false),
+  )).limit(1);
+  if (!employee) return res.status(404).json({ message: "الموظف غير موجود أو غير مشمول بالحضور" });
+  const [row] = await db.insert(attendance_day_exceptions).values({ ...input, created_by: req.user!.id })
+    .onConflictDoUpdate({ target: [attendance_day_exceptions.user_id, attendance_day_exceptions.accounting_date],
+      set: { reason: input.reason, created_by: req.user!.id, created_at: new Date() } }).returning();
+  res.json(row);
+}));
+router.delete("/attendance-exceptions/:id", handle(async (req, res) => {
+  const id = positiveId(req.params.id, "الاستثناء");
+  await db.delete(attendance_day_exceptions).where(eq(attendance_day_exceptions.id, id!));
+  res.json({ success: true });
+}));
 
 router.get("/data", handle(async (_req, res) => {
   const [shifts, employeeRows, history] = await Promise.all([
@@ -164,6 +208,8 @@ router.get("/attendance-events", handle(async (req, res) => {
     shift_name_ar: shift_definitions.name_ar,
     shift_name_en: shift_definitions.name_en,
     expected_minutes: attendance_sessions.expected_minutes,
+    policy_snapshot: attendance_sessions.policy_snapshot,
+    session_status: attendance_sessions.session_status,
     source: attendance_events.source,
     created_by: attendance_events.created_by,
     updated_by: attendance_events.updated_by,
@@ -192,6 +238,7 @@ router.post("/attendance-events", handle(async (req, res) => {
       assignmentId: attendance_sessions.shift_assignment_id,
       checkInAt: attendance_sessions.check_in_at,
       shiftStartAt: attendance_sessions.shift_start_at,
+      windowEndAt: attendance_sessions.window_end_at,
     }).from(attendance_sessions).where(and(
       eq(attendance_sessions.user_id, input.user_id),
       isNull(attendance_sessions.check_out_at),
@@ -199,8 +246,8 @@ router.post("/attendance-events", handle(async (req, res) => {
     )).orderBy(desc(attendance_sessions.shift_start_at)).limit(1);
     const session = sessions[0];
     if (!session) return { error: { status: 409, message: "لا توجد جلسة حضور غير مكتملة لهذا الموظف والوقت المحدد" } };
-    if (occurredAt.getTime() > session.shiftStartAt.getTime() + 24 * 60 * 60 * 1000) {
-      return { error: { status: 409, message: "تجاوزت الجلسة مهلة التصحيح البالغة 24 ساعة من بداية الوردية" } };
+    if (occurredAt > session.windowEndAt) {
+      return { error: { status: 409, message: "وقت الحركة يتجاوز الحد الأقصى للجلسة" } };
     }
     if (occurredAt > new Date()) {
       return { error: { status: 409, message: "لا يمكن تسجيل نهاية الاستراحة بتاريخ مستقبلي" } };
@@ -318,6 +365,7 @@ router.get("/attendance-calendar", handle(async (req, res) => {
 }));
 
 router.get("/attendance-sessions/open", handle(async (req, res) => {
+  await reconcileAttendanceSessions();
   const month = textFilter(req.query.month);
   const userId = positiveId(req.query.user_id, "الموظف");
   const sectionId = textFilter(req.query.section_id, 20);
@@ -377,6 +425,8 @@ router.post("/attendance-sessions/:id/checkout", handle(async (req, res) => {
       checkInAt: attendance_sessions.check_in_at,
       checkOutAt: attendance_sessions.check_out_at,
       shiftStartAt: attendance_sessions.shift_start_at,
+      windowEndAt: attendance_sessions.window_end_at,
+      policy: attendance_sessions.policy_snapshot,
     }).from(attendance_sessions).where(eq(attendance_sessions.id, id!)).limit(1);
     const session = sessionLookup[0];
     if (!session) return { error: { status: 404, message: "جلسة الحضور غير موجودة" } };
@@ -388,14 +438,16 @@ router.post("/attendance-sessions/:id/checkout", handle(async (req, res) => {
       checkInAt: attendance_sessions.check_in_at,
       checkOutAt: attendance_sessions.check_out_at,
       shiftStartAt: attendance_sessions.shift_start_at,
+      windowEndAt: attendance_sessions.window_end_at,
+      policy: attendance_sessions.policy_snapshot,
     }).from(attendance_sessions).where(eq(attendance_sessions.id, id!)).limit(1);
     const current = locked[0];
     if (!current) return { error: { status: 404, message: "جلسة الحضور غير موجودة" } };
     if (current.checkOutAt) return { error: { status: 409, message: "تم تسجيل الانصراف لهذه الجلسة مسبقًا" } };
     if (occurredAt > new Date()) return { error: { status: 409, message: "لا يمكن تسجيل انصراف بتاريخ مستقبلي" } };
     if (occurredAt <= current.checkInAt) return { error: { status: 409, message: "يجب أن يكون وقت الانصراف بعد تسجيل الحضور" } };
-    if (occurredAt.getTime() > current.shiftStartAt.getTime() + 24 * 60 * 60 * 1000) {
-      return { error: { status: 409, message: "تجاوزت الجلسة مهلة التصحيح البالغة 24 ساعة من بداية الوردية" } };
+    if (occurredAt > current.windowEndAt) {
+      return { error: { status: 409, message: "وقت الانصراف يتجاوز الحد الأقصى للجلسة" } };
     }
     const latestRows = await tx.select({
       id: attendance_events.id,
@@ -416,6 +468,16 @@ router.post("/attendance-sessions/:id/checkout", handle(async (req, res) => {
     if (latest.action !== "check_in" && latest.action !== "break_end" && latest.action !== "break_start") {
       return { error: { status: 409, message: "حالة الجلسة لا تسمح بتسجيل الانصراف" } };
     }
+    const originalEvents = await tx.select({ id: attendance_events.id, action: attendance_events.action,
+      at: attendance_events.occurred_at }).from(attendance_events)
+      .where(eq(attendance_events.session_id, current.id));
+    const calculation = calculateAttendanceSession([
+      ...originalEvents,
+      ...(latest.action === "break_start" ? [{ action: "break_end", at: breakEndAt! }] : []),
+      { action: "check_out", at: occurredAt },
+    ], new Date(), current.policy ?? DEFAULT_ATTENDANCE_POLICY);
+    if (calculation.state !== "completed")
+      return { error: { status: 409, message: "حركات الجلسة غير صالحة؛ استخدم التصحيح الكامل" } };
     if (latest.action === "break_start") {
       if (!breakEndAt || breakEndAt <= latest.occurredAt || breakEndAt >= occurredAt) {
         return { error: { status: 409, message: "أدخل وقت نهاية الاستراحة بعد بدايتها وقبل الانصراف" } };
@@ -460,7 +522,7 @@ router.post("/attendance-sessions/:id/checkout", handle(async (req, res) => {
       created_by: req.user!.id,
       updated_by: req.user!.id,
     }).returning();
-    await tx.update(attendance_sessions).set({ check_out_at: occurredAt }).where(and(
+    await tx.update(attendance_sessions).set({ check_out_at: occurredAt, session_status: "completed", closed_at: new Date() }).where(and(
       eq(attendance_sessions.id, current.id),
       isNull(attendance_sessions.check_out_at),
     ));
@@ -480,7 +542,7 @@ router.get("/attendance-summary", handle(async (req, res) => {
   if (sectionId) userConditions.push(eq(users.section_id, sectionId));
   const monthStart = new Date(range.start.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const monthEnd = new Date(range.end.getTime() - 1 + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const [employeeRows, sessionRows, assignmentRows] = await Promise.all([
+  const [employeeRows, sessionRows, assignmentRows, leaves, exceptions] = await Promise.all([
     db.select({
       id: users.id,
       username: users.username,
@@ -488,6 +550,8 @@ router.get("/attendance-summary", handle(async (req, res) => {
       display_name_ar: users.display_name_ar,
       section_id: users.section_id,
       section_name: sql<string | null>`COALESCE(${sections.name_ar}, ${sections.name})`,
+      serviceStart: users.service_start_date,
+      createdAt: users.created_at,
     }).from(users).leftJoin(sections, eq(users.section_id, sections.id)).where(and(...userConditions))
       .orderBy(users.display_name_ar, users.display_name, users.username),
     db.select({
@@ -499,6 +563,8 @@ router.get("/attendance-summary", handle(async (req, res) => {
       expectedMinutes: attendance_sessions.expected_minutes,
       checkInAt: attendance_sessions.check_in_at,
       checkOutAt: attendance_sessions.check_out_at,
+      policy: attendance_sessions.policy_snapshot,
+      sessionStatus: attendance_sessions.session_status,
     }).from(attendance_sessions).innerJoin(users, eq(attendance_sessions.user_id, users.id)).where(and(
       ...userConditions,
       gte(attendance_sessions.shift_date, monthStart),
@@ -519,6 +585,15 @@ router.get("/attendance-summary", handle(async (req, res) => {
       .where(and(...userConditions, lt(user_shift_assignments.assigned_at, range.end), or(
         isNull(user_shift_assignments.unassigned_at), gt(user_shift_assignments.unassigned_at, range.start),
       ))),
+    db.select({ userId: administrative_requests.user_id, start: administrative_requests.leave_start_date,
+      end: administrative_requests.leave_end_date }).from(administrative_requests).where(and(
+      eq(administrative_requests.type, "leave"), eq(administrative_requests.status, "approved"),
+      or(isNull(administrative_requests.leave_start_date), isNull(administrative_requests.leave_end_date),
+        and(lte(administrative_requests.leave_start_date, monthEnd), gte(administrative_requests.leave_end_date, monthStart))),
+    )),
+    db.select().from(attendance_day_exceptions).where(and(
+      gte(attendance_day_exceptions.accounting_date, monthStart), lte(attendance_day_exceptions.accounting_date, monthEnd),
+    )),
   ]);
   const eventRows = await db.select({
     id: attendance_events.id,
@@ -539,7 +614,11 @@ router.get("/attendance-summary", handle(async (req, res) => {
   )).orderBy(attendance_events.occurred_at, attendance_events.id);
   const rows = employeeRows.map((employee) => ({
     ...employee,
-    ...summarizeAttendance(employee.id, eventRows, assignmentRows, range, new Date(), sessionRows),
+    ...summarizeAttendance(employee.id, eventRows, assignmentRows, range, new Date(), sessionRows, {
+      serviceStart: employee.serviceStart ?? (employee.createdAt ? new Date(+employee.createdAt + 10800000).toISOString().slice(0, 10) : null),
+      approvedLeaves: leaves.filter(leave => leave.userId === employee.id),
+      exceptions: exceptions.filter(exception => exception.user_id === employee.id).map(exception => exception.accounting_date),
+    }),
   }));
   res.json({ month, rows });
 }));

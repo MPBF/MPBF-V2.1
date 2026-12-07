@@ -14,6 +14,7 @@ import { createWhatsAppBridge, startWhatsAppArchiveWorker } from "./notification
 import type { Database } from "./integrations/common";
 import { apiErrorHandler } from "./middleware/api-error-handler";
 import { logSafeError } from "./utils/safe-error-log";
+import { startAttendanceSessionExpiry } from "./attendance-session-expiry";
 
 const app = express();
 const isProduction = process.env.NODE_ENV === "production";
@@ -79,9 +80,11 @@ async function start() {
   const stopNotifications = startNotificationWorker(pool as unknown as Database);
   const stopAttendanceNotifications = startAttendanceNotificationWorker(pool as unknown as Database);
   const stopWhatsAppArchive = startWhatsAppArchiveWorker(pool as unknown as Database);
+  const stopAttendanceExpiry = startAttendanceSessionExpiry();
   server.once("close", stopNotifications);
   server.once("close", stopAttendanceNotifications);
   server.once("close", stopWhatsAppArchive);
+  server.once("close", stopAttendanceExpiry);
 }
 
 void start().catch((error) => {

@@ -52,13 +52,14 @@ beforeAll(async () => {
     CREATE TABLE company_profile(id serial PRIMARY KEY,name text,name_ar text,address text,tax_number text,phone text,email text,
     logo_url text,working_hours_per_day integer,default_language text,letter_header_image_url text,letter_footer_image_url text,
     letter_footer_text text,letter_default_signatures jsonb);
-    CREATE TABLE system_settings(setting_key text,setting_value text);
+    CREATE TABLE system_settings(id serial PRIMARY KEY,setting_key text UNIQUE,setting_value text,setting_type text,description text,
+      is_editable boolean DEFAULT true,updated_by integer,updated_at timestamptz DEFAULT now());
     CREATE TABLE administrative_requests(id integer PRIMARY KEY,user_id integer,status text,type text,leave_start_date date,leave_end_date date);
     CREATE TABLE sections(id text PRIMARY KEY,name text,name_ar text);
     CREATE TABLE payroll_months(month text PRIMARY KEY,entries jsonb);
     INSERT INTO payroll_months VALUES('2026-11','[{"approved":"unchanged"}]');
     INSERT INTO company_profile(name,name_ar) VALUES('Synthetic Factory','مصنع تجريبي');
-    INSERT INTO system_settings VALUES('company_logo_data_url','${logo}');
+    INSERT INTO system_settings(setting_key,setting_value) VALUES('company_logo_data_url','${logo}');
     INSERT INTO users VALUES(1,'موظف تجريبي','Synthetic employee','one','active',true,false,'A'),
       (2,'موظف آخر','Other employee','two','active',true,false,'B'),
       (3,'سابق','Past employee','three','inactive',true,false,'B'),
@@ -71,6 +72,7 @@ beforeAll(async () => {
   }
   await pool.query(`INSERT INTO shift_definitions(id,name_ar,start_time,end_time,geofence_enabled) VALUES('day','نهاري','08:00','16:00',false),('night','ليلي','19:00','03:00',false);
     INSERT INTO user_shift_assignments(user_id,shift_id,assigned_at) VALUES(1,'day','2026-01-01T00:00:00Z');`);
+  await pool.query(readFileSync("migrations/0032_daily_attendance_sessions.sql", "utf8"));
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => {
     const role = req.get("x-test-role");
@@ -254,9 +256,11 @@ describe("monthly actual-attendance workbook", () => {
     expect((await commit(result.id)).status).toBe(200);
     expect((await pool.query("SELECT id FROM attendance_events WHERE user_id=2 ORDER BY id")).rows).toEqual([{ id: 5 }, { id: 6 }]);
   });
-  test("out-of-window and same-day second break are rejected in preview", async () => {
+  test("fixed windows no longer restrict corrections; maximum duration and second break remain guarded", async () => {
     const book = await bookFor(); rowFor(book, "2026-11-01").getCell(5).value = "2026-11-01 06:00";
-    expect((await preview(book)).rows[0].error).toMatch(/نافذة/);
+    expect((await preview(book)).rows[0].error).toBeUndefined();
+    rowFor(book, "2026-11-01").getCell(8).value = "2026-11-01 23:00";
+    expect((await preview(book)).rows[0].error).toMatch(/الحد الأقصى/);
     await pool.query("INSERT INTO attendance_events(user_id,action,occurred_at) VALUES(1,'break_start','2026-11-01T12:00+03')");
     const fresh = await bookFor(), row = rowFor(fresh, "2026-11-01");
     // A separate legacy group exists on this date; edit the session's row, not the legacy row.

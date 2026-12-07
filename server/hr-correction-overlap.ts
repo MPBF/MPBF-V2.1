@@ -10,6 +10,6 @@ export function correctionSessionOverlap(userId: number, checkIn: Date, checkOut
     eq(attendance_sessions.user_id, userId),
     excludedSessionId == null ? undefined : ne(attendance_sessions.id, excludedSessionId),
     lt(attendance_sessions.check_in_at, checkOut),
-    sql`coalesce(${attendance_sessions.check_out_at}, ${attendance_sessions.shift_start_at} + interval '24 hours') > ${checkIn}`,
+    sql`coalesce(${attendance_sessions.check_out_at}, ${attendance_sessions.window_end_at}) > ${checkIn}`,
   );
 }

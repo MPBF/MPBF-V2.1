@@ -1,18 +1,20 @@
-import { AlertTriangle, CalendarDays, Check, Download, FileDown, Plus, Printer, Search, ShieldAlert, X } from "lucide-react";
+import { AlertTriangle, CalendarDays, Check, Download, FileDown, MapPin, Printer, Search, ShieldAlert, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import i18n, { intlLocale, translate } from "../i18n";
-import { hrApi } from "../lib/hr-api";
 import { analyticsFailure, trackEvent } from "../lib/analytics";
-import { groupAttendanceEvents, type AttendanceAction, type AttendanceAuditGroup } from "../lib/hr-audit-grouping";
-import { auditWorkMinutes } from "../lib/hr-audit-hours";
-import { buildBulkCorrections } from "../lib/hr-bulk-correction";
+import { hrApi } from "../lib/hr-api";
 import { buildAuditCalendar, calendarCorrectionGroup, isDatedAuditLeave, type AuditApprovedLeave } from "../lib/hr-audit-calendar";
+import { groupAttendanceEvents, type AttendanceAction, type AttendanceAuditGroup } from "../lib/hr-audit-grouping";
+import { auditSessionState, auditWorkMinutes } from "../lib/hr-audit-hours";
+import { buildBulkCorrections } from "../lib/hr-bulk-correction";
 import { resolveCorrectionTimes, type CorrectionAction } from "../lib/hr-correction-time";
-import "./hr-audit.css";
 import { riyadhDateTimeInput, riyadhDateTimeToIso } from "../lib/riyadh-time";
-import type { MonthlyReport } from "../lib/hr-monthly-report";
+
 import AttendanceWorkbook from "./AttendanceWorkbook";
+
+import type { MonthlyReport } from "../lib/hr-monthly-report";
+import "./hr-audit.css";
 
 export type HrEmployee = {
   id: number;
@@ -21,6 +23,24 @@ export type HrEmployee = {
   display_name_ar: string | null;
   section_id: string | null;
   section_name?: string | null;
+};
+type AttendancePolicy = {
+  maxSessionMinutes: number;
+  basicWindowMinutes: number;
+  basicBreakMinutes: number;
+  geofenceEnabled: boolean;
+  centerLat: number | null;
+  centerLng: number | null;
+  radiusMeters: number | null;
+  configured: boolean;
+};
+type AttendanceException = {
+  id: number;
+  user_id: number;
+  accounting_date: string;
+  reason: string;
+  created_by: number;
+  created_at: string;
 };
 
 type OperationsTab = "audit" | "report" | "violations";
@@ -39,9 +59,10 @@ type AttendanceEvent = HrEmployee & {
   created_by: number | null;
   updated_by: number | null;
   updated_at: string;
+  policy_snapshot?: { maxSessionMinutes: number; basicWindowMinutes: number; basicBreakMinutes: number } | null;
+  session_status?: "open" | "completed" | "missing_checkout" | "invalid" | null;
 };
 type AuditGroup = AttendanceAuditGroup<AttendanceEvent, HrEmployee & Partial<Pick<AttendanceEvent, "shift_id" | "shift_name_ar" | "shift_name_en">>>;
-type OpenSession = HrEmployee & { id: number; user_id: number; shift_date: string; shift_id: string; check_in_at: string; shift_end_at: string; last_action: AttendanceAction | null };
 type SummaryRow = HrEmployee & {
   workedMinutes: number;
   daysWorked: number;
@@ -153,7 +174,6 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
   const [month, setMonth] = useState(riyadhMonth);
   const [events, setEvents] = useState<AttendanceEvent[]>([]);
   const [calendarLeaves, setCalendarLeaves] = useState<AuditApprovedLeave[] | null>(null);
-  const [openSessions, setOpenSessions] = useState<OpenSession[]>([]);
   const [correction, setCorrection] = useState<AttendanceCorrection | null>(null);
   const correctionWasOpen = useRef(false);
   useEffect(() => {
@@ -166,6 +186,14 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
   const [bulkConfirmed, setBulkConfirmed] = useState(false);
   const [summary, setSummary] = useState<SummaryRow[]>([]);
   const [violations, setViolations] = useState<Violation[]>([]);
+  const [attendancePolicy, setAttendancePolicy] = useState<AttendancePolicy | null>(null);
+  const [policyLoading, setPolicyLoading] = useState(false);
+  const [policySaving, setPolicySaving] = useState(false);
+  const [policyLoadError, setPolicyLoadError] = useState("");
+  const [attendanceExceptions, setAttendanceExceptions] = useState<AttendanceException[]>([]);
+  const [exceptionsLoading, setExceptionsLoading] = useState(false);
+  const [exceptionError, setExceptionError] = useState("");
+  const [exceptionDraft, setExceptionDraft] = useState({ user_id: "", accounting_date: `${month}-01`, reason: "" });
   const [eventDraft, setEventDraft] = useState<EventDraft | null>(null);
   const [violationDraft, setViolationDraft] = useState<ViolationDraft | null>(null);
   const [loading, setLoading] = useState(false);
@@ -188,6 +216,33 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
   const selectableAuditGroups = correctionGroups.filter((group) => !correctionFromGroup(group).duplicateActions.length);
   const allSelected = selectableAuditGroups.length > 0 && selectableAuditGroups.slice(0, 100).every((group) => selectedAuditKeys.includes(group.key));
   const correctionRows = correction ? [correction.checkIn, correction.breakStart, correction.breakEnd, correction.checkOut] : [];
+  const monthFirstDate = `${month}-01`;
+  const monthLastDate = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  const visibleExceptions = attendanceExceptions.filter((entry) =>
+    (!filters.section || employees.find((employee) => employee.id === entry.user_id)?.section_id === filters.section) &&
+    (!filters.user || String(entry.user_id) === filters.user)
+  );
+
+  const loadExceptions = useCallback(async () => {
+    if (tab !== "audit" && tab !== "report") return;
+    setExceptionsLoading(true);
+    setExceptionError("");
+    try {
+      const data = await hrApi<AttendanceException[]>(`/attendance-exceptions?${query({ month })}`);
+      setAttendanceExceptions(data);
+    } catch (cause) {
+      setExceptionError((cause as Error).message);
+    } finally {
+      setExceptionsLoading(false);
+    }
+  }, [month, tab]);
+
+  useEffect(() => { void loadExceptions(); }, [loadExceptions, refreshToken]);
+  useEffect(() => {
+    setExceptionDraft((current) => current.accounting_date.startsWith(`${month}-`)
+      ? current
+      : { ...current, accounting_date: `${month}-01` });
+  }, [month]);
 
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
@@ -197,15 +252,21 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
     try {
       const common = { section_id: filters.section, user_id: filters.user };
       if (tab === "audit") {
-        const [audit, open, calendar] = await Promise.all([
+        setPolicyLoading(true);
+        const [audit, calendar, policyResult] = await Promise.all([
           hrApi<AttendanceEvent[]>(`/attendance-events?${query({ ...common, month })}`),
-          hrApi<OpenSession[]>(`/attendance-sessions/open?${query({ ...common, month })}`),
           hrApi<{ leaves: AuditApprovedLeave[] }>(`/attendance-calendar?${query({ ...common, month })}`),
+          hrApi<AttendancePolicy | { policy: AttendancePolicy }>("/attendance-policy").then(
+            (policy) => ({ policy, error: "" }),
+            (cause) => ({ policy: null, error: (cause as Error).message }),
+          ),
         ]);
         if (sequence !== loadSequence.current) return;
         setEvents(audit);
-        setOpenSessions(open);
         setCalendarLeaves(calendar.leaves);
+        const policy = policyResult.policy && "policy" in policyResult.policy ? policyResult.policy.policy : policyResult.policy;
+        setAttendancePolicy(policy);
+        setPolicyLoadError(policyResult.error);
       }
       if (tab === "report") {
         const data = await hrApi<{ rows: SummaryRow[] }>(`/attendance-summary?${query({ ...common, month })}`);
@@ -216,7 +277,7 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
         if (sequence === loadSequence.current) setViolations(data);
       }
     } catch (cause) { if (sequence === loadSequence.current) setError((cause as Error).message); }
-    finally { if (sequence === loadSequence.current) setLoading(false); }
+    finally { if (sequence === loadSequence.current) { setLoading(false); setPolicyLoading(false); } }
   }, [filters.section, filters.user, month, tab]);
 
   useEffect(() => { void load(); }, [load, refreshToken]);
@@ -236,6 +297,86 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
       setEventDraft(null); setNotice(eventDraft.id ? "تم تعديل سجل الحضور." : "تمت إضافة سجل الحضور اليدوي."); await load();
     } catch (cause) { setError((cause as Error).message); }
     finally { setBusy(""); }
+  };
+
+  const saveAttendancePolicy = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!attendancePolicy) return;
+    if (attendancePolicy.geofenceEnabled && (
+      attendancePolicy.centerLat === null || attendancePolicy.centerLng === null ||
+      attendancePolicy.radiusMeters === null || !Number.isFinite(attendancePolicy.centerLat) ||
+      !Number.isFinite(attendancePolicy.centerLng) || !Number.isFinite(attendancePolicy.radiusMeters) ||
+      attendancePolicy.centerLat < -90 || attendancePolicy.centerLat > 90 ||
+      attendancePolicy.centerLng < -180 || attendancePolicy.centerLng > 180 ||
+      attendancePolicy.radiusMeters <= 0
+    )) {
+      setError(auditTranslate("أدخل إحداثيات صحيحة ونطاقًا أكبر من صفر لتفعيل التحقق الجغرافي.", "Enter valid coordinates and a radius greater than zero to enable geofencing."));
+      return;
+    }
+    const payload = {
+      maxSessionMinutes: Number(attendancePolicy.maxSessionMinutes),
+      basicWindowMinutes: Number(attendancePolicy.basicWindowMinutes),
+      basicBreakMinutes: Number(attendancePolicy.basicBreakMinutes),
+      geofenceEnabled: Boolean(attendancePolicy.geofenceEnabled),
+      centerLat: attendancePolicy.centerLat,
+      centerLng: attendancePolicy.centerLng,
+      radiusMeters: attendancePolicy.radiusMeters,
+    };
+    setPolicySaving(true); setError(""); setNotice("");
+    try {
+      const saved = await hrApi<AttendancePolicy | { policy: AttendancePolicy }>("/attendance-policy", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      const normalized = "policy" in saved ? saved.policy : saved;
+      setAttendancePolicy(normalized);
+      setNotice(auditTranslate("تم حفظ سياسة جلسات الحضور والموقع.", "Attendance session and location policy saved."));
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setPolicySaving(false);
+    }
+  };
+
+  const saveAttendanceException = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!exceptionDraft.user_id || !exceptionDraft.reason.trim()) return;
+    setBusy("attendance-exception"); setError(""); setNotice("");
+    try {
+      await hrApi("/attendance-exceptions", {
+        method: "POST",
+        body: JSON.stringify({
+          user_id: Number(exceptionDraft.user_id),
+          accounting_date: exceptionDraft.accounting_date,
+          reason: exceptionDraft.reason.trim(),
+        }),
+      });
+      setExceptionDraft((current) => ({ ...current, reason: "" }));
+      await Promise.all([loadExceptions(), load()]);
+      setNotice(auditTranslate("تم استثناء اليوم من تقييم الغياب دون إنشاء ساعات عمل.", "The date is exempt from absence assessment; no work hours were created."));
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const deleteAttendanceException = async (entry: AttendanceException) => {
+    const confirmed = window.confirm(auditTranslate(
+      "هل تريد حذف استثناء الغياب لهذا الموظف وهذا التاريخ؟",
+      "Remove this employee’s absence exception for this date?",
+    ));
+    if (!confirmed) return;
+    setBusy(`attendance-exception-${entry.id}`); setError(""); setNotice("");
+    try {
+      await hrApi(`/attendance-exceptions/${entry.id}`, { method: "DELETE" });
+      await Promise.all([loadExceptions(), load()]);
+      setNotice(auditTranslate("تم حذف الاستثناء وإعادة تحميل بيانات الحضور.", "Exception removed and attendance data reloaded."));
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy("");
+    }
   };
 
   const correctAttendance = async (event: FormEvent) => {
@@ -392,8 +533,80 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
         <button type="button" className="hr-filter-refresh" disabled={loading} onClick={() => void load()}>{loading ? translate("جارٍ التحميل…") : translate("تحديث")}</button>
       </div>
 
+      {(tab === "audit" || tab === "report") && <section className="hr-attendance-exceptions" aria-labelledby="hr-attendance-exceptions-title">
+        <header><div><span>{auditTranslate("استثناء إداري", "ADMINISTRATIVE EXCEPTION")}</span><h3 id="hr-attendance-exceptions-title">{auditTranslate("إعفاء يوم من تقييم الغياب", "Exempt a date from absence assessment")}</h3></div>
+          <span className="hr-exception-month">{month}</span>
+        </header>
+        <p className="hr-exception-explainer">{auditTranslate(
+          "يستثني هذا الإجراء التاريخ من احتساب الغياب فقط. لا ينشئ حضورًا أو ساعات عمل أساسية أو إضافية؛ استخدم التصحيح الإداري لتسجيل ساعات عمل فعلية.",
+          "This exception only excludes the date from absence assessment. It does not create attendance, basic hours, or overtime. Use administrative correction to record actual worked time.",
+        )}</p>
+        {exceptionError && <div className="hr-policy-error" role="alert"><AlertTriangle size={16} /><span>{exceptionError}</span><button type="button" disabled={exceptionsLoading} onClick={() => void loadExceptions()}>{auditTranslate("إعادة المحاولة", "Retry")}</button></div>}
+        <form className="hr-exception-form" onSubmit={(event) => void saveAttendanceException(event)}>
+          <label><span>{auditTranslate("الموظف", "Employee")}</span><select required value={exceptionDraft.user_id} onChange={(event) => setExceptionDraft({ ...exceptionDraft, user_id: event.target.value })}>
+            <option value="">{auditTranslate("اختر الموظف", "Select an employee")}</option>
+            {filteredEmployees.map((employee) => <option key={employee.id} value={employee.id}>{employeeName(employee)} — {sectionName(employee)}</option>)}
+          </select></label>
+          <label><span>{auditTranslate("التاريخ المحاسبي", "Accounting date")}</span><input required type="date" min={monthFirstDate} max={monthLastDate} value={exceptionDraft.accounting_date} onChange={(event) => setExceptionDraft({ ...exceptionDraft, accounting_date: event.target.value })} /></label>
+          <label className="hr-exception-reason"><span>{auditTranslate("سبب الاستثناء", "Reason")}</span><input required maxLength={500} value={exceptionDraft.reason} onChange={(event) => setExceptionDraft({ ...exceptionDraft, reason: event.target.value })} /></label>
+          <button type="submit" className="hr-primary" disabled={busy === "attendance-exception" || exceptionsLoading || !filteredEmployees.length}>
+            {busy === "attendance-exception" ? auditTranslate("جارٍ الحفظ…", "Saving…") : auditTranslate("حفظ الاستثناء", "Save exception")}
+          </button>
+        </form>
+        <div className="hr-exception-list" aria-live="polite">
+          {exceptionsLoading && !attendanceExceptions.length ? <div className="hr-policy-skeleton">{auditTranslate("جارٍ تحميل الاستثناءات…", "Loading exceptions…")}</div>
+            : !visibleExceptions.length ? <p className="hr-exception-empty">{auditTranslate("لا توجد استثناءات لهذا الشهر والفلاتر الحالية.", "No exceptions for this month and current filters.")}</p>
+              : visibleExceptions.map((entry) => <article className="hr-exception-row" key={entry.id}>
+                <div><strong>{employees.find((employee) => employee.id === entry.user_id)
+                  ? employeeName(employees.find((employee) => employee.id === entry.user_id)!)
+                  : `${auditTranslate("موظف", "Employee")} ${entry.user_id}`}</strong><time dateTime={entry.accounting_date}>{entry.accounting_date}</time></div>
+                <p><span>{entry.reason}</span><small>{auditTranslate("أضيف بواسطة", "Created by")} #{entry.created_by} · {formatDateTime(entry.created_at)}</small></p>
+                <button type="button" disabled={busy === `attendance-exception-${entry.id}`} aria-label={auditTranslate("حذف استثناء {{employee}} بتاريخ {{date}}", "Remove exception for {{employee}} on {{date}}", {
+                  employee: employees.find((employee) => employee.id === entry.user_id) ? employeeName(employees.find((employee) => employee.id === entry.user_id)!) : `${auditTranslate("موظف", "Employee")} ${entry.user_id}`,
+                  date: entry.accounting_date,
+                })} onClick={() => void deleteAttendanceException(entry)}>
+                  {busy === `attendance-exception-${entry.id}` ? auditTranslate("جارٍ الحذف…", "Removing…") : auditTranslate("حذف", "Remove")}
+                </button>
+              </article>)}
+        </div>
+      </section>}
+
       {tab === "audit" && <>
-        <div className="hr-ops-head"><div><span>{translate("تدقيق الحضور")}</span><h3>{translate("سجل التدقيق")}</h3><p>{auditTranslate("جميع أيام الشهر لكل موظف من الأحدث إلى الأقدم، مع بيان الإجازات المعتمدة والحفاظ على كل وردية مسجلة.", "All calendar days for each employee, newest first, showing approved leave and preserving each recorded shift.")}</p></div></div>
+        <div className="hr-ops-head"><div><span>{translate("تدقيق الحضور")}</span><h3>{translate("سجل التدقيق")}</h3><p>{auditTranslate("أيام الشهر لكل موظف وفق تاريخ الحضور المحاسبي؛ مرجع الوردية التاريخي للعرض فقط ولا يحدد وقت التسجيل.", "Calendar days by accounting check-in date; historical shift references are informational and never restrict recording time.")}</p></div></div>
+        <section className="hr-attendance-policy" aria-labelledby="hr-attendance-policy-title">
+          <header className="hr-attendance-policy-head">
+            <span className="hr-policy-icon" aria-hidden="true"><MapPin size={18} /></span>
+            <div><span>{auditTranslate("إعدادات مركزية", "CENTRAL SETTINGS")}</span><h4 id="hr-attendance-policy-title">{auditTranslate("سياسة جلسة الحضور والموقع", "Attendance session & location policy")}</h4></div>
+            {attendancePolicy && <span className={`hr-policy-state ${attendancePolicy.configured ? "is-ready" : "is-pending"}`}>
+              {attendancePolicy.configured ? auditTranslate("مهيأ", "Configured") : auditTranslate("الإعداد مطلوب", "Setup required")}
+            </span>}
+          </header>
+          <p className="hr-policy-intro">{auditTranslate(
+            "تبدأ الجلسة عند بصمة الحضور ولا تعتمد على تعيين وردية أو وقت ثابت. السبت إلى الخميس أيام عمل، والجمعة راحة أسبوعية؛ كل عمل فعلي يوم الجمعة إضافي.",
+            "Sessions begin at check-in and are not tied to shift assignments or fixed hours. Saturday–Thursday are workdays; Friday is the weekly rest day and all actual Friday work is overtime.",
+          )}</p>
+          {policyLoadError ? <div className="hr-policy-error" role="alert">
+            <AlertTriangle size={16} /><span>{policyLoadError}</span><button type="button" disabled={loading} onClick={() => void load()}>{auditTranslate("إعادة المحاولة", "Retry")}</button>
+          </div> : policyLoading && !attendancePolicy ? <div className="hr-policy-skeleton" role="status">{auditTranslate("جارٍ تحميل إعدادات الحضور…", "Loading attendance settings…")}</div>
+            : attendancePolicy && <form className="hr-policy-form" onSubmit={(event) => void saveAttendancePolicy(event)}>
+              <div className="hr-policy-fields">
+                <label><span>{auditTranslate("أقصى مدة للجلسة (دقيقة)", "Maximum session (minutes)")}</span><input required type="number" min={1} max={1440} step={1} value={attendancePolicy.maxSessionMinutes} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, maxSessionMinutes: Number(event.target.value) })} /></label>
+                <label><span>{auditTranslate("نافذة العمل الأساسي (دقيقة)", "Basic work window (minutes)")}</span><input required type="number" min={1} max={1439} step={1} value={attendancePolicy.basicWindowMinutes} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, basicWindowMinutes: Number(event.target.value) })} /></label>
+                <label><span>{auditTranslate("الاستراحة الأساسية (دقيقة)", "Basic break (minutes)")}</span><input required type="number" min={0} max={1438} step={1} value={attendancePolicy.basicBreakMinutes} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, basicBreakMinutes: Number(event.target.value) })} /></label>
+                <label className="hr-policy-toggle"><input type="checkbox" checked={attendancePolicy.geofenceEnabled} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, geofenceEnabled: event.target.checked })} /><span>{auditTranslate("اشتراط الموقع الجغرافي", "Require geofenced location")}</span></label>
+                <label><span>{auditTranslate("خط العرض", "Latitude")}</span><input type="number" step="any" min={-90} max={90} value={attendancePolicy.centerLat ?? ""} required={attendancePolicy.geofenceEnabled} disabled={!attendancePolicy.geofenceEnabled} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, centerLat: event.target.value === "" ? null : Number(event.target.value) })} /></label>
+                <label><span>{auditTranslate("خط الطول", "Longitude")}</span><input type="number" step="any" min={-180} max={180} value={attendancePolicy.centerLng ?? ""} required={attendancePolicy.geofenceEnabled} disabled={!attendancePolicy.geofenceEnabled} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, centerLng: event.target.value === "" ? null : Number(event.target.value) })} /></label>
+                <label><span>{auditTranslate("نصف القطر (متر)", "Radius (meters)")}</span><input type="number" min={1} step={1} value={attendancePolicy.radiusMeters ?? ""} required={attendancePolicy.geofenceEnabled} disabled={!attendancePolicy.geofenceEnabled} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, radiusMeters: event.target.value === "" ? null : Number(event.target.value) })} /></label>
+              </div>
+              {!attendancePolicy.configured && <p className="hr-policy-setup-note" role="note">{auditTranslate(
+                "لا يُسمح ببصمات الموظفين قبل استكمال إعداد الموقع المعتمد. أدخل مركز الموقع ونطاقه ثم احفظ الإعداد.",
+                "Employee attendance stays blocked until an approved site is configured. Enter the site center and radius, then save the settings.",
+              )}</p>}
+              <footer><button type="submit" className="hr-primary" disabled={policySaving || policyLoading}>
+                {policySaving ? auditTranslate("جارٍ الحفظ…", "Saving…") : auditTranslate("حفظ سياسة الحضور", "Save attendance policy")}
+              </button></footer>
+            </form>}
+        </section>
         <AttendanceWorkbook month={month} userId={filters.user} sectionId={filters.section} disabled={loading || !!busy} onSaved={() => void load()} />
         {hasUndatedLeave && <p className="hr-audit-calendar-note" role="status">{auditTranslate("توجد إجازة معتمدة دون فترة صالحة ومكتملة؛ لا يمكن تحديد أيامها حتى استكمال تاريخ البداية والنهاية في طلب الإجازة.", "An approved leave has no valid complete date range. Its days cannot be identified until the leave request dates are completed.")}</p>}
         <div className="hr-audit-selection-toolbar">
@@ -403,7 +616,7 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
         </div>
         <div className="hr-table-wrap" role="region" aria-label={auditTranslate("سجل تدقيق الحضور", "Attendance audit log")} tabIndex={0}><table className="hr-data-table hr-audit-table"><thead><tr>
           <th className="hr-audit-select-cell"><label className="hr-audit-select-label"><input className="hr-audit-select-checkbox" type="checkbox" checked={allSelected} ref={(node) => { if (node) node.indeterminate = selectedAuditGroups.length > 0 && !allSelected; }} disabled={loading || busy !== "" || !selectableAuditGroups.length} aria-label={auditTranslate("تحديد الكل حتى 100 سجل", "Select all up to 100 records")} onChange={(event) => setSelectedAuditKeys(event.target.checked ? selectableAuditGroups.slice(0, 100).map((group) => group.key) : [])} /></label></th>
-          <th>{i18n.language === "en" ? "Serial" : "م"}</th><th>{auditTranslate("التاريخ", "Date")}</th><th>{translate("الموظف")}</th><th>{auditTranslate("الحضور", "Check-in")}</th><th>{auditTranslate("استراحة", "Break")}</th><th>{auditTranslate("عودة", "Return")}</th><th>{auditTranslate("مغادرة", "Check-out")}</th><th>{auditTranslate("الوردية", "Shift")}</th><th>{auditTranslate("ساعات العمل", "Work hours")}</th><th>{auditTranslate("الإضافي", "Overtime")}</th><th>{auditTranslate("الإجراءات", "Actions")}</th></tr></thead><tbody>{auditCalendarRows.map((calendarRow, index) => {
+          <th>{i18n.language === "en" ? "Serial" : "م"}</th><th>{auditTranslate("التاريخ المحاسبي", "Accounting date")}</th><th>{translate("الموظف")}</th><th>{auditTranslate("الحضور", "Check-in")}</th><th>{auditTranslate("استراحة", "Break")}</th><th>{auditTranslate("عودة", "Return")}</th><th>{auditTranslate("مغادرة", "Check-out")}</th><th>{auditTranslate("مرجع الوردية التاريخي", "Historical shift reference")}</th><th>{auditTranslate("ساعات العمل", "Work hours")}</th><th>{auditTranslate("الإضافي", "Overtime")}</th><th>{auditTranslate("الإجراءات", "Actions")}</th></tr></thead><tbody>{auditCalendarRows.map((calendarRow, index) => {
           const group = calendarRow.group;
           const leaveBadge = calendarRow.approvedLeave ? <span className="hr-audit-calendar-status approved-leave">{auditTranslate("إجازة معتمدة", "Approved leave")}</span> : null;
           if (!group) return <tr key={calendarRow.key} className="hr-audit-calendar-row">
@@ -422,10 +635,6 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
           const timeCell = (items: AttendanceEvent[]) => items.length
             ? <div className="hr-audit-times">{items.map((entry) => <span key={entry.id}>{auditTime(entry.occurred_at, group.shift_date)}</span>)}</div>
             : "—";
-          const incompleteSession = openSessions.find((session) =>
-            session.user_id === group.user_id &&
-            group.events.some((entry) => entry.session_id === session.id && entry.user_id === session.user_id)
-          );
           const ordered = group.events;
           let breakDepth = 0;
           let breaksWellFormed = true;
@@ -457,22 +666,23 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
             checkInTime >= checkOutTime ||
             breaksOutsideShift
           );
-          const incomplete = !hasCheckIn || !hasCheckOut || malformedClosed;
+          const sessionState = auditSessionState(group);
+          const incomplete = !hasCheckIn || !hasCheckOut || malformedClosed || sessionState !== "completed";
           const { workedMinutes, overtimeMinutes } = auditWorkMinutes(group, incomplete);
-          const overdueOpen = Boolean(incompleteSession && Date.now() > Date.parse(incompleteSession.shift_end_at));
+          const overdueOpen = sessionState === "missing_checkout";
           const redRow = overdueOpen || malformedClosed;
           return <tr key={group.key} className={redRow ? "hr-audit-overdue" : undefined}>
             <td className="hr-audit-select-cell"><label className="hr-audit-select-label" title={correctionFromGroup(group).duplicateActions.length ? auditTranslate("راجع الحركات المكررة قبل التصحيح الجماعي.", "Review duplicate events before bulk correction.") : undefined}><input type="checkbox" className="hr-audit-select-checkbox" checked={selectedAuditKeys.includes(group.key)} disabled={loading || busy !== "" || correctionFromGroup(group).duplicateActions.length > 0 || (selectedAuditKeys.length >= 100 && !selectedAuditKeys.includes(group.key))} aria-label={auditTranslate("تحديد {{employee}} بتاريخ {{date}}", "Select {{employee}} on {{date}}", { employee: employeeName(person), date: group.shift_date })} onChange={(event) => setSelectedAuditKeys((current) => event.target.checked ? [...current, group.key] : current.filter((key) => key !== group.key))} /></label></td>
             <td>{(index + 1).toLocaleString(intlLocale())}</td><td>{group.shift_date}{leaveBadge}</td><td className="hr-employee-cell"><strong>{reportArabicName(person)}</strong><small>{reportEnglishName(person)}</small></td><td>{timeCell(group.checkIns)}</td><td>{timeCell(group.breakStarts)}</td><td>{timeCell(group.breakEnds)}</td><td>{timeCell(group.checkOuts)}</td><td>{shiftName}</td>
             <td className="hr-audit-minutes" dir="ltr">{formatAuditMinutes(workedMinutes)}</td>
             <td className="hr-audit-minutes" dir="ltr">{formatAuditMinutes(overtimeMinutes)}</td>
-            <td><button className={`hr-audit-status ${incomplete ? "incomplete" : "complete"}`} type="button" aria-label={auditTranslate("تصحيح حالة حضور {{employee}} بتاريخ {{date}}", "Correct attendance status for {{employee}} on {{date}}", { employee: employeeName(person), date: group.shift_date })} onClick={() => setCorrection(correctionFromGroup(group))}>{incomplete ? auditTranslate("غير مكتمل", "Incomplete") : auditTranslate("مكتمل", "Complete")}</button></td>
+            <td><button className={`hr-audit-status ${incomplete ? "incomplete" : "complete"}`} type="button" aria-label={auditTranslate("تصحيح حالة حضور {{employee}} بتاريخ {{date}}", "Correct attendance status for {{employee}} on {{date}}", { employee: employeeName(person), date: group.shift_date })} onClick={() => setCorrection(correctionFromGroup(group))}>{overdueOpen ? auditTranslate("انصراف مفقود", "Missing checkout") : incomplete ? auditTranslate("غير مكتمل", "Incomplete") : auditTranslate("مكتمل", "Complete")}</button></td>
           </tr>;
         })}</tbody></table>{loading && <div className="hr-empty" aria-live="polite">{translate("جارٍ التحميل…")}</div>}{!loading && !error && !auditCalendarRows.length && <div className="hr-empty">{auditTranslate("لا يوجد موظفون مطابقون للفلاتر.", "No employees match the filters.")}</div>}</div>
       </>}
 
       {tab === "report" && <>
-        <div className="hr-ops-head"><div><span>{translate("الحضور الشهري")}</span><h3>{translate("كشف الحضور الشهري")}</h3><p>{translate("ملخص تراكمي محسوب من حركات الحضور والورديات الفعلية.")}</p></div><div className="hr-export-actions"><button type="button" disabled={loading || !!busy} onClick={() => void runReport("print")}><Printer size={16} />{" "}{translate("طباعة الكل")}</button><button type="button" disabled={loading || !!busy} onClick={() => void runReport("excel")}><Download size={16} /> Excel</button><button type="button" disabled={loading || !!busy} onClick={() => void runReport("pdf")}><FileDown size={16} /> PDF</button></div></div>
+        <div className="hr-ops-head"><div><span>{translate("الحضور الشهري")}</span><h3>{translate("كشف الحضور الشهري")}</h3><p>{auditTranslate("ملخص تراكمي وفق سياسة الجلسات المحاسبية المركزية؛ مرجع الوردية التاريخي لا يحدد صلاحية التسجيل.", "Monthly totals follow the central session accounting policy; historical shift references do not determine recording eligibility.")}</p></div><div className="hr-export-actions"><button type="button" disabled={loading || !!busy} onClick={() => void runReport("print")}><Printer size={16} />{" "}{translate("طباعة الكل")}</button><button type="button" disabled={loading || !!busy} onClick={() => void runReport("excel")}><Download size={16} /> Excel</button><button type="button" disabled={loading || !!busy} onClick={() => void runReport("pdf")}><FileDown size={16} /> PDF</button></div></div>
         <AttendanceWorkbook month={month} userId={filters.user} sectionId={filters.section} disabled={loading || !!busy} onSaved={() => void load()} />
         <div className="hr-report-sheet"><div className="hr-report-caption"><CalendarDays size={19} /><div><strong>{translate("كشف الحضور")}</strong><small>{translate("الشهر")}{" "}{month}</small></div></div><div className="hr-table-wrap"><table className="hr-data-table"><thead><tr><th>{translate("اسم المستخدم")}</th><th>{translate("القسم")}</th><th>{translate("م ساعات العمل")}</th><th>{translate("م أيام العمل")}</th><th>{translate("م الغياب")}</th><th>{translate("وردية ناقصة")}</th><th>{translate("م الاضافي")}</th><th className="hr-no-export">{translate("طباعة")}</th></tr></thead><tbody>{summary.map((row) => <tr key={row.id}><td className="hr-employee-cell"><strong>{reportArabicName(row)}</strong><small>{reportEnglishName(row)}</small></td><td>{sectionName(row)}</td><td>{formatMinutes(row.workedMinutes)}</td><td><b>{row.daysWorked}</b></td><td><b className={row.absentDays ? "hr-negative" : ""}>{row.absentDays}</b></td><td><b className={row.incompleteDays ? "hr-negative" : ""}>{row.incompleteDays}</b></td><td><b className="hr-positive">{formatMinutes(row.overtimeMinutes)}</b></td><td className="hr-no-export"><button className="hr-icon-action" type="button" disabled={loading || !!busy} onClick={() => void runReport("print", [row])}><Printer size={15} />{" "}{translate("طباعة")}</button></td></tr>)}</tbody></table>{!loading && !summary.length && <div className="hr-empty">{translate("لا توجد بيانات مطابقة للفلاتر.")}</div>}</div></div>
       </>}
@@ -483,11 +693,11 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
       </>}
     </section>
 
-    {correction && <div className="hr-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && busy !== "correction" && setCorrection(null)}><form className="hr-modal hr-compact-modal hr-correction-modal" onSubmit={correctAttendance}><header><div><span>{correction.bulkGroups ? auditTranslate("تصحيح جماعي", "BULK CORRECTION") : auditTranslate("تصحيح سجل الوردية", "SHIFT ATTENDANCE CORRECTION")}</span><h3>{correction.bulkGroups ? auditTranslate("{{count}} سجلًا محددًا", "{{count}} selected records", { count: correction.bulkGroups.length }) : employeeName(correction.group.employee)}</h3></div><button type="button" disabled={busy === "correction"} onClick={() => setCorrection(null)} aria-label={translate("إغلاق")}><X /></button></header>
+    {correction && <div className="hr-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && busy !== "correction" && setCorrection(null)}><form className="hr-modal hr-compact-modal hr-correction-modal" onSubmit={correctAttendance}><header><div><span>{correction.bulkGroups ? auditTranslate("تصحيح جماعي", "BULK CORRECTION") : auditTranslate("تصحيح جلسة الحضور", "ATTENDANCE SESSION CORRECTION")}</span><h3>{correction.bulkGroups ? auditTranslate("{{count}} سجلًا محددًا", "{{count}} selected records", { count: correction.bulkGroups.length }) : employeeName(correction.group.employee)}</h3></div><button type="button" disabled={busy === "correction"} onClick={() => setCorrection(null)} aria-label={translate("إغلاق")}><X /></button></header>
       {correction.bulkGroups ? <div className="hr-bulk-correction-warning">
-        <p>{auditTranslate("ستُستبدل الأوقات الأربعة لجميع السجلات المحددة، بما فيها الأوقات السابقة. أدخل الأوقات الأربعة، مع الحفاظ على تاريخ كل وردية. إذا تعذر تصحيح أي سجل فلن يُحفظ أي تغيير.", "All four times will replace existing times for every selected record, keeping each shift date. Enter all four times. If any record fails, no changes will be saved.")}</p>
+        <p>{auditTranslate("ستُستبدل الأوقات الأربعة لجميع السجلات المحددة، بما فيها الأوقات السابقة. أدخل الأوقات الأربعة مع الحفاظ على تاريخ الحضور المحاسبي لكل جلسة. إذا تعذر تصحيح أي سجل فلن يُحفظ أي تغيير.", "All four times replace existing times for every selected record, preserving each session’s accounting date. If any record fails, no changes are saved.")}</p>
         <ul className="hr-bulk-correction-targets">{correction.bulkGroups.map((group) => <li key={group.key}>{employeeName(group.employee)} · {group.shift_date} · {i18n.language === "en" ? group.employee.shift_name_en || group.employee.shift_id || "—" : group.employee.shift_name_ar || group.employee.shift_name_en || group.employee.shift_id || "—"}</li>)}</ul>
-      </div> : <div className="hr-correction-employee" aria-label={auditTranslate("بيانات الموظف والوردية", "Employee and shift details")}><div><span>{auditTranslate("التاريخ المحاسبي", "Accounting date")}</span><strong>{correction.group.shift_date}</strong></div><div><span>{auditTranslate("اسم الوردية", "Shift name")}</span><strong>{i18n.language === "en"
+      </div> : <div className="hr-correction-employee" aria-label={auditTranslate("بيانات الموظف ومرجع الوردية التاريخي", "Employee and historical shift reference")}><div><span>{auditTranslate("التاريخ المحاسبي", "Accounting date")}</span><strong>{correction.group.shift_date}</strong></div><div><span>{auditTranslate("مرجع الوردية (للعرض فقط)", "Shift reference (display only)")}</span><strong>{i18n.language === "en"
         ? (correction.group.employee.shift_name_en && !/[\u0600-\u06ff]/.test(correction.group.employee.shift_name_en) ? correction.group.employee.shift_name_en : correction.group.employee.shift_id || "—")
         : correction.group.employee.shift_name_ar || correction.group.employee.shift_name_en || correction.group.employee.shift_id || "—"}</strong></div></div>}
       {error && <div className="hr-alert error" role="alert"><AlertTriangle size={16} />{error}</div>}

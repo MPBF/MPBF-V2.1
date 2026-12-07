@@ -1,10 +1,9 @@
 import {
   administrative_requests,
   attendance_events,
+  attendance_day_exceptions,
   attendance_sessions,
   internal_messages,
-  shift_definitions,
-  user_shift_assignments,
   user_violations,
   users,
 } from "@shared/schema";
@@ -17,6 +16,9 @@ import { db, pool } from "./db";
 import type { Database } from "./integrations/common";
 import { enqueueCommittedAttendance } from "./notifications/attendance";
 import { dailyBreakScope } from "./hr-single-break";
+import { readAttendancePolicy, enforceAttendanceLocation } from "./attendance-policy";
+import { expireAttendanceForUser, reconcileAttendanceSessions } from "./attendance-session-expiry";
+import { attendanceDay, attendanceDeadline } from "../shared/attendance-calculation";
 import { requestInput, reviewInput } from "./self-service-inputs";
 import { monthlyAttendanceStatuses, riyadhCalendarDay } from "./self-attendance-history";
 import {
@@ -26,14 +28,6 @@ import {
   isPriorIncompleteSession,
   sessionEventState,
 } from "./self-service-rules";
-import {
-  distanceMeters,
-  currentShiftWindow,
-  currentShiftOccurrence,
-  toActiveShift,
-  validGeofence,
-  type ShiftDefinition,
-} from "./shift-geofence";
 
 const router = Router();
 const admin = requirePermission("admin");
@@ -90,48 +84,17 @@ function monthForOffset(month: string, offset: number) {
   return `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, "0")}-01`;
 }
 
-function shiftDefinition(row: typeof shift_definitions.$inferSelect): ShiftDefinition {
-  return {
-    id: row.id,
-    nameAr: row.name_ar,
-    nameEn: row.name_en ?? undefined,
-    startTime: row.start_time,
-    endTime: row.end_time,
-    nextDayCheckinTime: row.next_day_checkin_time,
-    earlyCheckinMinutes: row.early_checkin_minutes,
-    lateCheckoutMinutes: row.late_checkout_minutes,
-    breakMinutes: row.break_minutes,
-    geofenceEnabled: row.geofence_enabled,
-    geofenceCenterLat: row.geofence_center_lat == null ? undefined : Number(row.geofence_center_lat),
-    geofenceCenterLng: row.geofence_center_lng == null ? undefined : Number(row.geofence_center_lng),
-    geofenceRadiusMeters: row.geofence_radius_meters,
-  };
-}
-
-function enforceGeofence(shift: ShiftDefinition, input: { latitude: number; longitude: number }) {
-  if (!shift.geofenceEnabled) return;
-  const geofence = validGeofence(shift);
-  if (!geofence) throw httpError("إعداد النطاق الجغرافي للوردية غير مكتمل", 409, "INVALID_GEOFENCE");
-  const distance = distanceMeters(input.latitude, input.longitude, geofence.centerLat, geofence.centerLng);
-  if (distance > geofence.radiusMeters) {
-    const shiftName = shift.nameAr || shift.nameEn || "الوردية الحالية";
-    throw httpError(
-      `موقعك خارج نطاق الحضور المسموح لوردية ${shiftName}. يجب أن تكون داخل ${Math.round(geofence.radiusMeters)} متر.`,
-      403,
-      "OUTSIDE_GEOFENCE",
-    );
-  }
-}
-
 router.use(requireAuth);
 
 router.get("/attendance", handle(async (req, res) => {
   const userId = req.user!.id;
+  await reconcileAttendanceSessions(userId);
+  const policy = await readAttendancePolicy();
   const { month, start, end } = currentRiyadhMonth();
   const serverNow = new Date();
   const shiftDateStart = month + "-01";
   const nextMonth = monthForOffset(month, 1);
-  const [events, sessionRows, assignmentRows, historicalAssignments, approvedLeaves, profiles] = await Promise.all([
+  const [events, sessionRows, approvedLeaves, profiles, exceptions] = await Promise.all([
     db.select({
       id: attendance_events.id,
       session_id: attendance_events.session_id,
@@ -175,27 +138,6 @@ router.get("/attendance", handle(async (req, res) => {
         ),
       ))
       .orderBy(desc(attendance_sessions.shift_start_at)),
-    db.select({ assignment_id: user_shift_assignments.id, shift: shift_definitions })
-      .from(user_shift_assignments)
-      .innerJoin(shift_definitions, eq(user_shift_assignments.shift_id, shift_definitions.id))
-      .where(and(
-        eq(user_shift_assignments.user_id, userId),
-        isNull(user_shift_assignments.unassigned_at),
-        eq(shift_definitions.is_active, true),
-      ))
-      .limit(1),
-    db.select({
-      assignedAt: user_shift_assignments.assigned_at,
-      unassignedAt: user_shift_assignments.unassigned_at,
-      shift: shift_definitions,
-    }).from(user_shift_assignments)
-      .innerJoin(shift_definitions, eq(user_shift_assignments.shift_id, shift_definitions.id))
-      .where(and(
-        eq(user_shift_assignments.user_id, userId),
-        sql`${user_shift_assignments.assigned_at} < ${end}`,
-        or(isNull(user_shift_assignments.unassigned_at), sql`${user_shift_assignments.unassigned_at} >= ${start}`),
-        or(eq(shift_definitions.is_active, true), sql`${user_shift_assignments.unassigned_at} IS NOT NULL`),
-      )),
     db.select({ start: administrative_requests.leave_start_date, end: administrative_requests.leave_end_date })
       .from(administrative_requests).where(and(
         eq(administrative_requests.user_id, userId),
@@ -212,13 +154,14 @@ router.get("/attendance", handle(async (req, res) => {
       createdAt: users.created_at,
       included: users.include_in_attendance,
       systemUser: users.is_system_user,
+      status: users.status,
     }).from(users).where(eq(users.id, userId)).limit(1),
+    db.select({ day: attendance_day_exceptions.accounting_date }).from(attendance_day_exceptions)
+      .where(eq(attendance_day_exceptions.user_id, userId)),
   ]);
-  const assignedShift = assignmentRows[0] ? shiftDefinition(assignmentRows[0].shift) : null;
-  const shiftWindow = assignedShift ? currentShiftWindow(assignedShift, serverNow) : null;
-  const currentSession = sessionRows.find((session) =>
-    session.window_start_at <= serverNow && session.window_end_at >= serverNow,
-  );
+  const currentSession = sessionRows.find(session =>
+    session.session_status === "open" && !session.check_out_at && session.window_end_at >= serverNow,
+  ) ?? sessionRows.find(session => session.shift_date === attendanceDay(serverNow));
   const currentEvents = currentSession
     ? await db.select({ action: attendance_events.action, occurred_at: attendance_events.occurred_at })
       .from(attendance_events)
@@ -228,15 +171,22 @@ router.get("/attendance", handle(async (req, res) => {
       ))
       .orderBy(attendance_events.occurred_at, attendance_events.id)
     : [];
-  const status = currentSession ? sessionEventState(currentEvents, currentSession.check_out_at) : "out";
+  const status = currentSession && currentSession.session_status === "open"
+    ? sessionEventState(currentEvents, currentSession.check_out_at) : "out";
   const session = attendanceSessionSummary(currentEvents, serverNow);
-  const withinShiftWindow = Boolean(shiftWindow);
   const daysPresent = completedSessionDaysInMonth(sessionRows, month);
   const unresolvedIncompleteSession = sessionRows.find((row) => isPriorIncompleteSession(row, serverNow));
   const profile = profiles[0];
+  const eligible = Boolean(profile?.included && !profile.systemUser && profile.status === "active" && policy.configured);
+  const allowedActions = !eligible ? [] : currentSession?.session_status === "open" && !currentSession.check_out_at
+    ? (["break_start", "break_end", "check_out"] as const).filter(action =>
+      canRecordAttendance(action, currentEvents.at(-1)?.action) &&
+      (action !== "break_start" || !currentEvents.some(event => event.action === "break_start")))
+    : !sessionRows.some(row => row.shift_date === attendanceDay(serverNow)) ? ["check_in"] : [];
+  const withinShiftWindow = allowedActions.length > 0;
   const dayHistory = monthlyAttendanceStatuses({
     month, now: serverNow,
-    assignments: historicalAssignments.map((row) => ({ ...row, shift: shiftDefinition(row.shift) })),
+    assignments: [],
     recordedDays: [
       ...events.map((event) => event.shift_date ?? riyadhCalendarDay(event.occurred_at)),
       ...sessionRows.map((row) => row.shift_date),
@@ -244,6 +194,7 @@ router.get("/attendance", handle(async (req, res) => {
     approvedLeaves,
     serviceStartDate: profile?.serviceStartDate ?? (profile?.createdAt ? riyadhCalendarDay(profile.createdAt) : null),
     included: Boolean(profile?.included && !profile?.systemUser),
+    exceptions: exceptions.map(exception => exception.day),
   });
   res.json({
     ...dayHistory,
@@ -256,7 +207,11 @@ router.get("/attendance", handle(async (req, res) => {
     status,
     month,
     daysPresent,
-    activeShift: toActiveShift(assignedShift),
+    activeShift: { id: "daily-session", name: "جلسة الحضور", startTime: "", endTime: "",
+      geofenceStatus: !policy.configured ? "invalid" : policy.geofenceEnabled ? "enabled" : "disabled",
+      radiusMeters: policy.geofenceEnabled ? policy.radiusMeters : null },
+    policy,
+    allowedActions,
     withinShiftWindow,
     serverNow,
     currentSession: currentSession ? {
@@ -266,6 +221,8 @@ router.get("/attendance", handle(async (req, res) => {
       checkInAt: currentSession.check_in_at,
       checkOutAt: currentSession.check_out_at,
       incomplete: currentSession.check_out_at === null,
+      sessionStatus: currentSession.session_status,
+      windowEndAt: currentSession.window_end_at,
     } : null,
     unresolvedIncompleteSession: unresolvedIncompleteSession ? {
       id: unresolvedIncompleteSession.id,
@@ -283,50 +240,46 @@ router.get("/attendance", handle(async (req, res) => {
 router.post("/attendance", handle(async (req, res) => {
   const input = attendanceInput.parse(req.body);
   const userId = req.user!.id;
+  const policy = await readAttendancePolicy();
+  enforceAttendanceLocation(policy, input);
   await db.transaction(async (tx) => {
     // Serialize actions per employee so simultaneous requests cannot skip a state.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${18497}, ${userId})`);
     const now = new Date();
+    const [employee] = await tx.select({ included: users.include_in_attendance, status: users.status,
+      systemUser: users.is_system_user }).from(users).where(eq(users.id, userId)).limit(1);
+    if (!employee?.included || employee.status !== "active" || employee.systemUser)
+      throw httpError("هذا المستخدم غير مشمول بالحضور", 403);
+    await expireAttendanceForUser(tx, userId, now);
     if (input.action === "check_in") {
-      const assignment = await tx.select({ id: user_shift_assignments.id, shift: shift_definitions })
-        .from(user_shift_assignments)
-        .innerJoin(shift_definitions, eq(user_shift_assignments.shift_id, shift_definitions.id))
-        .where(and(
-          eq(user_shift_assignments.user_id, userId),
-          isNull(user_shift_assignments.unassigned_at),
-          eq(shift_definitions.is_active, true),
-        ))
-        .limit(1);
-      if (!assignment[0]) throw httpError("لم يتم تعيين وردية لك. تواصل مع إدارة الموارد البشرية", 409, "NO_SHIFT_ASSIGNMENT");
-      const shift = shiftDefinition(assignment[0].shift);
-      const occurrence = currentShiftOccurrence(shift, now);
-      if (!occurrence) throw httpError("لا يمكن تنفيذ العملية خارج النطاق الزمني لورديتك", 403, "OUTSIDE_SHIFT_WINDOW");
-      enforceGeofence(shift, input);
-
       const existing = await tx.select({ id: attendance_sessions.id })
         .from(attendance_sessions)
         .where(and(
           eq(attendance_sessions.user_id, userId),
-          eq(attendance_sessions.shift_start_at, occurrence.shiftStartAt),
+          or(eq(attendance_sessions.shift_date, attendanceDay(now)),
+            and(eq(attendance_sessions.session_status, "open"), isNull(attendance_sessions.check_out_at))),
         ))
         .limit(1);
-      if (existing[0]) throw httpError("تم تسجيل الحضور لهذه الوردية مسبقًا", 409, "SESSION_ALREADY_EXISTS");
+      if (existing[0]) throw httpError("توجد جلسة نشطة أو تم تسجيل حضور هذا اليوم مسبقًا", 409, "SESSION_ALREADY_EXISTS");
 
       const [created] = await tx.insert(attendance_sessions).values({
         user_id: userId,
-        shift_assignment_id: assignment[0].id,
-        shift_id: shift.id,
-        shift_date: occurrence.shiftDate,
-        shift_start_at: occurrence.shiftStartAt,
-        shift_end_at: occurrence.shiftEndAt,
-        window_start_at: occurrence.start,
-        window_end_at: occurrence.end,
-        expected_minutes: occurrence.expectedMinutes,
-        check_in_at: sql`clock_timestamp()`,
+        shift_assignment_id: null,
+        shift_id: "daily-session",
+        shift_date: attendanceDay(now),
+        shift_start_at: now,
+        shift_end_at: new Date(+now + policy.basicWindowMinutes * 60_000),
+        window_start_at: now,
+        window_end_at: attendanceDeadline(now, policy),
+        expected_minutes: policy.basicWindowMinutes - policy.basicBreakMinutes,
+        check_in_at: now,
+        session_status: "open",
+        policy_snapshot: { maxSessionMinutes: policy.maxSessionMinutes,
+          basicWindowMinutes: policy.basicWindowMinutes, basicBreakMinutes: policy.basicBreakMinutes },
       }).returning({ id: attendance_sessions.id, check_in_at: attendance_sessions.check_in_at });
       await tx.insert(attendance_events).values({
         user_id: userId,
-        shift_assignment_id: assignment[0].id,
+        shift_assignment_id: null,
         session_id: created.id,
         action: "check_in",
         occurred_at: created.check_in_at,
@@ -339,7 +292,8 @@ router.post("/attendance", handle(async (req, res) => {
 
     const openSessions = await tx.select()
       .from(attendance_sessions)
-      .where(and(eq(attendance_sessions.user_id, userId), isNull(attendance_sessions.check_out_at)))
+      .where(and(eq(attendance_sessions.user_id, userId), isNull(attendance_sessions.check_out_at),
+        eq(attendance_sessions.session_status, "open")))
       .orderBy(desc(attendance_sessions.shift_start_at));
     const eligibleSessions = openSessions.filter((candidate) =>
       candidate.window_start_at <= now && candidate.window_end_at >= now,
@@ -349,13 +303,8 @@ router.post("/attendance", handle(async (req, res) => {
     }
     const session = eligibleSessions[0];
     if (!session) {
-      throw httpError("لا توجد جلسة حضور مفتوحة ضمن نافذتها الزمنية", 409, "NO_OPEN_SESSION");
+      throw httpError("لا توجد جلسة حضور نشطة. الانصراف المفقود يحتاج تصحيحًا إداريًا", 409, "NO_OPEN_SESSION");
     }
-
-    const originalShiftRows = await tx.select().from(shift_definitions)
-      .where(eq(shift_definitions.id, session.shift_id))
-      .limit(1);
-    if (originalShiftRows[0]) enforceGeofence(shiftDefinition(originalShiftRows[0]), input);
 
     const sessionEvents = await tx.select({ id: attendance_events.id, action: attendance_events.action })
       .from(attendance_events)
@@ -378,7 +327,7 @@ router.post("/attendance", handle(async (req, res) => {
     }
     if (input.action === "check_out") {
       const [closed] = await tx.update(attendance_sessions)
-        .set({ check_out_at: sql`clock_timestamp()` })
+        .set({ check_out_at: now, session_status: "completed", closed_at: now })
         .where(and(
           eq(attendance_sessions.id, session.id),
           isNull(attendance_sessions.check_out_at),
@@ -402,7 +351,7 @@ router.post("/attendance", handle(async (req, res) => {
       shift_assignment_id: session.shift_assignment_id,
       session_id: session.id,
       action: input.action,
-      occurred_at: sql`clock_timestamp()`,
+      occurred_at: now,
       latitude: String(input.latitude),
       longitude: String(input.longitude),
       accuracy: String(input.accuracy),

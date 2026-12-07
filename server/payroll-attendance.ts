@@ -1,11 +1,13 @@
 import type { PayrollEntry } from "@shared/payroll";
 import { emptyDay, monthDays } from "./payroll-engine";
+import { calculateAttendanceSession, isAttendanceFriday, type AttendancePolicy } from "../shared/attendance-calculation";
 
 export type PayEmployee = { id: number; serviceStart: string | null; createdAt: Date | null };
 export type PayAssignment = { userId: number; start: string; end: string; assignedAt: Date; unassignedAt: Date | null; grace: number };
-export type PaySession = { id: number; userId: number; date: string; checkIn: Date; checkOut: Date | null; windowEnd: Date };
+export type PaySession = { id: number; userId: number; date: string; checkIn: Date; checkOut: Date | null; windowEnd: Date;
+  policy?: AttendancePolicy | null; sessionStatus?: string };
 export type PayEvent = { id: number; userId: number; sessionId: number | null; action: string; at: Date };
-export type PayLeave = { userId: number; start: string | null; end: string | null };
+export type PayLeave = { userId: number; start: string | null; end: string | null; exception?: boolean };
 const localDay = (at: Date) => new Date(at.getTime() + 10800000).toISOString().slice(0, 10);
 
 /** Strict timeline validation: never turn an unverified interval into payable hours. */
@@ -15,7 +17,7 @@ export function verifiedMinutes(events: PayEvent[], now: Date) {
   const intervals: [number, number][] = [];
   for (let i = 0; i < ordered.length; i++) {
     const event = ordered[i], at = +event.at;
-    if (!Number.isFinite(at) || at > +now || (i > 0 && at <= +ordered[i - 1].at)) return null;
+    if (!Number.isFinite(at) || at > +now || (i > 0 && at < +ordered[i - 1].at)) return null;
     if (state === "start" && event.action === "check_in") { state = "work"; since = at; }
     else if (state === "work" && (event.action === "break_start" || event.action === "check_out")) {
       intervals.push([since, at]);
@@ -30,13 +32,12 @@ export function verifiedMinutes(events: PayEvent[], now: Date) {
 }
 
 export function attendancePayroll(
-  month: string, employees: PayEmployee[], assignments: PayAssignment[], sessions: PaySession[],
+  month: string, employees: PayEmployee[], _assignments: PayAssignment[], sessions: PaySession[],
   events: PayEvent[], leaves: PayLeave[], previous: PayrollEntry[], now = new Date(),
 ): PayrollEntry[] {
   const dates = monthDays(month);
   return employees.map(employee => {
     const old = previous.find(entry => entry.userId === employee.id);
-    const ownAssignments = assignments.filter(a => a.userId === employee.id);
     const ownLeaves = leaves.filter(a => a.userId === employee.id);
     const undated = ownLeaves.some(leave => !leave.start || !leave.end || leave.start > leave.end);
     const ownEvents = events.filter(event => event.userId === employee.id);
@@ -67,23 +68,16 @@ export function attendancePayroll(
         const hired = employee.serviceStart || (employee.createdAt ? localDay(employee.createdAt) : null);
         if (hired && date < hired) return emptyDay(date, "rest", "Before employment");
         if (date > localDay(now)) return emptyDay(date, "pending", "Future day");
-        const occurrences = ownAssignments.flatMap(a => {
-          const start = new Date(`${date}T${a.start}:00+03:00`);
-          let end = new Date(`${date}T${a.end}:00+03:00`);
-          if (end <= start) end = new Date(+end + 86400000);
-          return a.assignedAt <= start && (!a.unassignedAt || a.unassignedAt > start)
-            ? [{ start, end: new Date(+end + a.grace * 60000) }] : [];
-        });
         const dayGroups = groups.get(date) ?? [];
         if (dayGroups.length) {
           if (conflictingDays.has(date)) return emptyDay(date, "pending", "Overlapping attendance sessions");
           const results = dayGroups.map(group => {
-            if (group.session && (!group.session.checkOut || group.session.windowEnd > now)) return null;
+            if (group.session && !group.session.checkOut) return null;
             const result = verifiedMinutes(group.events, now);
             if (result && group.session && (result.start !== +group.session.checkIn || result.end !== +group.session.checkOut!)) return null;
             return result;
           });
-          if (results.some(value => value === null) || occurrences.some(o => o.end > now)) {
+          if (results.some(value => value === null)) {
             return emptyDay(date, "pending", "Incomplete or ongoing attendance; review required");
           }
           const valid = results.filter((result): result is NonNullable<typeof result> => result !== null);
@@ -91,15 +85,28 @@ export function attendancePayroll(
           if (spans.some((span, i) => i > 0 && span[0] < spans[i - 1][1])) return emptyDay(date, "pending", "Overlapping attendance sessions");
           const minutes = valid.reduce((sum, result) => sum + result.minutes, 0);
           if (minutes > 1440) return emptyDay(date, "pending", "Conflicting daily duration");
-          return { ...emptyDay(date, "worked", "Verified net attendance"), minutes, scheduled: occurrences.length > 0 };
+          if (dayGroups.length !== 1) return emptyDay(date, "pending", "Multiple daily sessions require review");
+          const group = dayGroups[0];
+          const calculation = calculateAttendanceSession(group.events.map(event => ({
+            id: event.id, action: event.action, at: event.at,
+          })), now, group.session?.policy ?? undefined,
+          group.session?.sessionStatus === "missing_checkout");
+          if (calculation.state !== "completed" || calculation.accountingDay !== date)
+            return emptyDay(date, "pending", "Incomplete or invalid attendance session");
+          return { ...emptyDay(date, "worked", "Verified daily session"), minutes: Math.round(calculation.payableMinutes!),
+            scheduled: !calculation.friday,
+            attendanceTotals: { basicMinutes: calculation.basicMinutes!, overtimeMinutes: calculation.overtimeMinutes!,
+              shortfallMinutes: calculation.shortfallMinutes!, basicTargetMinutes: calculation.basicTargetMinutes } };
         }
+        if (isAttendanceFriday(date)) return emptyDay(date, "rest", "Friday weekly rest");
+        if (ownLeaves.some(leave => leave.exception && leave.start && leave.end && leave.start <= date && leave.end >= date))
+          return emptyDay(date, "rest", "Approved administrative attendance exception");
         if (ownLeaves.some(leave => leave.start && leave.end && leave.start <= date && leave.end >= date)) {
           return emptyDay(date, "pending", "Approved leave: choose paid or unpaid");
         }
-        if (!occurrences.length) return emptyDay(date, "rest", "No assigned shift");
-        if (occurrences.some(o => o.end > now)) return emptyDay(date, "pending", "Shift has not ended");
+        if (date >= localDay(now)) return emptyDay(date, "pending", "Accounting day has not ended");
         if (undated) return emptyDay(date, "pending", "Approved leave has no reliable date range");
-        return emptyDay(date, "absent", "Assigned shift ended without attendance");
+        return emptyDay(date, "absent", "Workday ended without attendance");
       }),
     };
   });

@@ -9,15 +9,15 @@ Add an HR tab named «مسير الرواتب الشهري» supporting actual-a
 
 **How to apply:** Keep payroll inputs separate from original attendance records. The earlier restriction against introducing monetary payroll is superseded for this requested feature.
 
-Net salary is basic salary + food allowance + other monthly allowances + overtime pay − absence deduction. Divide basic salary by 30 to value a day. Eight work hours count as one day; hours above eight are overtime. Calculate each day separately, not by netting hours across the month. Overtime hourly pay is 1.5 times the ordinary hourly rate. Deduct partial-day shortfall hours as well as full-day absence.
+Net salary is basic salary + food allowance + other monthly allowances + overtime pay − absence deduction. Divide basic salary by 30 to value a day; the overtime monetary rate retains the eight-hour divisor and 1.5 multiplier. Calculate each day separately, not by netting hours across the month. Deduct partial-day shortfall as well as full-day absence. The later daily-session approval supersedes the original assumption that a full attended day requires eight net work hours.
 
 **Why:** The user explicitly selected a monthly salary, daily calculation, a 30-day divisor, and an overtime multiplier of 1.5.
 
-Absence is assessed only on workdays according to the employee's assigned shift.
+The original assigned-shift workday rule is superseded by the owner's final daily-session instructions: attendance no longer requires a shift assignment. See the approved policy in `docs/daily-attendance-sessions.md`.
 
-**Why:** The user explicitly selected «أيام العمل حسب وردية الموظف».
+**Why:** The owner later supplied final implementation instructions that explicitly replaced fixed shift eligibility and calendar rules.
 
-**How to apply:** Preserve those confirmed parameters; do not infer financial deductions from every empty calendar day.
+**How to apply:** Preserve the monetary rate parameters independently of attendance entitlement; do not restore shift-based absence or deduct the reserved break from a complete ordinary day's salary.
 
 Food and other allowances are monthly salary components; the later approved absence rule below supersedes the original no-proration rule. Approved leave is excluded from automatic absence deductions and presented for paid/unpaid review. Payroll has separate permissions from attendance access. Attendance retrieval, manual daily entries and monthly Excel import operate on separate payroll records; refreshing attendance must not overwrite manual edits without confirmation.
 

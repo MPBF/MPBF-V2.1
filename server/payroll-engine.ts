@@ -23,6 +23,12 @@ const daySchema = z.object({
   source: z.enum(["attendance", "manual", "import"]),
   note: z.string().trim().max(1000),
   scheduled: z.boolean().optional(),
+  attendanceTotals: z.object({
+    basicMinutes: z.number().finite().min(0).max(1440),
+    overtimeMinutes: z.number().finite().min(0).max(1440),
+    shortfallMinutes: z.number().finite().min(0).max(1440),
+    basicTargetMinutes: z.number().finite().min(0).max(1440),
+  }).strict().optional(),
 }).strict().superRefine((day, ctx) => {
   if ((day.status === "pending" && day.minutes !== null) ||
       (day.status !== "pending" && day.minutes === null) ||
@@ -89,16 +95,22 @@ export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTot
     const day = days.get(date);
     if (!day || day.status === "pending") { pending++; continue; }
     if (day.status === "worked") {
-      overtimeMinutes += Math.max(0, day.minutes! - 480);
-      if (day.scheduled !== false) deductionMinutes += Math.max(0, 480 - day.minutes!);
+      if (day.source === "attendance" && day.attendanceTotals) {
+        overtimeMinutes += day.attendanceTotals.overtimeMinutes;
+        if (day.scheduled !== false && day.attendanceTotals.basicTargetMinutes > 0)
+          deductionMinutes += 480 * day.attendanceTotals.shortfallMinutes / day.attendanceTotals.basicTargetMinutes;
+      } else {
+        overtimeMinutes += Math.max(0, day.minutes! - 480);
+        if (day.scheduled !== false) deductionMinutes += Math.max(0, 480 - day.minutes!);
+      }
     }
     if (day.status === "absent" || day.status === "unpaid_leave") deductionMinutes += 480;
   }
   // Exact integer cents × rational rate. Round only monthly components, not hours.
   const basic = cents(entry.salary), food = cents(entry.food), other = cents(entry.other ?? "0");
   const deductionBase = entry.calculationVersion === 2 ? basic + food + other : basic;
-  const overtime = roundRatio(basic * BigInt(overtimeMinutes) * 3n, 28800n);
-  const deduction = roundRatio(deductionBase * BigInt(deductionMinutes), 14400n);
+  const overtime = roundRatio(basic * BigInt(Math.round(overtimeMinutes * 1_000_000)) * 3n, 28800n * 1_000_000n);
+  const deduction = roundRatio(deductionBase * BigInt(Math.round(deductionMinutes * 1_000_000)), 14400n * 1_000_000n);
   return {
     overtimeMinutes, deductionMinutes, pending, ready: pending === 0 && basic > 0n,
     overtime: formatCents(overtime), deduction: formatCents(deduction),
@@ -159,6 +171,7 @@ export function markManualChanges(before: PayrollEntry[], after: PayrollEntry[])
     if (isDeepStrictEqual(prev, day)) continue;
     if (!day.note && day.status !== "pending") payrollError(`A review note is required: ${entry.userId} / ${day.date}`);
     day.source = "manual";
+    delete day.attendanceTotals;
     // Editing hours/notes does not change the stored assignment designation.
     // A newly entered worked/absent day explicitly designates a workday.
     day.scheduled = day.status === "worked" && prev?.status === "worked" && typeof prev.scheduled === "boolean"

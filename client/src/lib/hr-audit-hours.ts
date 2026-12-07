@@ -1,31 +1,52 @@
+import {
+  calculateAttendanceSession,
+  DEFAULT_ATTENDANCE_POLICY,
+  type AttendancePolicy,
+} from "../../../shared/attendance-calculation";
+
 import type { AttendanceAuditGroup, AttendanceAuditEvent } from "./hr-audit-grouping";
 
-type HoursEvent = AttendanceAuditEvent & { expected_minutes?: number | null };
+type HoursEvent = AttendanceAuditEvent & {
+  expected_minutes?: number | null;
+  policy_snapshot?: AttendancePolicy | null;
+  session_status?: "open" | "completed" | "missing_checkout" | "invalid" | null;
+};
 export type AuditWorkMinutes = { workedMinutes: number | null; overtimeMinutes: number | null };
 
-/** Display verified intervals only; scheduled duration is the saved session snapshot. */
+export function auditSessionState<T extends HoursEvent>(group: AttendanceAuditGroup<T>) {
+  const status = group.events.find((event) => event.session_status)?.session_status;
+  if (status) return status;
+  const policy = group.events.find((event) => event.policy_snapshot)?.policy_snapshot ?? DEFAULT_ATTENDANCE_POLICY;
+  try {
+    return calculateAttendanceSession(
+      group.events.map((event) => ({ action: event.action, at: event.occurred_at, id: event.id })),
+      new Date(),
+      policy,
+    ).state;
+  } catch {
+    return "invalid" as const;
+  }
+}
+
+/** Keep audit totals aligned with payroll/session accounting. Unfinished sessions earn no final hours. */
 export function auditWorkMinutes<T extends HoursEvent>(
   group: AttendanceAuditGroup<T>, incomplete: boolean,
 ): AuditWorkMinutes {
   const unknown: AuditWorkMinutes = { workedMinutes: null, overtimeMinutes: null };
-  if (incomplete || group.checkIns.length !== 1 || group.checkOuts.length !== 1 ||
-    group.breakStarts.length !== group.breakEnds.length || group.breakStarts.length > 1) return unknown;
-  const start = Date.parse(group.checkIns[0].occurred_at);
-  const end = Date.parse(group.checkOuts[0].occurred_at);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return unknown;
-  let workedMinutes = Math.round((end - start) / 60_000);
-  if (group.breakStarts.length) {
-    const breakStart = Date.parse(group.breakStarts[0].occurred_at);
-    const breakEnd = Date.parse(group.breakEnds[0].occurred_at);
-    if (!Number.isFinite(breakStart) || !Number.isFinite(breakEnd) ||
-      breakStart <= start || breakEnd <= breakStart || breakEnd >= end) return unknown;
-    // Match the monthly report: round each verified working interval, not the break.
-    workedMinutes = Math.round((breakStart - start) / 60_000) + Math.round((end - breakEnd) / 60_000);
+  const policy = group.events.find((event) => event.policy_snapshot)?.policy_snapshot ?? DEFAULT_ATTENDANCE_POLICY;
+  if (incomplete || auditSessionState(group) !== "completed") return unknown;
+  try {
+    const result = calculateAttendanceSession(
+      group.events.map((event) => ({ action: event.action, at: event.occurred_at, id: event.id })),
+      new Date(),
+      policy,
+    );
+    if (result.state !== "completed" || result.payableMinutes === null || result.overtimeMinutes === null) return unknown;
+    return {
+      workedMinutes: Math.round(result.payableMinutes),
+      overtimeMinutes: Math.round(result.overtimeMinutes),
+    };
+  } catch {
+    return unknown;
   }
-  const expected = group.employee.expected_minutes;
-  return {
-    workedMinutes,
-    overtimeMinutes: typeof expected === "number" && Number.isFinite(expected) && expected > 0
-      ? Math.max(0, workedMinutes - expected) : null,
-  };
 }
