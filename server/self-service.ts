@@ -4,6 +4,8 @@ import {
   attendance_day_exceptions,
   attendance_sessions,
   internal_messages,
+  shift_definitions,
+  user_shift_assignments,
   user_violations,
   users,
 } from "@shared/schema";
@@ -16,7 +18,7 @@ import { db, pool } from "./db";
 import type { Database } from "./integrations/common";
 import { enqueueCommittedAttendance } from "./notifications/attendance";
 import { dailyBreakScope } from "./hr-single-break";
-import { readAttendancePolicy, enforceAttendanceLocation } from "./attendance-policy";
+import { readAttendanceEffectiveDate, readAttendancePolicy, enforceAttendanceLocation } from "./attendance-policy";
 import { expireAttendanceForUser, reconcileAttendanceSessions } from "./attendance-session-expiry";
 import { attendanceDay, attendanceDeadline } from "../shared/attendance-calculation";
 import { requestInput, reviewInput } from "./self-service-inputs";
@@ -89,12 +91,12 @@ router.use(requireAuth);
 router.get("/attendance", handle(async (req, res) => {
   const userId = req.user!.id;
   await reconcileAttendanceSessions(userId);
-  const policy = await readAttendancePolicy();
+  const [policy, effectiveDate] = await Promise.all([readAttendancePolicy(), readAttendanceEffectiveDate()]);
   const { month, start, end } = currentRiyadhMonth();
   const serverNow = new Date();
   const shiftDateStart = month + "-01";
   const nextMonth = monthForOffset(month, 1);
-  const [events, sessionRows, approvedLeaves, profiles, exceptions] = await Promise.all([
+  const [events, sessionRows, approvedLeaves, profiles, exceptions, historicalAssignments] = await Promise.all([
     db.select({
       id: attendance_events.id,
       session_id: attendance_events.session_id,
@@ -158,6 +160,20 @@ router.get("/attendance", handle(async (req, res) => {
     }).from(users).where(eq(users.id, userId)).limit(1),
     db.select({ day: attendance_day_exceptions.accounting_date }).from(attendance_day_exceptions)
       .where(eq(attendance_day_exceptions.user_id, userId)),
+    effectiveDate && shiftDateStart < effectiveDate ? db.select({
+      assignedAt: user_shift_assignments.assigned_at,
+      unassignedAt: user_shift_assignments.unassigned_at,
+      shift: {
+        id: shift_definitions.id, startTime: shift_definitions.start_time, endTime: shift_definitions.end_time,
+        nextDayCheckinTime: shift_definitions.next_day_checkin_time,
+        earlyCheckinMinutes: shift_definitions.early_checkin_minutes,
+        lateCheckoutMinutes: shift_definitions.late_checkout_minutes, breakMinutes: shift_definitions.break_minutes,
+        geofenceEnabled: shift_definitions.geofence_enabled,
+      },
+    }).from(user_shift_assignments).innerJoin(shift_definitions, eq(user_shift_assignments.shift_id, shift_definitions.id))
+      .where(and(eq(user_shift_assignments.user_id, userId), sql`${user_shift_assignments.assigned_at} < ${end}`,
+        or(isNull(user_shift_assignments.unassigned_at), sql`${user_shift_assignments.unassigned_at} >= ${start}`),
+        or(eq(shift_definitions.is_active, true), sql`${user_shift_assignments.unassigned_at} IS NOT NULL`))) : [],
   ]);
   const currentSession = sessionRows.find(session =>
     session.session_status === "open" && !session.check_out_at && session.window_end_at >= serverNow,
@@ -186,7 +202,8 @@ router.get("/attendance", handle(async (req, res) => {
   const withinShiftWindow = allowedActions.length > 0;
   const dayHistory = monthlyAttendanceStatuses({
     month, now: serverNow,
-    assignments: [],
+    assignments: historicalAssignments,
+    effectiveDate,
     recordedDays: [
       ...events.map((event) => event.shift_date ?? riyadhCalendarDay(event.occurred_at)),
       ...sessionRows.map((row) => row.shift_date),

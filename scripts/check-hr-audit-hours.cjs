@@ -3,10 +3,12 @@ const {build}=require("esbuild");
 const assert=require("node:assert/strict");
 const http=require("node:http");
 const fs=require("node:fs/promises");
+const {tmpdir}=require("node:os");
+const {join}=require("node:path");
 const {spawn,execFileSync}=require("node:child_process");
 const WebSocket=require("ws");
 (async()=>{
-  const temp=await fs.mkdtemp("/tmp/hr-hours-");let server,chrome,ws;
+  const temp=await fs.mkdtemp(join(tmpdir(),"hr-hours-"));let server,chrome,ws;
   try{
     await build({stdin:{contents:`
       import React from 'react';import{createRoot}from'react-dom/client';
@@ -50,7 +52,7 @@ const WebSocket=require("ws");
       }
       res.end('<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/check.css"><style>*{box-sizing:border-box}body{margin:0;font-family:Arial}main{padding:16px;min-width:0}</style></head><body><div id="root"></div><script type="module" src="/check.js"></script></body></html>');
     });await new Promise(r=>server.listen(0,"127.0.0.1",r));
-    chrome=spawn(execFileSync("which",["chromium"],{encoding:"utf8"}).trim(),["--headless=new","--no-sandbox","--disable-gpu","--remote-debugging-port=0",`--user-data-dir=${temp}/profile`,"about:blank"],{stdio:["ignore","ignore","pipe"]});
+    chrome=spawn(process.env.CHROMIUM_PATH || execFileSync("which",["chromium"],{encoding:"utf8"}).trim(),["--headless=new","--no-sandbox","--disable-gpu","--remote-debugging-port=0",`--user-data-dir=${temp}/profile`,"about:blank"],{stdio:["ignore","ignore","pipe"]});
     const address=await new Promise((resolve,reject)=>{let text="";const timer=setTimeout(()=>reject(Error("Chrome timeout")),20000);chrome.stderr.on("data",c=>{text+=c;const m=text.match(/DevTools listening on (ws:\/\/\S+)/);if(m){clearTimeout(timer);resolve(m[1]);}});});
     ws=new WebSocket(address);await new Promise(r=>ws.once("open",r));
     let serial=0,session;const pending=new Map(),errors=[];

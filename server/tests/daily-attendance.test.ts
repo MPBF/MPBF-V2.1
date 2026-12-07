@@ -23,6 +23,10 @@ jest.mock("../notifications/attendance", () => ({ enqueueCommittedAttendance: as
 import { pool } from "../db";
 import self from "../self-service";
 import hr from "../hr";
+import { assertAttendanceReleaseReady } from "../attendance-release-readiness";
+import { readAttendanceEffectiveDate } from "../attendance-policy";
+import { auditConflictingDays } from "../../client/src/lib/hr-audit-hours";
+import { groupAttendanceEvents } from "../../client/src/lib/hr-audit-grouping";
 import { reconcileAttendanceSessions } from "../attendance-session-expiry";
 import { attendanceDay, DEFAULT_ATTENDANCE_POLICY } from "../../shared/attendance-calculation";
 import { attendancePayroll } from "../payroll-attendance";
@@ -64,10 +68,20 @@ beforeAll(async () => {
     CREATE TABLE payroll_months(month text PRIMARY KEY,entries jsonb);
     INSERT INTO payroll_months VALUES('2026-12','[{"preserved":true}]');`);
   for (const migration of ["0001_user_self_service.sql", "0002_hr_attendance_audit.sql", "0003_shift_definitions.sql",
-    "0003_attendance_sessions.sql", "0022_leave_dates.sql", "0032_daily_attendance_sessions.sql"])
+    "0003_attendance_sessions.sql", "0022_leave_dates.sql"])
     await pool.query(readFileSync(`migrations/${migration}`, "utf8"));
-  // Idempotent additive migration and no need for a shift assignment.
+  await expect(assertAttendanceReleaseReady()).rejects.toThrow("Attendance schema is not ready");
   await pool.query(readFileSync("migrations/0032_daily_attendance_sessions.sql", "utf8"));
+  await expect(assertAttendanceReleaseReady()).rejects.toThrow("Attendance schema is not ready");
+  await createSession(1, new Date("2026-01-01T08:00:00+03:00"), new Date("2026-01-01T16:00:00+03:00"));
+  for (const migration of ["0032_daily_attendance_sessions.sql", "0033_attendance_policy_effective_date.sql"])
+    await pool.query(readFileSync("migrations/" + migration, "utf8"));
+  await expect(readAttendanceEffectiveDate()).resolves.toBe("2026-01-01");
+  // A rerun after the oldest session disappears keeps the established date.
+  await pool.query("TRUNCATE attendance_events,attendance_sessions RESTART IDENTITY CASCADE");
+  await pool.query(readFileSync("migrations/0033_attendance_policy_effective_date.sql", "utf8"));
+  await expect(readAttendanceEffectiveDate()).resolves.toBe("2026-01-01");
+  await expect(assertAttendanceReleaseReady()).rejects.toThrow("Attendance location policy is missing");
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => {
     const id = Number(req.header("x-user"));
@@ -90,6 +104,33 @@ beforeEach(async () => {
 afterAll(async () => {
   if (server) await new Promise<void>(resolve => server.close(() => resolve()));
   await pool.end();
+});
+
+test("configured attendance passes the read-only release gate", async () => {
+  await expect(assertAttendanceReleaseReady()).resolves.toBeUndefined();
+});
+
+test("historical Friday retains its shift accounting and the audit flags overlapping sessions", () => {
+  const date = "2025-12-05";
+  const checkInAt = new Date(date + "T08:00:00+03:00");
+  const checkOutAt = new Date(date + "T16:00:00+03:00");
+  const now = new Date("2026-12-07T17:00:00+03:00");
+  const session = { id: 1, userId: 1, shiftDate: date, shiftStartAt: checkInAt, shiftEndAt: checkOutAt,
+    checkInAt, checkOutAt, expectedMinutes: 480, policy: null };
+  const events = [{ id: 1, action: "check_in", occurredAt: checkInAt },
+    { id: 2, action: "check_out", occurredAt: checkOutAt }].map(event => ({
+      ...event, userId: 1, sessionId: 1, assignmentId: null,
+    }));
+  const report = summarizeAttendance(1, events, [], dayRange(date), now, [session], { effectiveDate: "2026-01-01" });
+  expect(report).toMatchObject({ workedMinutes: 480, overtimeMinutes: 0, incompleteDays: 0 });
+  const duplicate = events.map(event => ({ ...event, id: event.id + 2, sessionId: 2 }));
+  expect(summarizeAttendance(1, [...events, ...duplicate], [], dayRange(date), now,
+    [session, { ...session, id: 2 }])).toMatchObject({ workedMinutes: 0, incompleteDays: 1 });
+  const grouped = groupAttendanceEvents([...events, ...duplicate].map(event => ({ id: event.id,
+    user_id: 1, session_id: event.sessionId, shift_date: date, action: event.action as "check_in" | "check_out",
+    occurred_at: event.occurredAt.toISOString(), policy_snapshot: null, expected_minutes: 480,
+  })));
+  expect(auditConflictingDays(grouped)).toEqual(new Set(["1:" + date]));
 });
 
 test("concurrent check-ins without a shift create exactly one session and one event", async () => {

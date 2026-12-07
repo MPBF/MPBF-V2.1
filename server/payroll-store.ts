@@ -7,6 +7,7 @@ import type { PayrollEntry, PayrollMonth, PayrollSavedReport } from "@shared/pay
 import { db } from "./db";
 import { attendancePayroll } from "./payroll-attendance";
 import { monthDays, payrollError, payrollTotals } from "./payroll-engine";
+import { readAttendanceEffectiveDate } from "./attendance-policy";
 import { readSalaryDefaults } from "./salary-store";
 
 /** Historical money belongs to the review, never today's month or salary register. */
@@ -59,13 +60,13 @@ export async function actualPayrollMonth(month: string, previous: PayrollEntry[]
   const dates = monthDays(month), first = dates[0], last = dates[dates.length - 1];
   const start = new Date(`${first}T00:00:00+03:00`);
   const end = new Date(+new Date(`${last}T00:00:00+03:00`) + 86400000);
-  const roster = await readPayrollMonth(month);
+  const [roster, effectiveDate] = await Promise.all([readPayrollMonth(month), readAttendanceEffectiveDate()]);
   if (!roster.employees.length) return [];
   const scope = sql`${users.id} IN (${sql.join(roster.employees.map(employee => sql`${employee.id}`), sql`, `)})`;
   const [employees, assignments, sessions, events, leaves, exceptions] = await Promise.all([
     db.select({ id: users.id, serviceStart: users.service_start_date, createdAt: users.created_at })
       .from(users).where(scope),
-    db.select({
+    effectiveDate && first > effectiveDate ? Promise.resolve([]) : db.select({
       userId: user_shift_assignments.user_id, start: shift_definitions.start_time, end: shift_definitions.end_time,
       assignedAt: user_shift_assignments.assigned_at, unassignedAt: user_shift_assignments.unassigned_at,
       grace: shift_definitions.late_checkout_minutes,
@@ -109,5 +110,5 @@ export async function actualPayrollMonth(month: string, previous: PayrollEntry[]
       other: roster.salaryDefaults?.[employee.id]?.other ?? "0.00", days: [],
     });
   return attendancePayroll(month, employees, assignments, sessions, events,
-    [...leaves, ...exceptions.map(row => ({ ...row, exception: true }))], initialValues);
+    [...leaves, ...exceptions.map(row => ({ ...row, exception: true }))], initialValues, new Date(), effectiveDate);
 }

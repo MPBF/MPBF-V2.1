@@ -5,6 +5,8 @@ export type AttendancePolicy = {
   basicBreakMinutes: number;
 };
 
+export const LEGACY_ATTENDANCE_MAX_MINUTES = 24 * 60;
+
 export const DEFAULT_ATTENDANCE_POLICY: Readonly<AttendancePolicy> = Object.freeze({
   maxSessionMinutes: 15 * 60,
   basicWindowMinutes: 8 * 60,
@@ -82,6 +84,21 @@ export function calculateAttendanceSession(
   policy: AttendancePolicy = DEFAULT_ATTENDANCE_POLICY,
   administrativelyClosed = false,
 ): SessionCalculation {
+  return calculateTimeline(movements, now, policy, administrativelyClosed);
+}
+
+export function calculateLegacyAttendanceSession(
+  movements: SessionMovement[], now: Date, expectedMinutes: number, administrativelyClosed = false,
+  maxSessionMinutes = LEGACY_ATTENDANCE_MAX_MINUTES,
+): SessionCalculation {
+  return calculateTimeline(movements, now, DEFAULT_ATTENDANCE_POLICY, administrativelyClosed,
+    { expectedMinutes, maxSessionMinutes });
+}
+
+function calculateTimeline(
+  movements: SessionMovement[], now: Date, policy: AttendancePolicy, administrativelyClosed: boolean,
+  legacy?: { expectedMinutes: number; maxSessionMinutes: number },
+): SessionCalculation {
   if (!validAttendancePolicy(policy)) throw new Error("Invalid attendance policy");
   const events = [...movements].sort((a, b) =>
     +new Date(a.at) - +new Date(b.at) || (a.id ?? 0) - (b.id ?? 0));
@@ -90,10 +107,12 @@ export function calculateAttendanceSession(
   const validStart = Number.isFinite(start);
   const accountingDay = validStart ? attendanceDay(new Date(start)) : "";
   const friday = validStart && isAttendanceFriday(accountingDay);
+  const maxMinutes = legacy?.maxSessionMinutes ?? policy.maxSessionMinutes;
+  const basicTarget = legacy?.expectedMinutes ?? (friday ? 0 : policy.basicWindowMinutes - policy.basicBreakMinutes);
   const result: SessionCalculation = {
     accountingDay, friday, state: "invalid", elapsedMinutes: 0, actualBreakMinutes: 0,
     basicMinutes: null, overtimeMinutes: null, payableMinutes: null,
-    basicTargetMinutes: friday ? 0 : policy.basicWindowMinutes - policy.basicBreakMinutes,
+    basicTargetMinutes: basicTarget,
     shortfallMinutes: null,
   };
   if (!validStart || first.action !== "check_in" || start > +now) return result;
@@ -103,9 +122,9 @@ export function calculateAttendanceSession(
     const event = events[i], at = +new Date(event.at);
     // Stored PostgreSQL instants may differ below JavaScript's millisecond
     // resolution. Stable event IDs preserve their order without inventing time.
-    if (!Number.isFinite(at) || at < end || at > +now || at - start > policy.maxSessionMinutes * 60_000)
+    if (!Number.isFinite(at) || at < end || at > +now || at - start > maxMinutes * 60_000)
       return result;
-    if (event.action === "break_start" && state === "working" && ++breakCount === 1) {
+    if (event.action === "break_start" && state === "working" && (++breakCount === 1 || legacy)) {
       state = "break"; breakStart = at;
     } else if (event.action === "break_end" && state === "break") {
       breakMilliseconds += at - breakStart; state = "working";
@@ -115,13 +134,33 @@ export function calculateAttendanceSession(
     end = at;
   }
   if (state !== "closed") {
-    result.state = administrativelyClosed || +now > +attendanceDeadline(new Date(start), policy)
+    result.state = administrativelyClosed || +now > start + maxMinutes * 60_000
       ? "missing_checkout" : "open";
     return result;
   }
   if (administrativelyClosed) return result;
   const elapsedMinutes = (end - start) / 60_000;
   const actualBreakMinutes = breakMilliseconds / 60_000;
+  if (legacy) {
+    const payableMinutes = elapsedMinutes - actualBreakMinutes;
+    const overtimeMinutes = basicTarget > 0 ? Math.max(0, payableMinutes - basicTarget) : 0;
+    return { ...result, state: "completed", elapsedMinutes, actualBreakMinutes, payableMinutes,
+      basicMinutes: payableMinutes - overtimeMinutes, overtimeMinutes,
+      shortfallMinutes: Math.max(0, basicTarget - payableMinutes) };
+  }
   return { ...result, state: "completed", elapsedMinutes, actualBreakMinutes,
     ...sessionEntitlement(elapsedMinutes, actualBreakMinutes, friday, policy) };
+}
+
+/** Returns both accounting days when completed sessions overlap. Touching boundaries are allowed. */
+export function overlappingAttendanceDays(spans: { day: string; start: number; end: number }[]) {
+  const ordered = spans.slice().sort((a, b) => a.start - b.start);
+  const days = new Set<string>();
+  for (let i = 0; i < ordered.length; i++) {
+    for (let j = i + 1; j < ordered.length && ordered[j].start < ordered[i].end; j++) {
+      days.add(ordered[i].day);
+      days.add(ordered[j].day);
+    }
+  }
+  return days;
 }

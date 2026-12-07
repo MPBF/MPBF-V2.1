@@ -72,7 +72,8 @@ beforeAll(async () => {
   }
   await pool.query(`INSERT INTO shift_definitions(id,name_ar,start_time,end_time,geofence_enabled) VALUES('day','نهاري','08:00','16:00',false),('night','ليلي','19:00','03:00',false);
     INSERT INTO user_shift_assignments(user_id,shift_id,assigned_at) VALUES(1,'day','2026-01-01T00:00:00Z');`);
-  await pool.query(readFileSync("migrations/0032_daily_attendance_sessions.sql", "utf8"));
+  for (const file of ["0032_daily_attendance_sessions.sql", "0033_attendance_policy_effective_date.sql"])
+    await pool.query(readFileSync("migrations/" + file, "utf8"));
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => {
     const role = req.get("x-test-role");
@@ -200,8 +201,8 @@ describe("monthly actual-attendance workbook", () => {
     const book = await bookFor(); rowFor(book, "2026-11-30").getCell(8).value = "2026-12-01 04:00:00";
     const result = await preview(book); expect(result.errorCount).toBe(0);
     expect((await commit(result.id)).status).toBe(200);
-    const saved = (await pool.query("SELECT shift_date,check_out_at FROM attendance_sessions WHERE id=2")).rows[0];
-    expect(saved.shift_date.toISOString().slice(0, 10)).toBe("2026-11-30");
+    const saved = (await pool.query("SELECT shift_date::text,check_out_at,policy_snapshot,expected_minutes FROM attendance_sessions WHERE id=2")).rows[0];
+    expect(saved).toMatchObject({ shift_date: "2026-11-30", policy_snapshot: null, expected_minutes: 450 });
     expect(saved.check_out_at.toISOString()).toBe("2026-12-01T01:00:00.000Z");
   });
   test("stale export is rejected at preview without modifying other rows", async () => {
@@ -256,7 +257,9 @@ describe("monthly actual-attendance workbook", () => {
     expect((await commit(result.id)).status).toBe(200);
     expect((await pool.query("SELECT id FROM attendance_events WHERE user_id=2 ORDER BY id")).rows).toEqual([{ id: 5 }, { id: 6 }]);
   });
-  test("fixed windows no longer restrict corrections; maximum duration and second break remain guarded", async () => {
+  test("daily sessions ignore fixed windows but enforce maximum duration and one break", async () => {
+    await pool.query(`UPDATE attendance_sessions SET
+      policy_snapshot = '{"maxSessionMinutes":900,"basicWindowMinutes":480,"basicBreakMinutes":60}' WHERE id = 1`);
     const book = await bookFor(); rowFor(book, "2026-11-01").getCell(5).value = "2026-11-01 06:00";
     expect((await preview(book)).rows[0].error).toBeUndefined();
     rowFor(book, "2026-11-01").getCell(8).value = "2026-11-01 23:00";

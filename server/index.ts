@@ -15,6 +15,7 @@ import type { Database } from "./integrations/common";
 import { apiErrorHandler } from "./middleware/api-error-handler";
 import { logSafeError } from "./utils/safe-error-log";
 import { startAttendanceSessionExpiry } from "./attendance-session-expiry";
+import { assertAttendanceReleaseReady } from "./attendance-release-readiness";
 
 const app = express();
 const isProduction = process.env.NODE_ENV === "production";
@@ -71,6 +72,7 @@ app.use("/api", (_req, res) => res.status(404).json({ message: "المسار غ�
 app.use(apiErrorHandler);
 
 async function start() {
+  if (isProduction) await assertAttendanceReleaseReady();
   const server = http.createServer(app);
   if (!isProduction) await setupVite(app, server);
   else serveStatic(app);
