@@ -34,6 +34,7 @@ overrides:
   fast-xml-parser: 5.12.1
   follow-redirects@1: 1.16.2
   glob@>=9 <15: 14.0.7
+  glob@7: file:packages/mpbf-glob-legacy-1.0.0.tgz
   hono: 4.13.18
   ip-address: 10.7.4
   js-yaml@3: 3.15.2

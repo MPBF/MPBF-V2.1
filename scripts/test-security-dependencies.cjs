@@ -11,7 +11,7 @@ const blocked = {
   dompurify: new Set(["3.4.17", "3.4.18"]),
   minimatch: new Set(["11.0.4"]),
   ws: new Set(["8.21.1", "8.21.3"]),
-  glob: new Set(["14.0.3"]),
+  glob: new Set(["7.2.3", "14.0.3"]),
   "cross-spawn": new Set(["7.0.6"]),
   "fast-xml-parser": new Set(["5.12.0"]),
 };
@@ -178,6 +178,77 @@ test("legacy and modern glob consumers traverse real files with the patched matc
     const modern = createRequire(require.resolve("swagger-jsdoc"))("glob");
     assert.deepEqual(await modern.glob("**/*", { cwd: temp, nodir: true, ignore: ["**/*.js"] }),
       ["nested/example.txt"]);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("glob adapter archive matches reviewed source and pins patched upstream", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json")));
+  const archive = path.join(root, pkg.dependencies.glob.replace("file:", ""));
+  for (const file of ["package.json", "index.cjs", "README.md"]) {
+    assert.deepEqual(execFileSync("tar", ["-xOf", archive, `package/${file}`]),
+      fs.readFileSync(path.join(root, "packages/glob-legacy", file)));
+  }
+  assert.equal(require("../packages/glob-legacy/package.json").dependencies.glob, "14.0.7");
+});
+
+test("absolute ignores remain effective in brace-containing roots for sync, callback and Promise calls", async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "glob-ignore-"));
+  try {
+    const cwd = path.join(temp, "root{7,8}");
+    fs.mkdirSync(cwd);
+    fs.writeFileSync(path.join(cwd, "keep.txt"), "public fixture");
+    fs.writeFileSync(path.join(cwd, "skip.log"), "excluded fixture");
+    const options = { cwd, root: cwd, ignore: ["/skip.log"] };
+    const glob = require("glob");
+    assert.deepEqual(glob.sync("*", options), ["keep.txt"]);
+    assert.deepEqual(await glob("*", options), ["keep.txt"]);
+    assert.deepEqual(await new Promise((resolve, reject) =>
+      glob("*", options, (error, files) => error ? reject(error) : resolve(files))), ["keep.txt"]);
+    assert.deepEqual(await new Promise((resolve, reject) =>
+      glob(path.join(cwd, "*.missing").replaceAll("{", "[{]").replaceAll("}", "[}]"),
+        (error, files) => error ? reject(error) : resolve(files))), []);
+    await assert.rejects(new Promise((resolve, reject) =>
+      glob(null, {}, (error, files) => error ? reject(error) : resolve(files))), TypeError);
+    const modern = createRequire(require.resolve("swagger-jsdoc"))("glob");
+    assert.deepEqual(await modern.glob("*", options), ["keep.txt"]);
+    const archiveFiles = createRequire(require.resolve("archiver"))("archiver-utils").file;
+    assert.deepEqual(archiveFiles.expand(options, "*"), ["keep.txt"]);
+    const zipFiles = createRequire(require.resolve("zip-stream"))("archiver-utils").file;
+    assert.deepEqual(zipFiles.expand(options, "*"), ["keep.txt"]);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("Excel workbook import/export and archive glob consumers work with patched glob", async () => {
+  const ExcelJS = require("exceljs");
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("Regression");
+  sheet.addRow(["Name", "Amount"]);
+  sheet.addRow(["اختبار", 123.45]);
+  const bytes = await workbook.xlsx.writeBuffer();
+  const restored = new ExcelJS.Workbook();
+  await restored.xlsx.load(bytes);
+  assert.equal(restored.worksheets[0].getCell("A2").value, "اختبار");
+  assert.equal(restored.worksheets[0].getCell("B2").value, 123.45);
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "glob-archive-"));
+  try {
+    fs.writeFileSync(path.join(temp, "keep.txt"), "fixture");
+    fs.writeFileSync(path.join(temp, "skip.log"), "excluded fixture");
+    const archive = require("archiver")("zip");
+    const chunks = [];
+    const finished = new Promise((resolve, reject) => {
+      archive.on("data", chunk => chunks.push(chunk));
+      archive.on("error", reject);
+      archive.on("end", resolve);
+    });
+    archive.glob("**/*", { cwd: temp, ignore: ["**/*.log"] });
+    await archive.finalize();
+    await finished;
+    const zip = await require("jszip").loadAsync(Buffer.concat(chunks));
+    assert.deepEqual(Object.keys(zip.files), ["keep.txt"]);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

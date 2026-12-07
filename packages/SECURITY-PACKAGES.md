@@ -1,6 +1,6 @@
 # Local security packages
 
-The two small `.tgz` files in this directory are application dependencies, not
+The small `.tgz` files in this directory are application dependencies, not
 build outputs. Their reviewed sources live alongside them:
 
 - `deepmerge-safe`: deepmerge's merge contract with safe own-data-property writes
@@ -8,6 +8,9 @@ build outputs. Their reviewed sources live alongside them:
 - `minimatch-legacy`: a callable CommonJS API adapter delegating all parsing to
   patched minimatch 11.0.10. This lets older ESLint, glob, and archive consumers
   retain their API without retaining the vulnerable minimatch implementations.
+- `glob-legacy`: synchronous/callback compatibility for legacy archive consumers,
+  delegating all traversal and ignore handling to patched glob 14.0.7 for
+  GHSA-c6wh-w8c3-cv3g. No glob 7 implementation is retained.
 
 Root direct file dependencies anchor the replacements; overrides reuse those
 specifications. Archives avoid ambiguous nested directory links in npm.
