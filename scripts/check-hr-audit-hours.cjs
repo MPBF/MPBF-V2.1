@@ -27,7 +27,12 @@ const WebSocket=require("ws");
         shift_date:s.date,expected_minutes:s.expected,shift_id:'N',shift_name_ar:'وردية تجريبية',shift_name_en:'Test shift',
         action:actions[i],updated_at:'2026-10-20T00:00:00.000Z',occurred_at:(s.id===3&&i===3?'2026-10-19':s.date)+'T'+time+':00+03:00'}]:[]));
       window.analytics=[];window.umami={track:(name,data)=>window.analytics.push({name,data})};
-      window.calls=[];window.writes=[];window.failBulk=false;window.emptyAudit=false;window.failCalendar=false;window.fetch=async(path,options={})=>{
+      window.policy={maxSessionMinutes:900,basicWindowMinutes:480,basicBreakMinutes:60,geofenceEnabled:true,centerLat:24,centerLng:46,radiusMeters:200,configured:true};
+      window.policyWrites=[];window.calls=[];window.writes=[];window.failBulk=false;window.emptyAudit=false;window.failCalendar=false;window.fetch=async(path,options={})=>{
+        if(String(path).endsWith('/attendance-policy')){
+          if(options.method==='PUT'){const value=JSON.parse(options.body);window.policyWrites.push(value);window.policy={...value,configured:true};}
+          return{ok:true,json:async()=>window.policy};
+        }
         if(options.method&&options.method!=='GET'){
           if(!/\\/attendance-corrections(?:\\/bulk)?$/.test(String(path)))throw Error('Unexpected write');
           window.writes.push(JSON.parse(options.body));
@@ -63,7 +68,7 @@ const WebSocket=require("ws");
       await wait("document.querySelectorAll('.hr-audit-table tbody tr').length===31");
       const headers=await evaluate("[...document.querySelectorAll('.hr-audit-table th')].map(e=>e.textContent)");
       assert.deepEqual(headers.slice(-3),en?["Work hours","Overtime","Actions"]:["ساعات العمل","الإضافي","الإجراءات"]);
-      assert.deepEqual(headers.slice(1,9),en?["Serial","Date","Employee","Check-in","Break","Return","Check-out","Shift"]:["م","التاريخ","الموظف","الحضور","استراحة","عودة","مغادرة","الوردية"]);
+      assert.deepEqual(headers.slice(1,9),en?["Serial","Accounting date","Employee","Check-in","Break","Return","Check-out","Historical shift reference"]:["م","التاريخ المحاسبي","الموظف","الحضور","استراحة","عودة","مغادرة","مرجع الوردية التاريخي"]);
       const compactWidths=await evaluate("[...document.querySelectorAll('.hr-audit-table thead th')].slice(1,3).map(cell=>cell.getBoundingClientRect().width)");
       const previousWidths=await evaluate("(()=>{const style=document.createElement('style');style.textContent='.hr-table-wrap .hr-audit-table :is(th,td):nth-child(2),.hr-table-wrap .hr-audit-table :is(th,td):nth-child(3){width:auto;min-width:0;padding-inline:10px}.hr-table-wrap .hr-audit-table td:nth-child(3)>.approved-leave{display:inline-flex;width:auto;margin-inline:0}';document.head.append(style);const widths=[...document.querySelectorAll('.hr-audit-table thead th')].slice(1,3).map(cell=>cell.getBoundingClientRect().width);style.remove();return widths})()");
       assert.ok(compactWidths.every((width,index)=>width<previousWidths[index]),`serial/date columns shrink from ${previousWidths} to ${compactWidths}`);
@@ -77,7 +82,12 @@ const WebSocket=require("ws");
       assert.equal(await evaluate("document.querySelectorAll('.hr-ops-head button').length"),0,"standalone manual break-end button removed");
       assert.equal(await evaluate("!!document.querySelector('.hr-audit-calendar-note')"),true,"undated approved leave remains explicit");
       assert.ok(await evaluate("[...document.querySelectorAll('.hr-audit-table tbody tr')].every(e=>e.children.length===12)"),"placeholder columns match actual rows");
-      assert.deepEqual(rows.map(r=>r.totals),[["07:00","—"],["08:30","01:00"],["—","—"],["08:30","01:00"]]);
+      assert.deepEqual(rows.map(r=>r.totals),[["07:00","00:00"],["08:00","01:00"],["—","—"],["08:30","08:30"]]);
+      assert.equal(await evaluate("document.querySelector('.hr-policy-fields input[type=number]').value"),"900");
+      await evaluate("document.querySelector('.hr-policy-form').requestSubmit()");
+      await wait("window.policyWrites.length===1 && !document.querySelector('.hr-policy-form button').disabled");
+      assert.deepEqual(await evaluate("Object.keys(window.policyWrites[0]).sort()"),
+        ["basicBreakMinutes","basicWindowMinutes","centerLat","centerLng","geofenceEnabled","maxSessionMinutes","radiusMeters"].sort());
       assert.ok(rows.every(r=>r.status));
       assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"),`page overflow ${width}`);
       assert.ok(await evaluate("document.querySelector('.hr-table-wrap').scrollWidth>document.querySelector('.hr-table-wrap').clientWidth")||width===1280,"table scrolls without page overflow");

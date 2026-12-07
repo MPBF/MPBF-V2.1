@@ -128,15 +128,15 @@ describe("actual attendance extraction", () => {
   test("overnight shift is wholly in its start month", () => {
     const events = timeline(1, "2026-11-30", "19:00", "2026-12-01", "03:00");
     const result = build([{ id: 1, userId: 1, date: "2026-11-30", checkIn: events[0].at, checkOut: events[1].at, windowEnd: events[1].at }], events);
-    expect(result.days[29]).toMatchObject({ date: "2026-11-30", minutes: 480, status: "worked" });
+    expect(result.days[29]).toMatchObject({ date: "2026-11-30", minutes: 420, status: "worked" });
   });
-  test("two sessions in one day share one8-hour threshold", () => {
+  test("multiple historical sessions in one accounting day require review", () => {
     const first = timeline(1, "2026-11-01", "07:00", "2026-11-01", "12:00");
     const second = timeline(2, "2026-11-01", "13:00", "2026-11-01", "18:00");
     const sessions = [first, second].map((events, i) => ({ id: i + 1, userId: 1, date: "2026-11-01", checkIn: events[0].at, checkOut: events[1].at, windowEnd: events[1].at }));
     const result = build(sessions, [...first, ...second]);
-    expect(result.days[0].minutes).toBe(600);
-    expect(calculatePayroll({ ...result, salary: "2400.00" }, month).overtime).toBe("30.00");
+    expect(result.days[0]).toMatchObject({ minutes: null, status: "pending" });
+    expect(calculatePayroll({ ...result, salary: "2400.00" }, month).overtime).toBe("0.00");
   });
   test("breaks subtract verified intervals; duplicate actions remain unknown", () => {
     const events = timeline(1, "2026-11-01", "08:00", "2026-11-01", "17:00");
@@ -153,20 +153,20 @@ describe("actual attendance extraction", () => {
     const other = timeline(2, "2026-11-01", "15:00", "2026-11-01", "19:00");
     expect(build([{ ...session, checkOut: events[1].at }, { ...session, id: 2, checkIn: other[0].at, checkOut: other[1].at }], [...events, ...other]).days[0].status).toBe("pending");
   });
-  test("leave, no assignment, pre-employment and future dates are not absence", () => {
+  test("weekdays no longer require assignment; Friday, leave and future dates are not absence", () => {
     const rows = attendancePayroll(month, [{ ...employee[0], serviceStart: "2026-11-05" }],
       [{ ...assignment[0], assignedAt: at("2026-11-06", "00:00") }], [], [],
       [{ userId: 1, start: "2026-11-07", end: "2026-11-07" }], [], at("2026-11-10", "10:00"))[0].days;
     expect(rows[0].status).toBe("rest");
-    expect(rows[4].status).toBe("rest");
-    expect(rows[5].status).toBe("absent");
+    expect(rows[4].status).toBe("absent");
+    expect(rows[5].status).toBe("rest");
     expect(rows[6].status).toBe("pending");
     expect(rows[9].status).toBe("pending");
     expect(rows[10].status).toBe("pending");
   });
   test("legacy overnight check-in anchors cross-month checkout correctly", () => {
     const events = timeline(1, "2026-11-30", "19:00", "2026-12-01", "03:00").map(event => ({ ...event, sessionId: null }));
-    expect(build([], events).days[29].minutes).toBe(480);
+    expect(build([], events).days[29].minutes).toBe(420);
   });
 });
 
@@ -372,9 +372,11 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       INSERT INTO users (id,username,service_start_date) VALUES (1,'synthetic1','2026-01-01'),(2,'synthetic2','2026-01-01');
       CREATE TABLE shift_definitions (id text PRIMARY KEY,start_time text,end_time text,late_checkout_minutes integer);
       CREATE TABLE user_shift_assignments (id serial,user_id integer,shift_id text,assigned_at timestamptz,unassigned_at timestamptz);
-      CREATE TABLE attendance_sessions (id integer,user_id integer,shift_date date,check_in_at timestamptz,check_out_at timestamptz,window_end_at timestamptz);
+      CREATE TABLE attendance_sessions (id integer,user_id integer,shift_date date,check_in_at timestamptz,check_out_at timestamptz,window_end_at timestamptz,
+        policy_snapshot jsonb,session_status text DEFAULT 'open');
       CREATE TABLE attendance_events (id integer,user_id integer,session_id integer,action text,occurred_at timestamptz);
       CREATE TABLE administrative_requests (user_id integer,type text,status text,leave_start_date date,leave_end_date date);
+      CREATE TABLE attendance_day_exceptions(user_id integer,accounting_date date);
       ${readFileSync("migrations/0029_monthly_payroll.sql", "utf8")}
       ${readFileSync("migrations/0030_payroll_approval.sql", "utf8")}
       ${readFileSync("migrations/0031_employee_salaries.sql", "utf8")}`);
@@ -577,8 +579,8 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     const before = await pool.query("SELECT * FROM attendance_events ORDER BY id");
     const preview = await request("/preview", "POST", { revision: 3, kind: "attendance", replaceManual: true });
     expect(preview.status).toBe(200);
-    expect(preview.data.entries.find((e: PayrollEntry) => e.userId === 1).days[0]).toMatchObject({ minutes: 600, source: "attendance" });
-    expect(preview.data.entries.find((e: PayrollEntry) => e.userId === 2).days[0].status).toBe("rest");
+    expect(preview.data.entries.find((e: PayrollEntry) => e.userId === 1).days[0]).toMatchObject({ minutes: 540, source: "attendance" });
+    expect(preview.data.entries.find((e: PayrollEntry) => e.userId === 2).days[0].status).toBe("absent");
     const fileResponse = await fetch(`${origin}/2026-11/template`, { headers: { "X-Permissions": "view_payroll" } });
     expect(fileResponse.status).toBe(200);
     const book = new ExcelJS.Workbook(); await book.xlsx.load(Buffer.from(await fileResponse.arrayBuffer()) as never);

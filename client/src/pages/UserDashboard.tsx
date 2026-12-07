@@ -1,10 +1,11 @@
-import i18n, { intlLocale, translate, translateError } from "../i18n";
 import { AlertCircle, ArrowDownLeft, ArrowUpLeft, Check, Clock3, Coffee, FilePlus2, Fingerprint, LogIn, LogOut, MessageCircle, Navigation, Play, Send, ShieldAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+
+import PageHero from "../components/PageHero";
+import i18n, { intlLocale, translate, translateError } from "../i18n";
 import { NetworkRequestError, resilientFetch } from "../lib/resilient-fetch";
 import { attendanceCalendarDate, groupAttendanceEventsByDay, type AttendanceDayStatus } from "../lib/self-attendance-days";
 import "./user-dashboard.css";
-import PageHero from "../components/PageHero";
 
 type AttendanceAction = "check_in" | "break_start" | "break_end" | "check_out";
 type AttendanceEvent = { id: number; action: AttendanceAction; occurred_at: string; shift_date?: string | null; latitude: number; longitude: number; accuracy: number | null };
@@ -14,14 +15,20 @@ type RequestRecord = { id: number; type: "leave" | "permission" | "other"; title
 type Violation = { id: number; title: string; details: string; created_at: string; acknowledged_at: string | null };
 type DashboardUser = { id?: number; display_name_ar?: string | null; display_name?: string | null; username?: string | null };
 type ActiveShift = {
-  id: string;
-  name: string;
-  startTime: string;
-  endTime: string;
-  geofenceStatus: "enabled" | "disabled" | "invalid";
-  radiusMeters: number | null;
+  id?: string;
+  name?: string;
+  startTime?: string;
+  endTime?: string;
+  geofenceStatus?: "enabled" | "disabled" | "invalid";
+  radiusMeters?: number | null;
+  configured?: boolean;
+  geofenceEnabled?: boolean;
+  centerLat?: number | null;
+  centerLng?: number | null;
 };
-type AttendanceData = { events: AttendanceEvent[]; dayStatuses?: AttendanceDayStatus[]; absenceAssessmentBlocked?: boolean; status: "out" | "working" | "break"; month: string; daysPresent: number; currentSession?: { id: number; shiftDate: string; incomplete: boolean } | null; unresolvedIncompleteSession?: { id: number; shiftDate: string } | null; activeShift: ActiveShift | null; withinShiftWindow: boolean; serverNow: string; workedSeconds: number; sessionStartedAt: string | null; actionTimes: Partial<Record<AttendanceAction, string>> };
+type SessionPolicy = { maxSessionMinutes: number; basicWindowMinutes: number; basicBreakMinutes: number; geofenceEnabled: boolean; centerLat: number | null; centerLng: number | null; radiusMeters: number | null; configured: boolean };
+type CurrentSession = { id: number; shiftDate?: string; accountingDay?: string; accountingday?: string; incomplete?: boolean; sessionStatus?: "open" | "completed" | "missing_checkout"; startedAt?: string | null; startAt?: string | null; start?: string | null; checkInAt?: string | null; windowEndAt?: string | null; endedAt?: string | null; end?: string | null };
+type AttendanceData = { events: AttendanceEvent[]; dayStatuses?: AttendanceDayStatus[]; absenceAssessmentBlocked?: boolean; status: "out" | "working" | "break"; month: string; daysPresent: number; currentSession?: CurrentSession | null; unresolvedIncompleteSession?: { id: number; shiftDate: string } | null; activeShift: ActiveShift | null; withinShiftWindow: boolean; allowedActions?: string[]; policy?: SessionPolicy; serverNow: string; workedSeconds: number; sessionStartedAt: string | null; actionTimes: Partial<Record<AttendanceAction, string>> };
 
 class ApiError extends Error {
   status: number;
@@ -68,6 +75,7 @@ const actionNames: Record<AttendanceAction, string> = {
   check_in: "حضور", break_start: "استراحة", break_end: "استكمال", check_out: "خروج",
 };
 const allAttendanceActions: AttendanceAction[] = ["check_in", "break_start", "break_end", "check_out"];
+const localized = (arabic: string, english: string) => i18n.language === "en" ? english : arabic;
 const requestNames: Record<RequestRecord["type"], string> = { leave: "إجازة", permission: "استئذان", other: "أخرى" };
 const requestStatus: Record<RequestRecord["status"], string> = { pending: "قيد المراجعة", approved: "مقبول", rejected: "مرفوض" };
 const attendanceIcons = { check_in: LogIn, break_start: Coffee, break_end: Play, check_out: LogOut } as const;
@@ -198,11 +206,18 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
     return () => window.clearInterval(timer);
   }, [attendance?.status]);
 
-  const attendanceActions = useMemo(() => {
+  const legacyAttendanceActions = useMemo(() => {
     if (attendance?.status === "working") return ["break_start", "check_out"] as AttendanceAction[];
     if (attendance?.status === "break") return ["break_end"] as AttendanceAction[];
     return ["check_in"] as AttendanceAction[];
   }, [attendance?.status]);
+  const attendanceActions = useMemo(() => {
+    const valid = new Set(allAttendanceActions);
+    const serverActions = attendance?.allowedActions;
+    return serverActions
+      ? serverActions.filter((action): action is AttendanceAction => valid.has(action as AttendanceAction))
+      : legacyAttendanceActions;
+  }, [attendance?.allowedActions, legacyAttendanceActions]);
   const attendanceDays = useMemo(
     () => groupAttendanceEventsByDay(
       attendance?.events ?? [],
@@ -222,9 +237,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
       const apiError = cause as ApiError;
       setError(apiError.message);
       if (apiError.code === "OUTSIDE_GEOFENCE") setErrorTitle(translate("تعذر تسجيل الحضور من هذا الموقع"));
-      else if (apiError.code === "OUTSIDE_SHIFT_WINDOW") setErrorTitle(translate("العملية خارج وقت الوردية"));
-      else if (apiError.code === "NO_SHIFT_ASSIGNMENT") setErrorTitle(translate("لا توجد وردية مكلّف بها"));
-      else if (apiError.code === "INVALID_GEOFENCE") setErrorTitle(translate("إعداد موقع الوردية غير مكتمل"));
+      else if (apiError.code === "INVALID_GEOFENCE") setErrorTitle(localized("إعداد الموقع المعتمد غير مكتمل", "Approved site configuration is incomplete"));
     } finally {
       setBusy("");
     }
@@ -292,7 +305,26 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
   };
 
   const displayName = (i18n.language === "en" ? user.display_name || user.display_name_ar : user.display_name_ar || user.display_name) || user.username || translate("زميل");
-  const statusLabel = translate(attendance?.status === "working" ? "على رأس العمل" : attendance?.status === "break" ? "في الاستراحة" : "خارج العمل");
+  const currentMissingCheckout = attendance?.currentSession?.sessionStatus === "missing_checkout";
+  const missingCheckout = currentMissingCheckout || Boolean(attendance?.unresolvedIncompleteSession);
+  const statusLabel = currentMissingCheckout
+    ? localized("انصراف مفقود", "Missing checkout")
+    : translate(attendance?.status === "working" ? "على رأس العمل" : attendance?.status === "break" ? "في الاستراحة" : "خارج العمل");
+  const sessionStart = attendance?.currentSession?.checkInAt || attendance?.currentSession?.startedAt || attendance?.currentSession?.startAt || attendance?.currentSession?.start || attendance?.sessionStartedAt;
+  const sessionDeadline = attendance?.currentSession?.windowEndAt
+    ? new Date(attendance.currentSession.windowEndAt)
+    : sessionStart && attendance?.policy
+      ? new Date(new Date(sessionStart).getTime() + attendance.policy.maxSessionMinutes * 60_000)
+      : null;
+  const geofenceConfigured = attendance?.policy?.configured ?? attendance?.activeShift?.configured ??
+    (attendance?.activeShift?.geofenceStatus === "enabled");
+  const geofenceEnabled = attendance?.policy?.geofenceEnabled ?? attendance?.activeShift?.geofenceEnabled ??
+    (attendance?.activeShift?.geofenceStatus !== "disabled");
+  const canRecord = Boolean(attendance?.withinShiftWindow &&
+    (attendance?.allowedActions !== undefined || geofenceConfigured));
+  const missingDay = currentMissingCheckout
+    ? attendance?.currentSession?.accountingDay || attendance?.currentSession?.accountingday || attendance?.currentSession?.shiftDate
+    : attendance?.unresolvedIncompleteSession?.shiftDate;
   const liveWorkedSeconds = attendance ? attendance.workedSeconds + (attendance.status === "working" ? Math.max(0, Math.floor((timerTick - new Date(attendance.serverNow).getTime()) / 1000)) : 0) : 0;
 
   return (
@@ -312,38 +344,79 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
       <section className="self-attendance self-panel" aria-labelledby="self-attendance-title">
         <div className="self-attendance-main">
           <div className="self-section-kicker"><Fingerprint size={15} />{" "}{translate("نظام البصمة")}</div>
-          <div className="self-attendance-status-line"><h3 id="self-attendance-title">{loading && !attendance ? translate("جارٍ تحميل الحالة…") : statusLabel}</h3><span className={`self-current-status is-${attendance?.status || "out"}`}>{statusLabel}</span></div>
-          <div className={`self-shift-context is-${attendance?.activeShift?.geofenceStatus || "none"}`}>
+          <div className="self-attendance-status-line"><h3 id="self-attendance-title">{loading && !attendance ? translate("جارٍ تحميل الحالة…") : statusLabel}</h3><span className={`self-current-status is-${missingCheckout ? "missing_checkout" : attendance?.status || "out"}`}>{statusLabel}</span></div>
+          <div className={`self-shift-context ${geofenceConfigured ? (geofenceEnabled ? "is-enabled" : "is-disabled") : "is-invalid"}`}>
             <span className="self-shift-icon"><Navigation size={18} /></span>
             <div className="self-shift-copy">
-              <span className="self-shift-label">{translate("وردية اليوم")}</span>
-              {loading && !attendance ? <strong>{translate("جارٍ تحديد الوردية…")}</strong> : attendance?.activeShift ? (
+              <span className="self-shift-label">{localized("إعدادات جلسة الحضور", "Attendance session policy")}</span>
+              {loading && !attendance ? <strong>{translate("جارٍ تحميل الحالة…")}</strong> : (
                 <>
-                  <div className="self-shift-title"><strong>{attendance.activeShift.name}</strong><span>{attendance.activeShift.startTime}–{attendance.activeShift.endTime}</span></div>
+                  <div className="self-shift-title">
+                    <strong>{geofenceConfigured
+                      ? geofenceEnabled ? localized("التحقق من الموقع مفعّل", "Location verification is on") : localized("التحقق من الموقع غير مفعّل", "Location verification is off")
+                      : localized("إعداد الموقع مطلوب", "Location setup required")}</strong>
+                    {geofenceConfigured && geofenceEnabled && (attendance?.policy?.radiusMeters ?? attendance?.activeShift?.radiusMeters) != null &&
+                      <span>{localized("نطاق", "Radius")} {attendance?.policy?.radiusMeters ?? attendance?.activeShift?.radiusMeters} {localized("م", "m")}</span>}
+                  </div>
                   <div className="self-shift-geofence">
                     <span className="self-shift-badge">
-                      {attendance.activeShift.geofenceStatus === "enabled" ? translate("نطاق الموقع مفعّل") : attendance.activeShift.geofenceStatus === "disabled" ? translate("دون تقييد جغرافي") : translate("إعداد النطاق غير مكتمل")}
+                      {!geofenceConfigured
+                        ? localized("التسجيل متوقف حتى الإعداد", "Recording paused until configured")
+                        : geofenceEnabled ? localized("موقع معتمد مطلوب لكل حركة", "Approved site required for each action")
+                          : localized("لا يوجد تقييد جغرافي", "No geofence restriction")}
                     </span>
                     <small>
-                      {attendance.activeShift.geofenceStatus === "enabled"
-                        ? `يجب أن تكون داخل ${attendance.activeShift.radiusMeters} متر لإتمام التسجيل.`
-                        : attendance.activeShift.geofenceStatus === "disabled"
-                          ? translate("لا يوجد تقييد جغرافي لهذه الوردية.")
-                          : translate("يرجى التواصل مع الإدارة.")}
+                      {attendance?.policy
+                        ? localized(
+                          `حد الجلسة ${attendance.policy.maxSessionMinutes} دقيقة · الأساسي ${attendance.policy.basicWindowMinutes} دقيقة · الاستراحة الأساسية ${attendance.policy.basicBreakMinutes} دقيقة.`,
+                          `${attendance.policy.maxSessionMinutes}-minute session limit · ${attendance.policy.basicWindowMinutes}-minute basic window · ${attendance.policy.basicBreakMinutes}-minute basic break.`,
+                        )
+                        : localized("تبدأ الجلسة من وقت حضورك؛ لا تعتمد صلاحية التسجيل على وردية أو وقت ثابت.", "Your session starts at check-in; recording is not tied to a shift or fixed time window.")}
                     </small>
+                    {!geofenceConfigured && <small className="self-policy-actionable">
+                      {localized("اطلب من مسؤول الموارد البشرية إعداد مركز الموقع ونطاقه المعتمد قبل التسجيل.", "Ask an authorized HR administrator to configure the approved site center and radius before recording attendance.")}
+                    </small>}
                   </div>
                 </>
-              ) : <strong>{translate("لم يتم تعيين وردية لك")}</strong>}
+              )}
             </div>
           </div>
-          <div className={`self-live-timer is-${attendance?.status || "out"}`}><div><span>{translate("وقت العمل الفعلي")}</span><strong dir="ltr">{formatDuration(liveWorkedSeconds)}</strong></div><small>{attendance?.status === "working" ? translate("العداد يعمل الآن") : attendance?.status === "break" ? translate("العداد متوقف مؤقتًا أثناء الاستراحة") : attendance?.sessionStartedAt ? translate("انتهت جلسة العمل") : translate("يبدأ عند تسجيل الحضور")}</small></div>
-          {attendance?.activeShift && !attendance.withinShiftWindow && <div className="self-window-warning"><Clock3 size={15} />{" "}{translate("أنت خارج النطاق الزمني المسموح للوردية، جميع عمليات البصمة متوقفة.")}</div>}
+          <div className={`self-live-timer is-${attendance?.status || "out"}`}>
+            <div><span>{translate("وقت العمل الفعلي")}</span><strong dir="ltr">{formatDuration(liveWorkedSeconds)}</strong></div>
+            <small>{missingCheckout
+              ? localized("انتهت مهلة الجلسة دون تسجيل الانصراف؛ الساعات غير نهائية.", "Session expired without checkout; hours are not final.")
+              : attendance?.status === "working" ? translate("العداد يعمل الآن")
+                : attendance?.status === "break" ? translate("العداد متوقف مؤقتًا أثناء الاستراحة")
+                  : attendance?.sessionStartedAt ? translate("انتهت جلسة العمل") : translate("يبدأ عند تسجيل الحضور")}</small>
+          </div>
+          {sessionDeadline && attendance?.currentSession?.sessionStatus === "open" && <div className="self-session-expiry">
+            <Clock3 size={15} /><span>{localized("آخر موعد للانصراف", "Checkout deadline")}</span>
+            <time dateTime={sessionDeadline.toISOString()}>{dateTime(sessionDeadline.toISOString())}</time>
+          </div>}
+          {missingCheckout && <div className="self-window-warning self-missing-checkout" role="status">
+            <ShieldAlert size={16} /><span>{localized(
+              `الجلسة بتاريخ ${missingDay || "—"} تحتاج مراجعة. لم تُحتسب ساعات نهائية.`,
+              `The session for ${missingDay || "—"} needs review. No final hours have been credited.`,
+            )}</span>
+            <button type="button" className="self-correction-request" onClick={() => {
+              setRequestForm({ type: "other", title: localized("طلب تصحيح جلسة حضور", "Attendance session correction"), details: localized("أرجو مراجعة جلسة الحضور ذات الانصراف المفقود وتصحيح وقت الانصراف.", "Please review this missing-checkout attendance session and correct its checkout time."), leave_start_date: "", leave_end_date: "" });
+              document.getElementById("self-request-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}>{localized("طلب تصحيح من الموارد البشرية", "Request HR correction")}</button>
+          </div>}
+          {attendance && !attendance.withinShiftWindow && attendanceActions.length === 0 && !missingCheckout &&
+            <div className="self-window-warning" role="note"><Clock3 size={15} />{" "}
+              {localized("لا توجد حركة متاحة الآن. يعتمد السماح على حالة الجلسة وإعداد الموقع، وليس على وقت وردية ثابت.", "No attendance action is available right now. Eligibility depends on session state and location setup, not a fixed shift schedule.")}
+            </div>}
+          {attendance?.currentSession?.sessionStatus === "completed" && attendanceActions.length === 0 &&
+            <div className="self-window-warning" role="note"><Check size={15} />{" "}
+              {localized("اكتملت جلسة اليوم. لا يمكن تسجيل جلسة ثانية في اليوم المحاسبي نفسه.", "Today’s session is complete. A second session cannot be recorded on the same accounting day.")}
+            </div>}
           <div className="self-attendance-actions">
             {allAttendanceActions.map((action) => { const Icon = attendanceIcons[action]; return <div className={`self-attendance-action action-${action}`} key={action}><button
               className={`self-attendance-btn action-${action}`}
               type="button"
               onClick={() => void registerAttendance(action)}
-              disabled={loading || !!busy || !attendance || !attendance.withinShiftWindow || !attendanceActions.includes(action)}
+              disabled={loading || !!busy || !attendance || !canRecord || !attendanceActions.includes(action)}
             >
               {busy === action ? <span className="self-spinner" /> : <Icon size={19} />}
               {busy === action ? translate("جارٍ التحقق…") : translate(actionNames[action])}
@@ -377,7 +450,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
       </section>
 
       <div className="self-columns">
-        <section className="self-panel">
+        <section className="self-panel self-request-panel" id="self-request-panel">
           <div className="self-panel-heading"><div><span className="self-section-kicker"><MessageCircle size={15} />{" "}{translate("تواصل الفريق")}</span><h3>{translate("الرسائل الداخلية")}</h3></div><span className="self-count">{messages.length}</span></div>
           <form className="self-form" onSubmit={sendMessage}>
             <div className="self-field">

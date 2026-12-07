@@ -1,5 +1,6 @@
-import { currentShiftOccurrence, parseTimeMinutes, type ShiftDefinition } from "./shift-geofence";
+import type { ShiftDefinition } from "./shift-geofence";
 import { isCalendarDate } from "./self-service-inputs";
+import { isAttendanceFriday } from "../shared/attendance-calculation";
 
 type Assignment = {
   assignedAt: Date;
@@ -22,6 +23,7 @@ export function monthlyAttendanceStatuses(input: {
   approvedLeaves: readonly ApprovedLeave[];
   serviceStartDate: string | null;
   included: boolean;
+  exceptions?: readonly string[];
 }): { dayStatuses: AttendanceDayStatus[]; absenceAssessmentBlocked: boolean } {
   const dayStatuses: AttendanceDayStatus[] = [];
   if (!input.included) return { dayStatuses, absenceAssessmentBlocked: false };
@@ -31,28 +33,13 @@ export function monthlyAttendanceStatuses(input: {
   );
   // An undated approved leave could cover any day. Do not guess its period or
   // silently substitute creation/approval timestamps; ask the admin to complete it.
-  let absenceAssessmentBlocked = validLeaves.length !== input.approvedLeaves.length;
-  const assignments = input.assignments.filter(({ shift }) => {
-    const valid = parseTimeMinutes(shift.startTime) !== null
-      && parseTimeMinutes(shift.endTime) !== null && shift.startTime !== shift.endTime
-      && Number.isFinite(shift.earlyCheckinMinutes) && shift.earlyCheckinMinutes >= 0
-      && Number.isFinite(shift.lateCheckoutMinutes) && shift.lateCheckoutMinutes >= 0;
-    if (!valid) absenceAssessmentBlocked = true;
-    return valid;
-  });
+  const absenceAssessmentBlocked = validLeaves.length !== input.approvedLeaves.length;
   const recorded = new Set(input.recordedDays);
   for (let number = 1; number <= 31; number++) {
     const day = `${input.month}-${String(number).padStart(2, "0")}`;
     if (!isCalendarDate(day)) break;
-    if (recorded.has(day) || (input.serviceStartDate && day < input.serviceStartDate)) continue;
-    const endedWorkday = assignments.some(({ assignedAt, unassignedAt, shift }) => {
-      const occurrence = currentShiftOccurrence(shift, new Date(`${day}T${shift.startTime}:00+03:00`));
-      return occurrence?.shiftDate === day
-        && occurrence.shiftStartAt >= assignedAt
-        && (!unassignedAt || occurrence.shiftEndAt <= unassignedAt)
-        // Attendance actions remain possible at the exact grace-window boundary.
-        && input.now > occurrence.end;
-    });
+    if (recorded.has(day) || input.exceptions?.includes(day) || (input.serviceStartDate && day < input.serviceStartDate)) continue;
+    const endedWorkday = !isAttendanceFriday(day) && day < riyadhCalendarDay(input.now);
     if (!endedWorkday) continue;
     if (validLeaves.some(({ start, end }) => start! <= day && end! >= day)) {
       dayStatuses.push({ day, status: "leave" });

@@ -7,6 +7,13 @@ export type PayrollDay = {
   source: "attendance" | "manual" | "import";
   note: string;
   scheduled?: boolean;
+  /** Server-derived session entitlement; absent on historical/manual inputs. */
+  attendanceTotals?: {
+    basicMinutes: number;
+    overtimeMinutes: number;
+    shortfallMinutes: number;
+    basicTargetMinutes: number;
+  };
 };
 export type PayrollEntry = {
   userId: number;

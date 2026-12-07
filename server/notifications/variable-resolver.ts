@@ -48,7 +48,9 @@ async function attendanceValues(db: Queryable, ids: number[], date: string, lang
   const needsSession = keys.some(k => ["check_in", "check_out", "work_hours", "overtime_hours"].includes(k));
   const sessions: ReportSession[] = needsSession ? (await db.query(`SELECT id,user_id AS "userId",shift_date::text AS "shiftDate",
     shift_start_at AS "shiftStartAt",shift_end_at AS "shiftEndAt",expected_minutes AS "expectedMinutes",
-    check_in_at AS "checkInAt",check_out_at AS "checkOutAt" FROM attendance_sessions
+    check_in_at AS "checkInAt",check_out_at AS "checkOutAt",
+    to_jsonb(attendance_sessions)->'policy_snapshot' AS policy,
+    to_jsonb(attendance_sessions)->>'session_status' AS "sessionStatus" FROM attendance_sessions
     WHERE user_id=ANY($1::int[]) AND shift_date=$2::date`, [ids, date])).rows as ReportSession[] : [];
   const needsHours = keys.some(k => ["work_hours", "overtime_hours"].includes(k));
   const events: ReportEvent[] = needsHours ? (await db.query(`SELECT id,user_id AS "userId",shift_assignment_id AS "assignmentId",

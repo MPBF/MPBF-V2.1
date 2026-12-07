@@ -1,6 +1,6 @@
 import { and, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import {
-  administrative_requests, attendance_events, attendance_sessions, payroll_months, payroll_reviews,
+  administrative_requests, attendance_day_exceptions, attendance_events, attendance_sessions, payroll_months, payroll_reviews,
   shift_definitions, user_shift_assignments, users,
 } from "@shared/schema";
 import type { PayrollEntry, PayrollMonth, PayrollSavedReport } from "@shared/payroll";
@@ -62,7 +62,7 @@ export async function actualPayrollMonth(month: string, previous: PayrollEntry[]
   const roster = await readPayrollMonth(month);
   if (!roster.employees.length) return [];
   const scope = sql`${users.id} IN (${sql.join(roster.employees.map(employee => sql`${employee.id}`), sql`, `)})`;
-  const [employees, assignments, sessions, events, leaves] = await Promise.all([
+  const [employees, assignments, sessions, events, leaves, exceptions] = await Promise.all([
     db.select({ id: users.id, serviceStart: users.service_start_date, createdAt: users.created_at })
       .from(users).where(scope),
     db.select({
@@ -77,6 +77,8 @@ export async function actualPayrollMonth(month: string, previous: PayrollEntry[]
       id: attendance_sessions.id, userId: attendance_sessions.user_id, date: attendance_sessions.shift_date,
       checkIn: attendance_sessions.check_in_at, checkOut: attendance_sessions.check_out_at,
       windowEnd: attendance_sessions.window_end_at,
+      policy: attendance_sessions.policy_snapshot,
+      sessionStatus: attendance_sessions.session_status,
     }).from(attendance_sessions).innerJoin(users, eq(users.id, attendance_sessions.user_id))
       .where(and(scope, gte(attendance_sessions.shift_date, first), sql`${attendance_sessions.shift_date} <= ${last}`)),
     db.select({
@@ -96,6 +98,9 @@ export async function actualPayrollMonth(month: string, previous: PayrollEntry[]
       .where(and(scope, eq(administrative_requests.type, "leave"), eq(administrative_requests.status, "approved"),
         or(isNull(administrative_requests.leave_start_date), isNull(administrative_requests.leave_end_date),
           and(sql`${administrative_requests.leave_start_date} <= ${last}`, gte(administrative_requests.leave_end_date, first))))),
+    db.select({ userId: attendance_day_exceptions.user_id, start: attendance_day_exceptions.accounting_date,
+      end: attendance_day_exceptions.accounting_date }).from(attendance_day_exceptions)
+      .where(and(gte(attendance_day_exceptions.accounting_date, first), sql`${attendance_day_exceptions.accounting_date} <= ${last}`)),
   ]);
   const initialValues = roster.employees.map(employee =>
     previous.find(entry => entry.userId === employee.id) ?? {
@@ -103,5 +108,6 @@ export async function actualPayrollMonth(month: string, previous: PayrollEntry[]
       food: roster.salaryDefaults?.[employee.id]?.food ?? "0.00",
       other: roster.salaryDefaults?.[employee.id]?.other ?? "0.00", days: [],
     });
-  return attendancePayroll(month, employees, assignments, sessions, events, leaves, initialValues);
+  return attendancePayroll(month, employees, assignments, sessions, events,
+    [...leaves, ...exceptions.map(row => ({ ...row, exception: true }))], initialValues);
 }

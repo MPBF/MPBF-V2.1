@@ -65,10 +65,12 @@ export async function saveAttendanceSettings(db: Database, actor: number, raw: u
 export type AttendanceCandidate = {
   user_id: number; assignment_id: number; shift_date: string;
   start_at: string; end_at: string; kind: AttendanceNotificationKind; event_at: string;
+  daily_session?: boolean;
 };
 export function attendanceBatchId(c: AttendanceCandidate) {
   // Deliberately independent of settings revision: reactivation never duplicates an occurrence.
-  const hex = createHash("sha256").update(JSON.stringify([c.user_id,c.assignment_id,c.start_at,c.kind])).digest("hex");
+  const hex = createHash("sha256").update(JSON.stringify(c.daily_session
+    ? ["daily",c.user_id,c.shift_date,c.kind] : [c.user_id,c.assignment_id,c.start_at,c.kind])).digest("hex");
   return `${hex.slice(0,8)}-${hex.slice(8,12)}-5${hex.slice(13,16)}-a${hex.slice(17,20)}-${hex.slice(20,32)}`;
 }
 export function shiftBounds(day: string, start: string, end: string) {
@@ -91,8 +93,12 @@ export async function attendanceEligible(db: Queryable, c: AttendanceCandidate, 
 /** Shared by scheduling, dispatch and the read-only readiness report. */
 export async function attendanceEligibilityReasons(db: Queryable, c: AttendanceCandidate, settings: any, now: Date, dispatch = false): Promise<AttendanceReason[]> {
   const assignments = await readAttendanceEligibilityAssignments(db,[c],now);
-  const { rows: sessions } = await db.query(`SELECT check_in_at,check_out_at FROM attendance_sessions
-    WHERE user_id=$1 AND shift_assignment_id=$2 AND shift_start_at=$3`, [c.user_id,c.assignment_id,c.start_at]);
+  const { rows: sessions } = c.daily_session
+    ? await db.query(`SELECT check_in_at,check_out_at FROM attendance_sessions
+      WHERE user_id=$1 AND id=$2 AND check_in_at=$3 AND policy_snapshot IS NOT NULL`,
+      [c.user_id,-c.assignment_id,c.start_at])
+    : await db.query(`SELECT check_in_at,check_out_at FROM attendance_sessions
+      WHERE user_id=$1 AND shift_assignment_id=$2 AND shift_start_at=$3`, [c.user_id,c.assignment_id,c.start_at]);
   return evaluateAttendanceEligibility(c,settings,now,assignments.get(0),sessions[0],dispatch);
 }
 type EligibilityAssignment = { start_time: string; end_time: string; on_leave: boolean };
@@ -102,15 +108,28 @@ type EligibilitySession = { check_in_at: string | Date | null; check_out_at: str
 export async function readAttendanceEligibilityAssignments(db: Queryable, candidates: AttendanceCandidate[], now: Date) {
   const result = new Map<number, EligibilityAssignment>();
   if (!candidates.length) return result;
+  const daily = candidates.map((candidate, ordinal) => ({ ...candidate, ordinal })).filter(c => c.daily_session);
+  if (daily.length) {
+    const { rows } = await db.query(`SELECT c.ordinal, false AS on_leave, '' AS start_time, '' AS end_time
+      FROM jsonb_to_recordset($1::jsonb) AS c(ordinal int,assignment_id int,user_id int,start_at timestamptz,kind text)
+      JOIN attendance_sessions s ON s.id=-c.assignment_id AND s.user_id=c.user_id AND s.check_in_at=c.start_at
+      JOIN users u ON u.id=s.user_id WHERE s.policy_snapshot IS NOT NULL AND u.status='active'
+      AND u.include_in_attendance AND NOT u.is_system_user AND c.kind IN ('check_in','check_out')`,
+    [JSON.stringify(daily)]);
+    for (const row of rows) result.set(row.ordinal, row);
+  }
+  if (daily.length === candidates.length) return result;
   const { rows } = await db.query(`SELECT c.ordinal,a.id,d.start_time,d.end_time,
     EXISTS(SELECT 1 FROM administrative_requests l WHERE l.user_id=a.user_id AND l.type='leave'
       AND l.status='approved' AND l.leave_start_date <= c.shift_date::date AND l.leave_end_date >= c.shift_date::date) AS on_leave
-    FROM jsonb_to_recordset($1::jsonb) AS c(ordinal int,assignment_id int,user_id int,start_at timestamptz,shift_date text)
+    FROM jsonb_to_recordset($1::jsonb) AS c(ordinal int,assignment_id int,user_id int,start_at timestamptz,shift_date text,kind text)
     JOIN user_shift_assignments a ON a.id=c.assignment_id AND a.user_id=c.user_id
     JOIN shift_definitions d ON d.id=a.shift_id JOIN users u ON u.id=a.user_id
     WHERE u.status='active' AND d.is_active
+      AND NOT (c.kind IN ('start','end') AND EXISTS(SELECT 1 FROM information_schema.columns
+        WHERE table_schema=current_schema() AND table_name='attendance_sessions' AND column_name='policy_snapshot'))
       AND a.assigned_at <= c.start_at AND (a.unassigned_at IS NULL OR a.unassigned_at > GREATEST(c.start_at,$2::timestamptz))`,
-  [JSON.stringify(candidates.map((c,ordinal) => ({ordinal,assignment_id:c.assignment_id,user_id:c.user_id,start_at:c.start_at,shift_date:c.shift_date}))),now.toISOString()]);
+  [JSON.stringify(candidates.map((c,ordinal) => ({ordinal,...c})).filter(c => !c.daily_session)),now.toISOString()]);
   for (const row of rows) result.set(row.ordinal,row);
   return result;
 }
@@ -152,19 +171,24 @@ export function evaluateAttendanceEligibility(
 /** Read committed sessions, never the attendance transaction: failures cannot undo a punch. */
 export async function collectAttendanceCandidates(db: Queryable, settings: any, now: Date, userId?: number) {
   const result: AttendanceCandidate[] = [];
+  const dailyMode = (await db.query(`SELECT EXISTS(SELECT 1 FROM information_schema.columns
+    WHERE table_schema=current_schema() AND table_name='attendance_sessions' AND column_name='policy_snapshot') AS enabled`)).rows[0]?.enabled;
   if (settings.confirmations) {
-    const { rows } = await db.query(`SELECT user_id,shift_assignment_id AS assignment_id,shift_date::text,
+    const { rows } = await db.query(`SELECT id,user_id,shift_assignment_id AS assignment_id,shift_date::text,
+      to_jsonb(attendance_sessions)->'policy_snapshot' AS policy_snapshot,
       shift_start_at,shift_end_at,check_in_at,check_out_at FROM attendance_sessions
-      WHERE shift_assignment_id IS NOT NULL AND
+      WHERE (shift_assignment_id IS NOT NULL OR to_jsonb(attendance_sessions)->>'policy_snapshot' IS NOT NULL) AND
       (check_in_at >= $1 OR check_out_at >= $1) AND ($2::int IS NULL OR user_id=$2)`,
     [new Date(Math.max(new Date(settings.activated_at).getTime(), now.getTime()-86400000)),userId ?? null]);
     for (const s of rows) for (const kind of ["check_in","check_out"] as const) {
       const stamp = s[`${kind}_at`];
-      if (stamp) result.push({user_id:s.user_id,assignment_id:s.assignment_id,shift_date:s.shift_date,
+      if (stamp) result.push({user_id:s.user_id,assignment_id:s.policy_snapshot ? -s.id : s.assignment_id,shift_date:s.shift_date,
+        ...(s.policy_snapshot ? { daily_session: true } : {}),
         start_at:new Date(s.shift_start_at).toISOString(),end_at:new Date(s.shift_end_at).toISOString(),kind,event_at:new Date(stamp).toISOString()});
     }
   }
-  if (settings.reminders) {
+  // There is no fixed start/end time to remind against in the daily-session model.
+  if (settings.reminders && !dailyMode) {
     const { rows } = await db.query(`SELECT a.id,a.user_id,d.start_time,d.end_time FROM user_shift_assignments a
       JOIN shift_definitions d ON d.id=a.shift_id WHERE a.unassigned_at IS NULL AND d.is_active`);
     for (const a of rows) for (const offset of [-1,0,1]) {

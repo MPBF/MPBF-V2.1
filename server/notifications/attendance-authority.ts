@@ -18,12 +18,14 @@ const decision = z.object({ allowed:z.boolean(), reason:z.enum(["ALLOWED","NOT_P
 type Decision = z.infer<typeof decision>;
 
 /** Database IDs, template/settings revisions and mutable punch times are not identities. */
-export function attendanceOccurrenceKey(channel: {phone_number_id:string}, phone: string, c: {start_at:string;kind:string}) {
+export function attendanceOccurrenceKey(channel: {phone_number_id:string}, phone: string, c: {start_at:string;kind:string;daily_session?:boolean;shift_date?:string}) {
   const recipient = normalizeWhatsAppPhone(phone);
   if (!recipient || !(ATTENDANCE_KINDS as readonly string[]).includes(c.kind) || !Number.isFinite(Date.parse(c.start_at)))
     throw new Error("Invalid attendance occurrence");
+  if (c.daily_session && !/^\d{4}-\d{2}-\d{2}$/.test(c.shift_date ?? "")) throw new Error("Invalid attendance accounting day");
   return createHash("sha256").update(JSON.stringify([
-    "attendance:v1",channel.phone_number_id,recipient,new Date(c.start_at).toISOString(),c.kind,
+    c.daily_session ? "attendance:daily" : "attendance:v1",channel.phone_number_id,recipient,
+    c.daily_session ? c.shift_date : new Date(c.start_at).toISOString(),c.kind,
   ])).digest("hex");
 }
 function unavailable() {

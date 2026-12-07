@@ -250,6 +250,37 @@
 .self-attendance-day-status.status-absent { background: var(--theme-user-dashboard-self-attendance-day-status-status-absent-surface); border: 1px solid var(--theme-user-dashboard-self-attendance-day-status-status-absent-border); color: var(--theme-user-dashboard-self-attendance-day-status-status-absent-text); }
 .self-attendance-day-status.status-leave { background: var(--theme-user-dashboard-self-attendance-day-status-status-leave-surface); border: 1px solid var(--theme-user-dashboard-self-attendance-day-status-status-leave-border); color: var(--theme-user-dashboard-self-shift-badge-text); }
 .self-attendance-assessment-note { margin: 12px 19px 0; }
+.self-policy-actionable { color: var(--theme-user-dashboard-self-attendance-day-status-status-absent-text) !important; font-weight: 750; }
+.self-session-expiry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 9px;
+  padding: 9px 12px;
+  border-inline-start: 3px solid var(--self-orange);
+  background: var(--theme-user-dashboard-self-window-warning-surface);
+  color: var(--self-deep);
+  font-size: 11px;
+}
+.self-session-expiry time { margin-inline-start: auto; font-weight: 800; font-variant-numeric: tabular-nums; }
+.self-missing-checkout { flex-wrap: wrap; align-items: center; }
+.self-correction-request {
+  margin-inline-start: auto;
+  min-height: 38px;
+  padding: 5px 10px;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+.self-correction-request:hover { background: var(--theme-user-dashboard-self-attendance-day-status-status-absent-border); }
+.self-correction-request:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.self-current-status.is-missing_checkout { background: var(--theme-user-dashboard-self-attendance-day-status-status-absent-surface); color: var(--theme-user-dashboard-self-attendance-day-status-status-absent-text); }
+.self-request-panel { scroll-margin-top: 24px; }
 .self-message time, .self-violation time { color: var(--self-muted); font-size: 11px; white-space: nowrap; }
 .self-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
 .self-columns > section { min-height: 100%; }
@@ -438,6 +469,8 @@
   .self-admin-leave-dates { grid-template-columns: minmax(0, 1fr); padding: 10px; }
   .self-admin-leave-dates .self-submit { grid-column: auto; justify-self: stretch; }
   .self-attendance-assessment-note { margin-inline: 14px; }
+  .self-session-expiry time { margin-inline-start: 22px; }
+  .self-correction-request { margin-inline-start: 0; }
   .self-attendance-day-list { padding-inline: 12px; }
   .self-attendance-day { gap: 2px; }
   .self-attendance-day-date { font-size: 12px; }

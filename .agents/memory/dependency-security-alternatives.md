@@ -13,4 +13,15 @@ Local security replacements must preserve behavior, not merely change scanner id
 
 **Why:** Deepmerge's prototype-poisoning advisory had no patched upstream release; minimatch's patched major changed the CommonJS export expected by old callers.
 
-**How to apply:** Retain the narrow own-data-property patch and attribution for deepmerge until upstream has a verified fix. Legacy minimatch callers must delegate parsing to patched upstream code; verify callable defaults and glob 7's actual sync/async filesystem traversal, not just direct matching. Never vendor the vulnerable parser under a different name.
+**How to apply:** Retain the narrow own-data-property patch and attribution for deepmerge until upstream has a verified fix. Legacy matcher and traversal adapters must delegate parsing and filesystem traversal to patched upstream code; verify callable defaults and real sync/callback consumers, not just direct matching. Never vendor the vulnerable implementation under a different name.
+
+Use a narrow compatibility adapter when the maintained spreadsheet library
+still requires legacy glob calls and the glob advisory has no legacy-line fix.
+
+**Why:** Upgrading glob directly removes its callable callback API. Downgrading
+the spreadsheet library is not a safe substitute for fixing traversal.
+
+**How to apply:** Keep matching and ignore semantics upstream, test the advisory
+with literal brace-containing roots, and exercise actual archive utilities and
+Excel import/export. Do not claim old event-emitter support without implementing
+and testing it.
