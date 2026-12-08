@@ -1,5 +1,8 @@
-import { AlertTriangle, CalendarDays, Check, Download, FileDown, MapPin, Printer, Search, ShieldAlert, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { AlertTriangle, CalendarDays, Check, Download, FileDown, LocateFixed, MapPin, Printer, Search, ShieldAlert, X } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import type { SitePoint } from "./admin/AttendanceSiteMap";
+
+const AttendanceSiteMap = lazy(() => import("./admin/AttendanceSiteMap"));
 
 import i18n, { intlLocale, translate } from "../i18n";
 import { analyticsFailure, trackEvent } from "../lib/analytics";
@@ -192,6 +195,51 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
   const [summary, setSummary] = useState<SummaryRow[]>([]);
   const [violations, setViolations] = useState<Violation[]>([]);
   const [attendancePolicy, setAttendancePolicy] = useState<AttendancePolicy | null>(null);
+  const [policyChoosingMap, setPolicyChoosingMap] = useState(false);
+  const [policyLocating, setPolicyLocating] = useState(false);
+  const policyGeoRequest = useRef(0);
+  useEffect(() => () => { policyGeoRequest.current++; }, []);
+
+  const setPolicyLocation = (point: SitePoint) => {
+    setAttendancePolicy((current) => current ? {
+      ...current,
+      geofenceEnabled: true,
+      centerLat: Number(point.latitude.toFixed(6)),
+      centerLng: Number(point.longitude.toFixed(6)),
+    } : null);
+    setPolicyChoosingMap(false);
+    setError("");
+  };
+
+  const usePolicyCurrentLocation = () => {
+    if (!attendancePolicy || policyLocating) return;
+    if (!navigator.geolocation) {
+      setError(auditTranslate("المتصفح لا يدعم تحديد موقع الجهاز. اختر موقع المصنع من الخريطة.", "This browser does not provide device location. Choose the site on the map."));
+      setPolicyChoosingMap(true);
+      return;
+    }
+    setPolicyLocating(true); setError("");
+    const request = ++policyGeoRequest.current;
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        if (policyGeoRequest.current !== request) return;
+        setPolicyLocation(coords);
+        setPolicyLocating(false);
+      },
+      (failure) => {
+        if (policyGeoRequest.current !== request) return;
+        const inEmbeddedFrame = (() => { try { return window.self !== window.top; } catch { return true; } })();
+        setError(failure.code === 1
+          ? (inEmbeddedFrame
+            ? auditTranslate("نافذة المعاينة تمنع الوصول إلى موقع الجهاز. افتح التطبيق في تبويب مستقل لاستخدام موقعك الحالي، أو اختر الموقع من الخريطة أدناه.", "The embedded preview blocks device location. Open the app in a separate tab to use your current location, or choose the site on the map below.")
+            : auditTranslate("لم يسمح المتصفح بالوصول إلى موقع الجهاز. اختر الموقع من الخريطة.", "Location permission was denied. Choose the site on the map."))
+          : auditTranslate("تعذّر تحديد موقعك الحالي. اختر الموقع من الخريطة.", "Could not determine your location. Choose the site on the map."));
+        setPolicyChoosingMap(true);
+        setPolicyLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+    );
+  };
   const [policyLoading, setPolicyLoading] = useState(false);
   const [policySaving, setPolicySaving] = useState(false);
   const [policyLoadError, setPolicyLoadError] = useState("");
@@ -622,10 +670,45 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
                 <label><span>{auditTranslate("أقصى مدة للجلسة (دقيقة)", "Maximum session (minutes)")}</span><input required type="number" min={1} max={1440} step={1} value={attendancePolicy.maxSessionMinutes} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, maxSessionMinutes: Number(event.target.value) })} /></label>
                 <label><span>{auditTranslate("نافذة العمل الأساسي (دقيقة)", "Basic work window (minutes)")}</span><input required type="number" min={1} max={1439} step={1} value={attendancePolicy.basicWindowMinutes} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, basicWindowMinutes: Number(event.target.value) })} /></label>
                 <label><span>{auditTranslate("الاستراحة الأساسية (دقيقة)", "Basic break (minutes)")}</span><input required type="number" min={0} max={1438} step={1} value={attendancePolicy.basicBreakMinutes} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, basicBreakMinutes: Number(event.target.value) })} /></label>
-                <label className="hr-policy-toggle"><input type="checkbox" checked={attendancePolicy.geofenceEnabled} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, geofenceEnabled: event.target.checked })} /><span>{auditTranslate("اشتراط الموقع الجغرافي", "Require geofenced location")}</span></label>
-                <label><span>{auditTranslate("خط العرض", "Latitude")}</span><input type="number" step="any" min={-90} max={90} value={attendancePolicy.centerLat ?? ""} required={attendancePolicy.geofenceEnabled} disabled={!attendancePolicy.geofenceEnabled} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, centerLat: event.target.value === "" ? null : Number(event.target.value) })} /></label>
-                <label><span>{auditTranslate("خط الطول", "Longitude")}</span><input type="number" step="any" min={-180} max={180} value={attendancePolicy.centerLng ?? ""} required={attendancePolicy.geofenceEnabled} disabled={!attendancePolicy.geofenceEnabled} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, centerLng: event.target.value === "" ? null : Number(event.target.value) })} /></label>
+                <label className="hr-policy-toggle"><input type="checkbox" checked={attendancePolicy.geofenceEnabled} onChange={(event) => { setPolicyChoosingMap(false); setAttendancePolicy({ ...attendancePolicy, geofenceEnabled: event.target.checked }); }} /><span>{auditTranslate("اشتراط الموقع الجغرافي", "Require geofenced location")}</span></label>
                 <label><span>{auditTranslate("نصف القطر (متر)", "Radius (meters)")}</span><input type="number" min={1} step={1} value={attendancePolicy.radiusMeters ?? ""} required={attendancePolicy.geofenceEnabled} disabled={!attendancePolicy.geofenceEnabled} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, radiusMeters: event.target.value === "" ? null : Number(event.target.value) })} /></label>
+                <div className="hr-site-picker">
+                  <div className="hr-site-summary">
+                    <MapPin size={16} aria-hidden="true" />
+                    <div>
+                      <strong>{attendancePolicy.geofenceEnabled
+                        ? (attendancePolicy.centerLat !== null && attendancePolicy.centerLng !== null
+                          ? auditTranslate("الموقع المعتمد", "Approved site location")
+                          : auditTranslate("لم يتم تحديد موقع بعد", "No site selected yet"))
+                        : auditTranslate("التحقق من الموقع الجغرافي معطّل", "Geofence check disabled")}</strong>
+                      {attendancePolicy.centerLat !== null && attendancePolicy.centerLng !== null ? (
+                        <span dir="ltr">{Number(attendancePolicy.centerLat).toFixed(6)}, {Number(attendancePolicy.centerLng).toFixed(6)}</span>
+                      ) : (
+                        <small>{auditTranslate("اختر الموقع من الخريطة أو استخدم موقعك الحالي.", "Pick a point on the map or use your current location.")}</small>
+                      )}
+                    </div>
+                  </div>
+                  <div className="hr-site-actions">
+                    <button className="hr-location" type="button" disabled={policyChoosingMap || policyLocating || policySaving} onClick={usePolicyCurrentLocation}>
+                      <LocateFixed size={16} />{policyLocating ? auditTranslate("جارٍ تحديد الموقع…", "Finding location…") : auditTranslate("استخدام موقعي", "Use my location")}
+                    </button>
+                    <button className="hr-location" type="button" disabled={policyChoosingMap || policyLocating || policySaving} onClick={() => { setError(""); setPolicyChoosingMap(true); }}>
+                      <MapPin size={16} />{auditTranslate("اختيار من الخريطة", "Choose on map")}
+                    </button>
+                  </div>
+                </div>
+                {policyChoosingMap && <Suspense fallback={<p className="hr-site-picker" role="status">{auditTranslate("جارٍ تحميل الخريطة…", "Loading map…")}</p>}>
+                  <div style={{ gridColumn: "1 / -1" }}>
+                    <AttendanceSiteMap
+                      initial={attendancePolicy.centerLat !== null && attendancePolicy.centerLng !== null
+                        ? { latitude: attendancePolicy.centerLat, longitude: attendancePolicy.centerLng }
+                        : undefined}
+                      english={i18n.language === "en"}
+                      onChoose={setPolicyLocation}
+                      onCancel={() => setPolicyChoosingMap(false)}
+                    />
+                  </div>
+                </Suspense>}
               </div>
               {!attendancePolicy.configured && <p className="hr-policy-setup-note" role="note">{auditTranslate(
                 "لا يُسمح ببصمات الموظفين قبل استكمال إعداد الموقع المعتمد. أدخل مركز الموقع ونطاقه ثم احفظ الإعداد.",
