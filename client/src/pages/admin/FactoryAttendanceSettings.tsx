@@ -1,11 +1,22 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { LocateFixed } from "lucide-react";
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
+import { LocateFixed, MapPin } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../lib/app-api";
+import type { SitePoint } from "./AttendanceSiteMap";
+
+const AttendanceSiteMap = lazy(() => import("./AttendanceSiteMap"));
+type LocationTarget = number | "new";
 
 type Site = { name: string; latitude: string; longitude: string; radiusMeters: string };
 type Settings = { scheduledAttendance: boolean; sites: Site[] };
 const blankSite = (): Site => ({ name: "", latitude: "", longitude: "", radiusMeters: "300" });
+
+function sitePoint(site?: Site): SitePoint | undefined {
+  if (!site?.latitude.trim() || !site.longitude.trim()) return;
+  const latitude = Number(site.latitude), longitude = Number(site.longitude);
+  if (Number.isFinite(latitude) && Math.abs(latitude) <= 90 && Number.isFinite(longitude) && Math.abs(longitude) <= 180)
+    return { latitude, longitude };
+}
 
 export default function FactoryAttendanceSettings({ refreshToken }: { refreshToken: number }) {
   const { i18n } = useTranslation();
@@ -14,13 +25,15 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [locating, setLocating] = useState<number | "new" | null>(null);
+  const [locating, setLocating] = useState<LocationTarget | null>(null);
+  const [mapTarget, setMapTarget] = useState<LocationTarget | null>(null);
   const [locationStatus, setLocationStatus] = useState("");
   const locationRequest = useRef(0);
 
   useEffect(() => {
     let active = true;
     setLocating(null);
+    setMapTarget(null);
     setLocationStatus("");
     api("/factory-attendance").then(value => {
       if (!active) return;
@@ -32,40 +45,55 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
     return () => { active = false; locationRequest.current++; };
   }, [refreshToken]);
 
-  function useCurrentLocation(target: number | "new") {
+  function usePoint(target: LocationTarget, point: SitePoint) {
+    const coordinates = { latitude: point.latitude.toFixed(6), longitude: point.longitude.toFixed(6) };
+    const defaultName = label("موقع جديد", "New site");
+    setSettings(current => {
+      if (!current) return current;
+      const sites = target === "new"
+        ? [...current.sites, { ...blankSite(), name: defaultName, ...coordinates }]
+        : current.sites.map((site, index) => index === target ? { ...site, ...coordinates } : site);
+      return { ...current, sites };
+    });
+    setSaved(false);
+    setError("");
+    setMapTarget(null);
+    setLocationStatus(label("تم تحديد الموقع. اضغط حفظ إعدادات الحضور لاعتماده.", "Site selected. Save attendance settings to apply it."));
+  }
+
+  function openMap(target: LocationTarget) {
+    setError("");
+    setLocationStatus("");
+    setMapTarget(target);
+  }
+
+  function useCurrentLocation(target: LocationTarget) {
     if (locating !== null || saving) return;
     setError(""); setLocationStatus(""); setSaved(false);
     if (!navigator.geolocation) {
-      setError(label("المتصفح لا يتيح تحديد الموقع. افتح الصفحة في متصفح يدعم الموقع.", "Open this page in a browser that supports location access."));
+      setMapTarget(target);
+      setError(label("المتصفح لا يتيح موقع الجهاز. اختر موقع المصنع من الخريطة.", "This browser does not provide device location. Choose the factory on the map."));
       return;
     }
     const request = ++locationRequest.current;
-    const defaultName = label("موقع جديد", "New site");
     setLocating(target);
     navigator.geolocation.getCurrentPosition(({ coords }) => {
       if (request !== locationRequest.current) return;
-      const coordinates = { latitude: String(coords.latitude), longitude: String(coords.longitude) };
-      setSettings(current => {
-        if (!current) return current;
-        const sites = target === "new"
-          ? [...current.sites, { ...blankSite(), name: defaultName, ...coordinates }]
-          : current.sites.map((site, index) => index === target ? { ...site, ...coordinates } : site);
-        return { ...current, sites };
-      });
       setLocating(null);
-      setLocationStatus(label("تم تحديد موقعك. اضغط حفظ إعدادات الحضور لاعتماده.", "Location found. Save attendance settings to apply it."));
+      usePoint(target, coords);
     }, failure => {
       if (request !== locationRequest.current) return;
       setLocating(null);
+      setMapTarget(target);
       setError(failure.code === 1
-        ? label("اسمح للمتصفح بالوصول إلى الموقع ثم اضغط استخدام موقعي الحالي مجددًا.", "Allow location access in your browser and try again.")
-        : label("تعذّر تحديد موقعك. فعّل خدمة الموقع في جهازك ثم حاول مجددًا.", "Could not find your location. Turn on location services and try again."));
+        ? label("لم يسمح المتصفح بالوصول إلى موقع الجهاز. اختر موقع المصنع على الخريطة.", "Location permission was denied. Choose the factory on the map.")
+        : label("تعذّر تحديد موقع الجهاز. اختر موقع المصنع على الخريطة.", "Could not find your device. Choose the factory on the map."));
     }, { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 });
   }
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!settings || locating !== null) return;
+    if (!settings || locating !== null || mapTarget !== null) return;
     setSaving(true); setError(""); setSaved(false); setLocationStatus("");
     try {
       await api("/factory-attendance", { method: "PUT", body: JSON.stringify({
@@ -89,12 +117,25 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
       <p className="wide">{label("الوردية النهارية 07:00–15:00 والليلية 19:00–03:00. الدقة المطلوبة 300 متر أو أفضل.",
         "Day shift 07:00–15:00 and night shift 19:00–03:00. Required location accuracy is 300 meters or better.")}</p>
       <div className="wide">
-        <button type="button" className="btn btn-primary" disabled={saving || locating !== null || settings.sites.length >= 30}
+        <button type="button" className="btn btn-primary" disabled={saving || locating !== null || mapTarget !== null || settings.sites.length >= 30}
           onClick={() => useCurrentLocation("new")}>
           <LocateFixed size={16} aria-hidden="true" />{" "}{locating === "new"
             ? label("جارٍ تحديد الموقع…", "Finding location…") : label("إضافة موقعي الحالي", "Add my current location")}
+        </button>{" "}
+        <button type="button" className="btn" disabled={saving || locating !== null || mapTarget !== null || settings.sites.length >= 30}
+          onClick={() => openMap("new")}>
+          <MapPin size={16} aria-hidden="true" />{" "}{label("إضافة من الخريطة", "Add from map")}
         </button>
       </div>
+      {mapTarget !== null && <Suspense fallback={<p className="wide" role="status">{label("جارٍ تحميل الخريطة…", "Loading map…")}</p>}>
+        <AttendanceSiteMap
+          initial={typeof mapTarget === "number" ? sitePoint(settings.sites[mapTarget]) : undefined}
+          center={settings.sites.map(sitePoint).find(Boolean)}
+          english={i18n.language.startsWith("en")}
+          onChoose={point => usePoint(mapTarget, point)}
+          onCancel={() => setMapTarget(null)}
+        />
+      </Suspense>}
       {locationStatus && <p role="status" className="wide">{locationStatus}</p>}
       {settings.sites.map((site, index) => {
         const update = (key: keyof Site, value: string) => setSettings({ ...settings,
@@ -110,19 +151,22 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
           <label className="field">{label("نصف القطر بالمتر", "Radius in meters")}<input required type="number" step={1} min={20} max={5000}
             value={site.radiusMeters} onChange={event => update("radiusMeters", event.target.value)} /></label>
           <div className="wide">
-            <button type="button" className="btn" disabled={saving || locating !== null}
+            <button type="button" className="btn" disabled={saving || locating !== null || mapTarget !== null}
               onClick={() => useCurrentLocation(index)}>
               <LocateFixed size={16} aria-hidden="true" />{" "}{locating === index
                 ? label("جارٍ تحديد الموقع…", "Finding location…") : label("استخدام موقعي الحالي", "Use my current location")}
             </button>{" "}
-            <button type="button" className="btn" disabled={saving || locating !== null} onClick={() => setSettings({ ...settings,
+            <button type="button" className="btn" disabled={saving || locating !== null || mapTarget !== null}
+              onClick={() => openMap(index)}><MapPin size={16} aria-hidden="true" />{" "}
+              {label("تحديد على الخريطة", "Choose on map")}</button>{" "}
+            <button type="button" className="btn" disabled={saving || locating !== null || mapTarget !== null} onClick={() => setSettings({ ...settings,
             sites: settings.sites.filter((_, position) => position !== index) })}>{label("إزالة موقع", "Remove site")}</button></div>
         </fieldset>;
       })}
       <div className="wide">
-        <button type="button" className="btn" disabled={saving || locating !== null || settings.sites.length >= 30}
+        <button type="button" className="btn" disabled={saving || locating !== null || mapTarget !== null || settings.sites.length >= 30}
           onClick={() => setSettings({ ...settings, sites: [...settings.sites, blankSite()] })}>{label("إضافة موقع", "Add site")}</button>{" "}
-        <button type="submit" className="btn btn-primary" disabled={saving || locating !== null || settings.scheduledAttendance && !settings.sites.length}>
+        <button type="submit" className="btn btn-primary" disabled={saving || locating !== null || mapTarget !== null || settings.scheduledAttendance && !settings.sites.length}>
           {label("حفظ إعدادات الحضور", "Save attendance settings")}</button>
       </div>
       {saved && <p role="status" className="wide">{label("تم حفظ إعدادات الحضور", "Attendance settings saved")}</p>}
