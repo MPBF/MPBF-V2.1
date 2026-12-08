@@ -13,6 +13,8 @@ export type AttendancePolicy = {
 
 };
 
+export const ATTENDANCE_LOCATION_MAX_ACCURACY = 300;
+
 export const LEGACY_ATTENDANCE_MAX_MINUTES = 24 * 60;
 
 export const DEFAULT_ATTENDANCE_POLICY: Readonly<AttendancePolicy> = Object.freeze({

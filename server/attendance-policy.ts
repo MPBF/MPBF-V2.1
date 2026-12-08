@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { shift_definitions, system_settings } from "../shared/schema";
-import { DEFAULT_ATTENDANCE_POLICY, validAttendancePolicy } from "../shared/attendance-calculation";
+import { ATTENDANCE_LOCATION_MAX_ACCURACY, DEFAULT_ATTENDANCE_POLICY, validAttendancePolicy } from "../shared/attendance-calculation";
 import { db } from "./db";
 import { distanceMeters } from "./shift-geofence";
 import { isCalendarDate } from "./self-service-inputs";
@@ -75,7 +75,7 @@ export function enforceAttendanceLocation(
   if (policy.scheduledAttendance || shiftLocation) {
     const sites = shiftLocation ? [shiftLocation] : policy.sites?.length ? policy.sites : policy.centerLat !== null && policy.centerLng !== null
       ? [{ latitude: policy.centerLat, longitude: policy.centerLng, radiusMeters: policy.radiusMeters }] : [];
-    if (input.accuracy > 300)
+    if (input.accuracy > ATTENDANCE_LOCATION_MAX_ACCURACY)
       throw Object.assign(new Error("دقة الموقع المطلوبة 300 متر أو أفضل"), { status: 403, code: "LOW_LOCATION_ACCURACY" });
     if (!sites.some(site => distanceMeters(input.latitude, input.longitude, site.latitude, site.longitude) <= site.radiusMeters))
       throw Object.assign(new Error(shiftLocation ? "موقعك خارج النطاق المحدد لهذه الوردية" : "موقعك خارج مواقع الحضور المعتمدة"), { status: 403, code: "OUTSIDE_GEOFENCE" });

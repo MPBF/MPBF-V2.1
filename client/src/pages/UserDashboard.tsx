@@ -1,6 +1,7 @@
 import { AlertCircle, ArrowDownLeft, ArrowUpLeft, Check, Clock3, Coffee, FilePlus2, Fingerprint, LogIn, LogOut, MessageCircle, Navigation, Play, Send, ShieldAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
+import { ATTENDANCE_LOCATION_MAX_ACCURACY } from "@shared/attendance-calculation";
 import PageHero from "../components/PageHero";
 import i18n, { intlLocale, translate, translateError } from "../i18n";
 import { NetworkRequestError, resilientFetch } from "../lib/resilient-fetch";
@@ -107,26 +108,57 @@ const leaveRangeLabel = (start?: string | null, end?: string | null) => {
   return "";
 };
 
-function locate(): Promise<{ latitude: number; longitude: number; accuracy: number }> {
-  return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
-      reject(new Error(translate("المتصفح لا يدعم تحديد الموقع. لا يمكن تسجيل الحضور من هذا الجهاز.")));
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => resolve({
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        accuracy: Number.isFinite(coords.accuracy) && coords.accuracy >= 0 ? coords.accuracy : 0,
-      }),
+async function locate(accuracyLimit?: number) {
+  const geolocation = navigator.geolocation;
+  if (!geolocation) throw new Error(translate("المتصفح لا يدعم تحديد الموقع. لا يمكن تسجيل الحضور من هذا الجهاز."));
+  const options = { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 };
+  const first = await new Promise<GeolocationCoordinates>((resolve, reject) => {
+    geolocation.getCurrentPosition(
+      ({ coords }) => resolve(coords),
       (error) => reject(new Error(error.code === error.PERMISSION_DENIED
         ? translate("يجب السماح بالوصول إلى الموقع لتسجيل هذا الإجراء.")
         : error.code === error.TIMEOUT
           ? translate("تعذر تحديد الموقع في الوقت المحدد. حاول مرة أخرى في مكان مفتوح.")
           : translate("تعذر تحديد الموقع. تحقق من إعدادات الموقع ثم أعد المحاولة."))),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+      options,
     );
   });
+  const validAccuracy = (value: number) => Number.isFinite(value) && value >= 0;
+  let best = first;
+  if (accuracyLimit !== undefined && (!validAccuracy(first.accuracy) || first.accuracy > accuracyLimit)
+      && typeof geolocation.watchPosition === "function") {
+    best = await new Promise<GeolocationCoordinates>(resolve => {
+      let watchId: number | undefined;
+      let settled = false;
+      let current = first;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        if (watchId !== undefined) geolocation.clearWatch(watchId);
+        resolve(current);
+      };
+      const timer = window.setTimeout(finish, 10_000);
+      watchId = geolocation.watchPosition(({ coords }) => {
+        if (!validAccuracy(coords.accuracy)) return;
+        if (!validAccuracy(current.accuracy) || coords.accuracy < current.accuracy) current = coords;
+        if (coords.accuracy <= accuracyLimit) finish();
+      }, finish, options);
+      if (settled) geolocation.clearWatch(watchId);
+    });
+  }
+  if (!validAccuracy(best.accuracy)) {
+    throw new Error(localized("المتصفح لم يرسل دقة الموقع. حاول من جهاز يدعم تحديد الموقع.",
+      "The browser did not provide location accuracy. Try a device with location services."));
+  }
+  if (accuracyLimit !== undefined && best.accuracy > accuracyLimit) {
+    const measured = new Intl.NumberFormat(intlLocale()).format(Math.ceil(best.accuracy));
+    throw new ApiError(localized(
+      "دقة قراءة جهازك " + measured + " متر. جرّب قرب نافذة أو من هاتف داخل الموقع المعتمد ثم أعد المحاولة.",
+      "Your device reported " + measured + " m accuracy. Try near a window or use a phone at the approved site, then retry.",
+    ), 403, "LOW_LOCATION_ACCURACY");
+  }
+  return { latitude: best.latitude, longitude: best.longitude, accuracy: best.accuracy };
 }
 
 export default function UserDashboard({ user }: { user: DashboardUser }) {
@@ -233,14 +265,15 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
   const registerAttendance = async (action: AttendanceAction) => {
     setBusy(action); setError(""); setErrorTitle(""); setNotice("");
     try {
-      const location = await locate();
+      const location = await locate(attendance?.policy?.scheduledAttendance ? ATTENDANCE_LOCATION_MAX_ACCURACY : undefined);
       await post("/attendance", { action, ...location });
       setNotice(translate("تم {{action}} بنجاح بعد التحقق من الموقع.", { action: translate(actionNames[action]) }));
       await load(true);
     } catch (cause) {
       const apiError = cause as ApiError;
       setError(apiError.message);
-      if (apiError.code === "OUTSIDE_GEOFENCE") setErrorTitle(translate("تعذر تسجيل الحضور من هذا الموقع"));
+      if (apiError.code === "LOW_LOCATION_ACCURACY") setErrorTitle(localized("دقة الموقع المطلوبة 300 متر أو أفضل", "Location accuracy of 300 m or better is required"));
+      else if (apiError.code === "OUTSIDE_GEOFENCE") setErrorTitle(translate("تعذر تسجيل الحضور من هذا الموقع"));
       else if (apiError.code === "INVALID_GEOFENCE") setErrorTitle(localized("إعداد الموقع المعتمد غير مكتمل", "Approved site configuration is incomplete"));
     } finally {
       setBusy("");
