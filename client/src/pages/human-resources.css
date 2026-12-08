@@ -6,6 +6,13 @@
 .hr-shift-top strong { overflow-wrap:anywhere; }
 .hr-search input { min-width:0; }
 .hr-modal .hr-alert { grid-column:1/-1; }
+.hr-site-picker { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:12px 14px; border:1px solid var(--hr-line); border-radius:7px; background:var(--theme-human-resources-hr-bulk-surface); }
+.hr-site-summary { display:flex; align-items:center; gap:10px; color:var(--hr-deep); min-width:0; }
+.hr-site-summary > div { display:grid; gap:2px; min-width:0; }
+.hr-site-summary strong { font-size:12px; }
+.hr-site-summary span, .hr-site-summary small { font-size:11px; color:var(--theme-human-resources-hr-table-wrap-td-small-text); }
+.hr-site-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.hr-site-actions .hr-location { padding:0 14px; border-radius:6px; }
 .hr-page :is(button,input,select,textarea):focus-visible {
   outline:3px solid var(--teal); outline-offset:2px;
 }
