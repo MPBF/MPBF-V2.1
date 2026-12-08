@@ -435,13 +435,13 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       [month, JSON.stringify([previous])]);
     const post = async (path: string, body: unknown) => {
       const response = await fetch(origin + "/" + month + path, { method: "POST",
-        headers: { "Content-Type": "application/json", "X-Permissions": "manage_payroll" }, body: JSON.stringify(body) });
+        headers: { "Content-Type": "application/json", "X-Permissions": "manage_payroll", "Accept-Language": "en" }, body: JSON.stringify(body) });
       return { status: response.status, data: await response.json() as any };
     };
     const preview = await post("/preview", { revision: 1, kind: "attendance", replaceManual: true });
     expect(preview.status).toBe(200);
     expect(preview.data.entries[0].attendancePolicyReview).toBe(true);
-    expect((await post("/commit", { previewId: preview.data.previewId })).status).toBe(200);
+    expect((await post("/commit", { previewId: preview.data.id })).status).toBe(200);
     const approval = await post("/approve", { revision: 2 });
     expect(approval.status).toBe(409);
     expect(approval.data.message).toMatch(/payroll policy approval/i);
