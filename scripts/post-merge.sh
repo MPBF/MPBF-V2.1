@@ -18,6 +18,7 @@ fi
 npm run check
 npm run build
 
-# Apply only this reviewed, additive development migration. Never run a broad
+# Apply only these reviewed, additive development migrations. Never run a broad
 # schema push or production migration here.
 npx tsx scripts/apply-payroll-approval-migration.ts
+npx tsx scripts/apply-daily-attendance-migration.ts

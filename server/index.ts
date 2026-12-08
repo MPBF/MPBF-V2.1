@@ -4,6 +4,7 @@ import connectPgSimple from "connect-pg-simple";
 import express from "express";
 import session from "express-session";
 
+import { startAttendanceSessionExpiry } from "./attendance-session-expiry";
 import { enforcePasswordChange, populateUser } from "./auth";
 import { pool, sessionPool } from "./db";
 import api from "./routes";
@@ -72,6 +73,8 @@ async function start() {
   const server = http.createServer(app);
   if (!isProduction) await setupVite(app, server);
   else serveStatic(app);
+  const stopAttendanceExpiry = startAttendanceSessionExpiry();
+  server.once("close", stopAttendanceExpiry);
   server.listen(port, "0.0.0.0", () => {
     console.log(`Minimal ERP server listening on 0.0.0.0:${port}`);
   });

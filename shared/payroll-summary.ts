@@ -19,7 +19,8 @@ export function calculateMonthlySummary(entry: PayrollEntry): PayrollTotals | nu
   const round = (numerator: bigint, denominator: bigint) => (numerator + denominator / 2n) / denominator;
   const basic = cents(entry.salary);
   const gross = basic + cents(entry.food) + cents(entry.other ?? "0");
-  const overtime = round(basic * BigInt(Math.round(summary.overtimeHours * 100)) * 3n, 48000n);
+  const overtime = round(basic * BigInt(Math.round(summary.overtimeHours * 100)) *
+    BigInt(entry.overtimeRatePercent ?? 150), 2_400_000n);
   const deduction = round(gross * BigInt(Math.round(summary.absenceDays * 100)), 3000n);
   return {
     overtimeMinutes: summary.overtimeHours * 60, deductionMinutes: summary.absenceDays * 480,

@@ -65,6 +65,7 @@ import hr from "./hr";
 import payroll from "./payroll";
 import salaries from "./salaries";
 import selfService from "./self-service";
+import factoryAttendance from "./factory-attendance";
 import factoryProduction from "./production/routes";
 import dataTransfer from "./data-transfer/routes";
 import databaseBackups from "./database-backups/routes";
@@ -642,6 +643,7 @@ function userId(raw: string) {
 router.get("/health", (_req, res) => res.json({ status: "ok" }));
 router.use("/me/role-preview", rolePreviewRouter);
 router.use("/self", selfService);
+router.use("/factory-attendance", factoryAttendance);
 router.use("/hr/salaries", salaries);
 router.use("/hr/payroll", payroll);
 router.use("/hr", hr);

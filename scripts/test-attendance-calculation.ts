@@ -55,3 +55,21 @@ assert.equal(calculateAttendanceSession([...open, ...open], now).state, "invalid
 assert.throws(() => sessionEntitlement(900.1, 60, false));
 assert.throws(() => sessionEntitlement(60, 61, false));
 console.log("Attendance calculation examples, Friday, overnight, boundaries and incomplete-session checks passed.");
+
+const newRule = { ...DEFAULT_ATTENDANCE_POLICY, creditRule: "eight_hours" as const,
+  creditStartAt: "2026-12-07T07:00:00+03:00" };
+for (const [clockIn, breakHours, expectedOvertime] of [
+  ["06:00", undefined, 240],
+  ["07:00", ["11:00", "12:30"], 210],
+  ["08:00", ["11:00", "12:00"], 180],
+  ["07:00", ["16:00", "17:00"], 180],
+] as const) {
+  const start = `2026-12-07T${clockIn}:00+03:00`;
+  const end = "2026-12-07T19:00:00+03:00";
+  const pair: [string, string] | undefined = breakHours && [
+    `2026-12-07T${breakHours[0]}:00+03:00`, `2026-12-07T${breakHours[1]}:00+03:00`,
+  ];
+  const result = calculateAttendanceSession(timeline(start, end, pair), now, newRule);
+  assert.equal(result.basicMinutes, 480);
+  assert.equal(result.overtimeMinutes, expectedOvertime);
+}

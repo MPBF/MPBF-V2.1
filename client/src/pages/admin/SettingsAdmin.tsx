@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Building2, Check } from "lucide-react";
+import FactoryAttendanceSettings from "./FactoryAttendanceSettings";
 import { translate } from "../../i18n";
 import { api, list, type Row } from "../../lib/app-api";
 
@@ -264,6 +265,7 @@ export default function SettingsAdmin({ refreshToken = 0 }: { refreshToken?: num
           </div>
         </form>
       </section>
+      <FactoryAttendanceSettings refreshToken={refreshToken} />
     </div>
   );
 }

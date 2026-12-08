@@ -374,6 +374,15 @@ describe("three-column monthly payroll import", () => {
   });
 });
 
+test("draft overtime multiplier applies equally to daily and monthly input and defaults to the historical rate", () => {
+  const month = "2025-11";
+  const input: PayrollEntry = { userId: 1, salary: "2400.00", food: "0.00", overtimeRatePercent: 175,
+    days: [{ date: "2025-11-01", status: "worked", minutes: 540, source: "manual", note: "Synthetic work" }] };
+  expect(calculatePayroll(input, month).overtime).toBe("17.50");
+  expect(calculatePayroll({ ...input, monthlySummary: { overtimeHours: 1, absenceDays: 0 } }, month).overtime).toBe("17.50");
+  expect(calculatePayroll({ ...input, overtimeRatePercent: undefined }, month).overtime).toBe("15.00");
+});
+
 const describeDatabase = process.env.PAYROLL_TEST_DATABASE_URL ? describe : describe.skip;
 describeDatabase("real routes with disposable PostgreSQL", () => {
   let server: Server, origin: string;
@@ -427,6 +436,32 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     expect((await request("/preview", "POST", { revision: 0, kind: "manual", entries: [] }, "view_payroll")).status).toBe(403);
     expect((await request("/import-preview", "POST", {}, "view_payroll")).status).toBe(403);
     expect((await request("/commit", "POST", {}, "manage_hr")).status).toBe(403);
+  });
+  test("attendance imports can be saved as drafts and require policy approval", async () => {
+    const month = "2025-11";
+    const previous: PayrollEntry = { userId: 1, salary: "3000.00", food: "600.00", days: [] };
+    await pool.query("INSERT INTO payroll_months(month,revision,status,entries,updated_by) VALUES($1,1,'draft',$2,1)",
+      [month, JSON.stringify([previous])]);
+    const post = async (path: string, body: unknown) => {
+      const response = await fetch(origin + "/" + month + path, { method: "POST",
+        headers: { "Content-Type": "application/json", "X-Permissions": "manage_payroll", "Accept-Language": "en" }, body: JSON.stringify(body) });
+      return { status: response.status, data: await response.json() as any };
+    };
+    await pool.query("INSERT INTO system_settings VALUES ('overtime_factor','1.75') ON CONFLICT (setting_key) DO UPDATE SET setting_value='1.75'");
+    const preview = await post("/preview", { revision: 1, kind: "attendance", replaceManual: true });
+    expect(preview.status).toBe(200);
+    expect(preview.data.entries[0]).toMatchObject({ attendancePolicyReview: true, overtimeRatePercent: 175 });
+    await pool.query("UPDATE system_settings SET setting_value='1.50' WHERE setting_key='overtime_factor'");
+    const saved = await post("/commit", { previewId: preview.data.id });
+    expect(saved.status).toBe(200);
+    expect(saved.data.entries[0].overtimeRatePercent).toBe(175);
+    const changed = { ...saved.data.entries[0], overtimeRatePercent: 125 };
+    const manual = await post("/preview", { revision: 2, kind: "manual", entries: [changed] });
+    expect(manual.status).toBe(200);
+    expect(manual.data.entries[0].overtimeRatePercent).toBe(175);
+    const approval = await post("/approve", { revision: 2 });
+    expect(approval.status).toBe(409);
+    expect(approval.data.message).toMatch(/payroll policy approval/i);
   });
   test("a note-only preview preserves the financial calculation version and totals", async () => {
     const testMonth = "2024-10";

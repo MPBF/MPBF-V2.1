@@ -9,6 +9,7 @@ export type PayrollDay = {
   scheduled?: boolean;
   /** Server-derived session entitlement; absent on historical/manual inputs. */
   attendanceTotals?: {
+    creditRule?: "eight_hours";
     basicMinutes: number;
     overtimeMinutes: number;
     shortfallMinutes: number;
@@ -25,6 +26,9 @@ export type PayrollEntry = {
   calculationVersion?: 1 | 2;
   /** Explicit monthly input, independent of recorded daily attendance. */
   monthlySummary?: { overtimeHours: number; absenceDays: number };
+  attendancePolicyReview?: true;
+  /** Captured factory overtime multiplier in percent for attendance drafts. */
+  overtimeRatePercent?: 125 | 150 | 175 | 200;
   days: PayrollDay[];
 };
 export type PayrollTotals = {
