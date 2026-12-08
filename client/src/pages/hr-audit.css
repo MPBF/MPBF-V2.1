@@ -1,0 +1,734 @@
+.hr-audit-section {
+  min-width: 0;
+}
+
+.hr-table-wrap .hr-audit-table {
+  min-width: 1220px;
+}
+
+.hr-audit-table th,
+.hr-audit-table td {
+  vertical-align: top;
+}
+
+.hr-table-wrap .hr-audit-table :is(th, td):nth-child(2) {
+  width: 36px;
+  min-width: 36px;
+  padding-inline: 4px;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.hr-table-wrap .hr-audit-table :is(th, td):nth-child(3) {
+  width: 104px;
+  min-width: 104px;
+  padding-inline: 6px;
+}
+
+.hr-table-wrap .hr-audit-table td:nth-child(3) {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.hr-table-wrap .hr-audit-table td:nth-child(3) > .approved-leave {
+  display: flex;
+  width: max-content;
+  margin-inline: auto;
+}
+
+.hr-audit-selection-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  min-width: 0;
+}
+
+.hr-audit-selection-toolbar > * {
+  min-width: 0;
+}
+
+.hr-audit-selection-toolbar > div,
+.hr-audit-selection-toolbar > span {
+  flex: 1 1 auto;
+}
+
+.hr-audit-selection-toolbar button {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.hr-audit-table .hr-audit-select-cell {
+  width: 48px;
+  min-width: 48px;
+  padding-inline: 4px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.hr-audit-select-checkbox {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: #286d59;
+  cursor: pointer;
+}
+
+.hr-audit-select-label {
+  display: inline-flex;
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.hr-bulk-correction-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 10px 18px 0;
+  padding: 10px 11px;
+  border: 1px solid #d6a49b;
+  border-radius: 8px;
+  background: #fff3ef;
+  color: #743c32;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.hr-bulk-correction-warning > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.hr-bulk-correction-warning p {
+  margin: 0;
+}
+
+.hr-bulk-correction-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  margin: 12px 18px 0;
+  color: #46594f;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.hr-bulk-correction-confirm input[type="checkbox"] {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: #286d59;
+  cursor: pointer;
+}
+
+.hr-bulk-correction-confirm > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hr-bulk-correction-targets {
+  max-height: 120px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 10px 18px 0;
+  padding: 8px 10px;
+  border: 1px solid #e2ebe6;
+  border-radius: 8px;
+  background: #f7f9f6;
+  color: #46594f;
+  font-size: 0.82rem;
+}
+
+.hr-bulk-correction-targets ul {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding-inline-start: 18px;
+}
+
+.hr-bulk-correction-targets li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 3px 10px;
+}
+
+.hr-bulk-correction-targets time {
+  direction: ltr;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.hr-audit-table .hr-audit-minutes {
+  direction: ltr;
+  text-align: end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.hr-table-wrap .hr-audit-table .hr-audit-calendar-row > td {
+  padding-block: 7px;
+  background-color: #f7f8f6;
+  color: #46564f;
+}
+
+.hr-table-wrap .hr-audit-table .hr-audit-calendar-row:hover > td {
+  background-color: #f0f3f0;
+  color: #36483f;
+}
+
+.hr-audit-calendar-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 1px solid #9ab9bd;
+  border-radius: 999px;
+  background: #e9f3f4;
+  color: #285960;
+  font-size: 0.76rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.hr-audit-calendar-status.approved-leave {
+  border-color: #91b6bd;
+  background: #e5f1f3;
+  color: #245b63;
+}
+
+.hr-audit-calendar-status.no-events {
+  border-color: #d2d9d5;
+  background: #edf0ee;
+  color: #58655f;
+}
+
+.hr-audit-calendar-note {
+  margin: 8px 0 0;
+  color: #68776f;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.hr-audit-table .hr-employee-cell strong,
+.hr-audit-table .hr-employee-cell small {
+  display: block;
+}
+
+.hr-audit-times {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.hr-table-wrap .hr-audit-table tbody tr.hr-audit-overdue > td {
+  background-color: #fff0ed;
+  color: #702c27;
+}
+
+.hr-table-wrap .hr-audit-table tbody tr.hr-audit-overdue > td:first-child {
+  border-inline-start: 3px solid #a8443c;
+}
+
+.hr-table-wrap .hr-audit-table tbody tr.hr-audit-overdue:hover > td {
+  background-color: #ffe5e0;
+  color: #702c27;
+}
+
+.hr-audit-status {
+  min-height: 40px;
+  padding: 7px 12px;
+  border: 1px solid #9cbdb1;
+  border-radius: 999px;
+  background: #eff7f3;
+  color: #23604d;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 750;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.hr-audit-status.incomplete {
+  border-color: #c97970;
+  background: #fff0ed;
+  color: #7e302b;
+}
+
+.hr-audit-overdue .hr-audit-status.incomplete {
+  border-color: #b85b51;
+  background: #ffe7e2;
+  color: #7e302b;
+}
+
+.hr-audit-status:hover {
+  border-color: #286d59;
+  background: #e1f0e9;
+}
+
+.hr-audit-status.incomplete:hover {
+  border-color: #a8443c;
+  background: #ffe0da;
+  color: #702c27;
+}
+
+.hr-audit-overdue .hr-audit-status.incomplete:hover {
+  border-color: #923a34;
+  background: #ffd7cf;
+  color: #702c27;
+}
+
+.hr-audit-status:focus-visible,
+.hr-correction-time-field select:focus-visible {
+  outline: 2px solid #276b57;
+  outline-offset: 2px;
+}
+
+.hr-modal.hr-correction-modal {
+  width: min(380px, calc(100vw - 28px));
+  max-width: 100%;
+  box-sizing: border-box;
+  max-height: min(88dvh, 900px);
+  overflow: auto;
+}
+
+.hr-attendance-policy {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid #cbdcd2;
+  border-inline-start: 4px solid #286d59;
+  border-radius: 8px;
+  background: #f5f8f3;
+  color: #263d34;
+}
+
+.hr-attendance-policy-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.hr-policy-icon {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  place-items: center;
+  border-radius: 8px;
+  background: #e0eee7;
+  color: #24644f;
+}
+
+.hr-attendance-policy-head > div { min-width: 0; }
+.hr-attendance-policy-head > div > span { color: #507264; font-size: .68rem; font-weight: 800; letter-spacing: .08em; }
+.hr-attendance-policy-head h4 { margin: 2px 0 0; font-size: 1rem; }
+
+.hr-policy-state {
+  margin-inline-start: auto;
+  padding: 5px 9px;
+  border-radius: 999px;
+  font-size: .75rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.hr-policy-state.is-ready { background: #e0eee7; color: #235b48; }
+.hr-policy-state.is-pending { background: #fff0e7; color: #8b482c; }
+
+.hr-policy-intro {
+  margin: 12px 0 15px;
+  color: #53675d;
+  font-size: .83rem;
+  line-height: 1.6;
+}
+
+.hr-policy-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.hr-policy-fields > label {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  color: #4a6055;
+  font-size: .76rem;
+  font-weight: 750;
+}
+
+.hr-policy-fields input[type="number"] {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid #c8d8ce;
+  border-radius: 6px;
+  background: #fffefa;
+  color: #263d34;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.hr-policy-fields input:focus-visible {
+  outline: 2px solid #286d59;
+  outline-offset: 2px;
+}
+
+.hr-policy-fields input:disabled { opacity: .58; cursor: not-allowed; }
+
+.hr-policy-fields > .hr-policy-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 0 10px;
+  border: 1px solid #c8d8ce;
+  border-radius: 6px;
+  background: #fffefa;
+  cursor: pointer;
+}
+
+.hr-policy-toggle input {
+  width: 19px;
+  height: 19px;
+  margin: 0;
+  accent-color: #286d59;
+}
+
+.hr-policy-setup-note {
+  margin: 13px 0 0;
+  padding: 9px 11px;
+  border-inline-start: 3px solid #bd7453;
+  background: #fff2e9;
+  color: #743f29;
+  font-size: .8rem;
+  line-height: 1.5;
+}
+
+.hr-policy-form > footer { display: flex; justify-content: flex-end; margin-top: 14px; }
+.hr-policy-error { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; color: #7a352e; font-size: .82rem; }
+.hr-policy-error > span { flex: 1 1 230px; min-width: 0; overflow-wrap: anywhere; }
+.hr-policy-error button { min-height: 38px; padding: 5px 10px; border: 1px solid currentColor; border-radius: 5px; background: transparent; color: inherit; font: inherit; font-weight: 750; }
+.hr-policy-skeleton { min-height: 58px; padding: 16px; border-radius: 6px; background: linear-gradient(90deg, #e8eee9, #f2f5f0, #e8eee9); color: #53675d; font-size: .82rem; }
+
+.hr-attendance-exceptions {
+  min-width: 0;
+  padding: 17px 18px;
+  border: 1px solid #d5ddd3;
+  border-radius: 8px;
+  background: #fbfaf5;
+}
+
+.hr-attendance-exceptions > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.hr-attendance-exceptions > header > div > span { color: #806248; font-size: .68rem; font-weight: 800; letter-spacing: .07em; }
+.hr-attendance-exceptions h3 { margin: 3px 0 0; color: #2e4339; font-size: 1rem; }
+.hr-exception-month { padding: 5px 9px; border: 1px solid #d8ddd2; border-radius: 5px; color: #5d6b60; font-size: .76rem; font-variant-numeric: tabular-nums; }
+.hr-exception-explainer { margin: 10px 0 14px; color: #5f6b60; font-size: .8rem; line-height: 1.55; }
+
+.hr-exception-form {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(145px, .7fr) minmax(200px, 1.5fr) auto;
+  align-items: end;
+  gap: 10px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #e2e5dc;
+}
+
+.hr-exception-form > label { display: grid; gap: 5px; min-width: 0; color: #526257; font-size: .75rem; font-weight: 750; }
+.hr-exception-form input,
+.hr-exception-form select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 9px;
+  border: 1px solid #cbd5ca;
+  border-radius: 5px;
+  background: #fffefa;
+  color: #2e4339;
+  font: inherit;
+}
+.hr-exception-form :is(input, select):focus-visible { outline: 2px solid #286d59; outline-offset: 2px; }
+.hr-exception-form > button { min-height: 42px; white-space: nowrap; }
+
+.hr-exception-list { display: grid; }
+.hr-exception-empty { margin: 0; padding: 15px 4px 2px; color: #68736a; font-size: .8rem; text-align: center; }
+.hr-exception-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 12px;
+  padding: 12px 2px;
+  border-bottom: 1px solid #e6e8e0;
+}
+.hr-exception-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.hr-exception-row > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; min-width: 0; }
+.hr-exception-row strong { color: #34483d; font-size: .83rem; overflow-wrap: anywhere; }
+.hr-exception-row time { color: #64746a; font-size: .77rem; font-variant-numeric: tabular-nums; }
+.hr-exception-row p { grid-column: 1; display: grid; gap: 4px; margin: 0; color: #56665b; font-size: .8rem; line-height: 1.45; overflow-wrap: anywhere; }
+.hr-exception-row p small { color: #748076; font-size: .7rem; }
+.hr-exception-row > button { grid-column: 2; grid-row: 1 / span 2; min-height: 38px; padding: 5px 11px; border: 1px solid #b77a67; border-radius: 5px; background: #fff7f2; color: #793e32; font: inherit; font-size: .78rem; font-weight: 750; cursor: pointer; }
+.hr-exception-row > button:focus-visible { outline: 2px solid #8d4d3e; outline-offset: 2px; }
+.hr-exception-row > button:disabled { opacity: .55; cursor: wait; }
+
+.hr-correction-employee {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px 20px;
+  padding: 14px 18px;
+  border-block: 1px solid #e2ebe6;
+  background: #f5f8f4;
+}
+
+.hr-correction-employee > div {
+  display: grid;
+  gap: 3px;
+}
+
+.hr-correction-employee > div > span,
+.hr-correction-employee small {
+  color: #697a71;
+  font-size: 0.82rem;
+}
+
+.hr-correction-employee strong {
+  color: #233f36;
+}
+
+.hr-correction-employee small {
+  grid-column: 1 / -1;
+}
+
+.hr-correction-blocking {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  margin: 14px 18px 0;
+  padding: 13px 14px;
+  border: 1px solid #d6a49b;
+  border-radius: 9px;
+  background: #fff3ef;
+  color: #743c32;
+}
+
+.hr-correction-blocking > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.hr-correction-blocking p {
+  margin: 5px 0 9px;
+  line-height: 1.5;
+}
+
+.hr-correction-blocking ul {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding-inline-start: 18px;
+}
+
+.hr-correction-blocking li {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 0.85rem;
+}
+
+.hr-correction-blocking time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.hr-correction-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  gap: 15px 18px;
+  padding: 16px 18px;
+}
+
+.hr-correction-time-field {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding: 11px 12px 12px;
+  border: 1px solid #dce7e0;
+  border-radius: 9px;
+  background: #fbfcf9;
+}
+
+.hr-correction-time-field > span {
+  color: #56685f;
+  font-size: 0.87rem;
+  font-weight: 700;
+}
+
+.hr-correction-time-field.needs-correction {
+  border-color: #c97970;
+  background: #fff0ed;
+}
+
+.hr-correction-time-field.needs-correction > span {
+  color: #7e302b;
+}
+
+.hr-correction-time-field.is-complete {
+  border-color: #8db5a2;
+  background: #eff7f3;
+}
+
+.hr-correction-time-field.is-complete > span {
+  color: #23604d;
+}
+
+.hr-correction-time-field select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 46px;
+  padding: 9px 11px;
+  border: 1px solid #c9d7cf;
+  border-radius: 8px;
+  background: #fffefa;
+  color: #263b32;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.hr-correction-time-field select:focus-visible {
+  border-color: #32745c;
+}
+
+.hr-correction-time-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  direction: ltr;
+}
+
+.hr-correction-time-controls > label {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  color: #697a71;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-align: right;
+}
+
+.hr-correction-time-controls select {
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 5px;
+}
+
+.hr-correction-time-field select[aria-invalid="true"] {
+  border-color: #bb6759;
+  background-color: #fff7f4;
+}
+
+.hr-correction-pair-error {
+  margin: -7px 18px 13px;
+  color: #8a4035;
+  font-size: 0.86rem;
+  font-weight: 650;
+}
+
+.hr-correction-modal > footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 18px;
+  border-top: 1px solid #e2ebe6;
+  background: #fff;
+}
+
+@media (max-width: 640px) {
+  .hr-attendance-policy { padding: 14px; }
+  .hr-policy-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hr-attendance-policy-head { align-items: flex-start; }
+  .hr-policy-state { max-width: 40%; white-space: normal; text-align: center; }
+  .hr-attendance-exceptions { padding: 14px; }
+  .hr-exception-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hr-exception-reason { grid-column: 1 / -1; }
+  .hr-exception-form > button { grid-column: 1 / -1; }
+  .hr-audit-status {
+    min-height: 44px;
+  }
+
+  .hr-correction-employee {
+    gap: 10px 12px;
+    padding-inline: 14px;
+  }
+
+  .hr-correction-fields {
+    gap: 10px;
+    padding: 14px;
+  }
+
+  .hr-correction-time-field {
+    padding: 9px;
+  }
+
+  .hr-correction-time-field select {
+    min-height: 44px;
+  }
+
+  .hr-correction-blocking {
+    margin-inline: 14px;
+  }
+
+  .hr-bulk-correction-warning,
+  .hr-bulk-correction-confirm,
+  .hr-bulk-correction-targets {
+    margin-inline: 14px;
+  }
+
+  .hr-modal.hr-correction-modal {
+    width: min(380px, calc(100vw - 20px));
+    max-height: 92dvh;
+  }
+}
+
+@media (max-width: 390px) {
+  .hr-policy-fields { grid-template-columns: minmax(0, 1fr); }
+  .hr-attendance-policy-head { flex-wrap: wrap; }
+  .hr-policy-state { margin-inline-start: 49px; max-width: none; }
+  .hr-exception-form { grid-template-columns: minmax(0, 1fr); }
+  .hr-exception-reason,
+  .hr-exception-form > button { grid-column: auto; }
+  .hr-exception-row { grid-template-columns: minmax(0, 1fr); }
+  .hr-exception-row > button { grid-column: 1; grid-row: auto; justify-self: start; }
+}

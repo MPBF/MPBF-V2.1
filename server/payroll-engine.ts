@@ -24,6 +24,7 @@ const daySchema = z.object({
   note: z.string().trim().max(1000),
   scheduled: z.boolean().optional(),
   attendanceTotals: z.object({
+    creditRule: z.literal("eight_hours").optional(),
     basicMinutes: z.number().finite().min(0).max(1440),
     overtimeMinutes: z.number().finite().min(0).max(1440),
     shortfallMinutes: z.number().finite().min(0).max(1440),
@@ -41,6 +42,7 @@ export const entriesSchema = z.array(z.object({
   salary: money,
   food: money,
   other: money.optional(),
+  attendancePolicyReview: z.literal(true).optional(),
   calculationVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   monthlySummary: z.object({
     overtimeHours: monthlyNumber(744),

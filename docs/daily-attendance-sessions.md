@@ -1,6 +1,30 @@
 # Daily attendance sessions
 
-## Approved business policy
+## Factory shifts
+
+Apply migrations 0032, 0033 and 0034 in that order to an isolated development
+database before previewing. Migration 0034 adds optional break windows and
+inserts the two default shift definitions when absent.
+
+In Administration → Factory settings, add the approved attendance sites and
+enable shift-based attendance. Unassigned employees start with the day shift.
+Use HR → Shifts to assign the night shift or a custom shift. The day shift is
+07:00–15:00, with check-in 06:00–09:00, break 09:00–14:00 and checkout
+15:00–21:00. The night shift follows the same windows twelve hours later.
+
+Check-in before the official start is recorded. Credited hours begin at the
+official start or actual check-in, whichever is later. Up to 60 minutes of
+break can count toward the eight basic hours; excess break time does not
+count. Late break returns can be recorded so that the excess is measured.
+The configured weekly rest day credits net time as overtime. Sessions are
+allocated to the Riyadh date of check-in.
+
+New sessions freeze the rule used to calculate their time. Existing sessions
+keep their recorded accounting rules. Monthly payroll can import attendance
+as a reviewable draft. Draft previews use existing financial formulas and
+approval requires the factory's legal payroll policy to be confirmed.
+
+## Historical daily session policy
 
 - One employee session per Riyadh check-in date, with at most one break.
 - Workdays are Saturday–Thursday; Friday is weekly rest.
