@@ -1,6 +1,32 @@
 # Daily attendance sessions
 
-## Approved business policy
+## Factory shifts
+
+Apply migrations 0032, 0033 and 0034 in that order to an isolated development
+database before previewing. Migration 0034 adds optional break windows and
+inserts the two default shift definitions when absent.
+
+In Administration → Factory settings, add the approved attendance sites and
+enable shift-based attendance. Unassigned employees start with the day shift.
+Use HR → Shifts to assign the night shift or a custom shift. The day shift is
+07:00–15:00, with check-in 06:00–09:00, break 09:00–14:00 and checkout
+15:00–21:00. The night shift follows the same windows twelve hours later.
+
+Check-in before the official start is recorded. Credited hours begin at the
+official start or actual check-in, whichever is later. Up to 60 minutes of
+break can count toward the eight basic hours; excess break time does not
+count. Late break returns can be recorded so that the excess is measured.
+The configured weekly rest day credits net time as overtime. Sessions are
+allocated to the Riyadh date of check-in.
+
+New sessions freeze the rule used to calculate their time. Existing sessions
+keep their recorded accounting rules. Monthly payroll can import attendance
+as a reviewable draft. The configured factory overtime multiplier is captured
+with an attendance import for its draft estimate. Existing payroll amounts
+keep their stored rate. Approval requires the factory's legal payroll policy
+to be confirmed.
+
+## Historical daily session policy
 
 - One employee session per Riyadh check-in date, with at most one break.
 - Workdays are Saturday–Thursday; Friday is weekly rest.
@@ -45,34 +71,22 @@ of the migration for a new rollout. Reruns preserve the recorded date. Historica
 sessions use the shift recorded on the session. Payroll refresh keeps the older
 assignment rules and leaves uncertain or conflicting attendance pending.
 
-### Release checks
+### Release setup
 
-1. Rehearse migrations `0032` and `0033` in order on an isolated copy of the
-   previous schema. Confirm that the effective Riyadh date matches the agreed
-   rollout and that historical attendance and payroll snapshots are preserved.
-   Apply the reviewed SQL separately from application startup.
-2. Approve the central location policy before starting the release. Migration
-   `0032` copies the configuration only when all active shift definitions agree.
-   If the scope is ambiguous, prepare the approved `attendance_session_policy`
-   setting as part of the database rollout. Confirm the configuration in a staging
-   instance through the HR audit screen.
-3. Production startup checks the schema, indexes, effective date and location
-   policy before listening. It performs no migrations. Keep the previous
-   application version available until staging has verified check-in, checkout,
-   the audit report and a payroll preview.
-4. Revoke the exposed Meta app secret and WhatsApp token at the provider.
-   Configure the replacements using the documented secret and connector settings.
-   [Notification operations](notifications-operations.md).
+1. Apply SQL files 0032, 0033 and 0034 in order where they are missing. Existing
+   installations also need the payroll, approval, and salary register schema
+   from 0029–0031. Application startup does not apply changes to the database.
+2. In an isolated test environment, verify the attendance effective date and
+   the preservation of stored payroll. Factory settings control activation of
+   shift-based attendance. Add approved sites there, then enable the mode.
+3. Assign shifts and verify location, break, and checkout from an employee
+   account before importing attendance into a saved draft. Employee sessions
+   use the stored shift site when one is assigned, otherwise the factory sites.
 
 The development runner `npx tsx scripts/apply-daily-attendance-migration.ts`
-applies both migrations to the configured development database. The expiry worker
-runs every minute and reconciles on attendance interaction under the same
-per-user lock used for punches and corrections.
-
-Only confirmations for actual new attendance punches continue under the
-existing notification settings. Fixed-shift start/end reminders are not generated
-for the daily-session model. No notification feature or provider is activated by
-the migration.
+applies the three attendance SQL files to the configured development database.
+The expiry worker marks missing checkouts without inventing a timestamp or
+changing previously saved payroll.
 
 See `attached_assets/MOBILE_APP_API_CONTRACT.md` for compatibility fields and
 the cross-month active-session response.
@@ -83,8 +97,7 @@ the cross-month active-session response.
   Friday, overnight/year boundaries, maximum duration and missing checkout.
 - `bash scripts/test-daily-attendance.sh`: fresh disposable PostgreSQL,
   authenticated routes, geographic/inclusion guards, concurrency, expiry,
-  corrections, financial preservation, exemptions, cross-month actions, and
-  notification candidate eligibility without sending.
+  corrections, financial preservation, exemptions and cross-month actions.
 - `bash scripts/test-attendance-workbook.sh`: real Excel preview/commit and
   source-record protection in disposable PostgreSQL.
 - `bash scripts/test-payroll.sh`: monetary calculation, financial revisions,

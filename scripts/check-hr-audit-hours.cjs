@@ -65,9 +65,16 @@ const WebSocket=require("ws");
     for(const width of [390,768,1280])for(const en of [false,true]){
       await send("Emulation.setDeviceMetricsOverride",{width,height:1000,deviceScaleFactor:1,mobile:false});
       await send("Page.navigate",{url:`http://127.0.0.1:${server.address().port}/?${en?"en=1":""}`});
+      await wait("!!document.querySelector('input[type=date]') && !!document.querySelector('.hr-audit-table tbody tr')");
+      assert.equal(await evaluate("document.querySelectorAll('.hr-audit-table tbody tr').length"),1,"opens on one day");
+      await evaluate("document.querySelector('.hr-filters input[type=checkbox]').click()");
       await wait("!!document.querySelector('input[type=month]')");
       await evaluate("(()=>{const input=document.querySelector('input[type=month]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'2026-10');input.dispatchEvent(new Event('input',{bubbles:true}));})()");
       await wait("document.querySelectorAll('.hr-audit-table tbody tr').length===31");
+      if (process.env.ATTENDANCE_PREVIEW_IMAGE && width === 1280 && !en) {
+        const { data } = await send("Page.captureScreenshot", { format: "png" });
+        await fs.writeFile(process.env.ATTENDANCE_PREVIEW_IMAGE, Buffer.from(data, "base64"));
+      }
       const headers=await evaluate("[...document.querySelectorAll('.hr-audit-table th')].map(e=>e.textContent)");
       assert.deepEqual(headers.slice(-3),en?["Work hours","Overtime","Actions"]:["ساعات العمل","الإضافي","الإجراءات"]);
       assert.deepEqual(headers.slice(1,9),en?["Serial","Accounting date","Employee","Check-in","Break","Return","Check-out","Historical shift reference"]:["م","التاريخ المحاسبي","الموظف","الحضور","استراحة","عودة","مغادرة","مرجع الوردية التاريخي"]);
