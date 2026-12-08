@@ -48,11 +48,12 @@ function handle(
 
 const idParam = z.string().regex(/^[1-9]\d*$/, "المعرّف غير صالح")
   .transform(Number).refine(Number.isSafeInteger, "المعرّف غير صالح");
+const MAX_STORED_ACCURACY = 10000;
 const attendanceInput = z.object({
   action: z.enum(["check_in", "break_start", "break_end", "check_out"]),
   latitude: z.number().finite().min(-90).max(90),
   longitude: z.number().finite().min(-180).max(180),
-  accuracy: z.number().finite().min(0).max(10000),
+  accuracy: z.number().finite().min(0),
 }).strict();
 const messageInput = z.object({
   recipient_id: z.number().int().positive(),
@@ -256,6 +257,7 @@ router.get("/attendance", handle(async (req, res) => {
 
 router.post("/attendance", handle(async (req, res) => {
   const input = attendanceInput.parse(req.body);
+  const storedAccuracy = String(Math.min(Math.round(input.accuracy * 100) / 100, MAX_STORED_ACCURACY));
   const userId = req.user!.id;
   const policy = await readAttendancePolicy();
   enforceAttendanceLocation(policy, input);
@@ -302,7 +304,7 @@ router.post("/attendance", handle(async (req, res) => {
         occurred_at: created.check_in_at,
         latitude: String(input.latitude),
         longitude: String(input.longitude),
-        accuracy: String(input.accuracy),
+        accuracy: storedAccuracy,
       });
       return;
     }
@@ -359,7 +361,7 @@ router.post("/attendance", handle(async (req, res) => {
         occurred_at: closed.check_out_at!,
         latitude: String(input.latitude),
         longitude: String(input.longitude),
-        accuracy: String(input.accuracy),
+        accuracy: storedAccuracy,
       });
       return;
     }
@@ -371,7 +373,7 @@ router.post("/attendance", handle(async (req, res) => {
       occurred_at: now,
       latitude: String(input.latitude),
       longitude: String(input.longitude),
-      accuracy: String(input.accuracy),
+      accuracy: storedAccuracy,
     });
   });
   if (input.action === "check_in" || input.action === "check_out") {

@@ -114,7 +114,11 @@ function locate(): Promise<{ latitude: number; longitude: number; accuracy: numb
       return;
     }
     navigator.geolocation.getCurrentPosition(
-      ({ coords }) => resolve({ latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy }),
+      ({ coords }) => resolve({
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        accuracy: Number.isFinite(coords.accuracy) && coords.accuracy >= 0 ? coords.accuracy : 0,
+      }),
       (error) => reject(new Error(error.code === error.PERMISSION_DENIED
         ? translate("يجب السماح بالوصول إلى الموقع لتسجيل هذا الإجراء.")
         : error.code === error.TIMEOUT
