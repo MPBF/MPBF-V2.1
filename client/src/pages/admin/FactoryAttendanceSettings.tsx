@@ -85,8 +85,11 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
       if (request !== locationRequest.current) return;
       setLocating(null);
       setMapTarget(target);
+      const inEmbeddedFrame = (() => { try { return window.self !== window.top; } catch { return true; } })();
       setError(failure.code === 1
-        ? label("لم يسمح المتصفح بالوصول إلى موقع الجهاز. اختر موقع المصنع على الخريطة.", "Location permission was denied. Choose the factory on the map.")
+        ? (inEmbeddedFrame
+          ? label("نافذة المعاينة تمنع الوصول إلى موقع الجهاز. افتح التطبيق في تبويب مستقل لاستخدام موقعك الحالي، أو اختر موقع المصنع من الخريطة أدناه.", "The embedded preview blocks device location. Open the app in a separate tab to use your current location, or choose the factory on the map below.")
+          : label("لم يسمح المتصفح بالوصول إلى موقع الجهاز. اختر موقع المصنع على الخريطة.", "Location permission was denied. Choose the factory on the map."))
         : label("تعذّر تحديد موقع الجهاز. اختر موقع المصنع على الخريطة.", "Could not find your device. Choose the factory on the map."));
     }, { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 });
   }
@@ -94,6 +97,10 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!settings || locating !== null || mapTarget !== null) return;
+    if (settings.sites.some(site => !sitePoint(site))) {
+      setError(label("اختر موقع المصنع من الخريطة أو استخدم موقعك الحالي لكل موقع قبل الحفظ.", "Choose each site on the map or use your current location before saving."));
+      return;
+    }
     setSaving(true); setError(""); setSaved(false); setLocationStatus("");
     try {
       await api("/factory-attendance", { method: "PUT", body: JSON.stringify({
@@ -140,16 +147,19 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
       {settings.sites.map((site, index) => {
         const update = (key: keyof Site, value: string) => setSettings({ ...settings,
           sites: settings.sites.map((row, position) => position === index ? { ...row, [key]: value } : row) });
+        const point = sitePoint(site);
         return <fieldset key={index} className="wide form-grid">
           <legend>{label("موقع", "Site")} {index + 1}</legend>
           <label className="field">{label("اسم الموقع", "Site name")}<input required maxLength={120} value={site.name}
             onChange={event => update("name", event.target.value)} /></label>
-          <label className="field">{label("خط العرض", "Latitude")}<input required type="number" step="any" min={-90} max={90}
-            value={site.latitude} onChange={event => update("latitude", event.target.value)} /></label>
-          <label className="field">{label("خط الطول", "Longitude")}<input required type="number" step="any" min={-180} max={180}
-            value={site.longitude} onChange={event => update("longitude", event.target.value)} /></label>
           <label className="field">{label("نصف القطر بالمتر", "Radius in meters")}<input required type="number" step={1} min={20} max={5000}
             value={site.radiusMeters} onChange={event => update("radiusMeters", event.target.value)} /></label>
+          <div className="field">
+            <span>{label("الإحداثيات المختارة", "Selected coordinates")}</span>
+            <p style={{ margin: "6px 0 0", fontSize: 13 }} dir="ltr">
+              {point ? `${point.latitude.toFixed(6)}, ${point.longitude.toFixed(6)}` : label("غير محدد — اختر من الخريطة أو استخدم موقعك الحالي", "Not set — choose on map or use current location")}
+            </p>
+          </div>
           <div className="wide">
             <button type="button" className="btn" disabled={saving || locating !== null || mapTarget !== null}
               onClick={() => useCurrentLocation(index)}>
@@ -164,8 +174,6 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
         </fieldset>;
       })}
       <div className="wide">
-        <button type="button" className="btn" disabled={saving || locating !== null || mapTarget !== null || settings.sites.length >= 30}
-          onClick={() => setSettings({ ...settings, sites: [...settings.sites, blankSite()] })}>{label("إضافة موقع", "Add site")}</button>{" "}
         <button type="submit" className="btn btn-primary" disabled={saving || locating !== null || mapTarget !== null || settings.scheduledAttendance && !settings.sites.length}>
           {label("حفظ إعدادات الحضور", "Save attendance settings")}</button>
       </div>

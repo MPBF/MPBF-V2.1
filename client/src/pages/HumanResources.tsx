@@ -179,10 +179,15 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
       },
       (failure) => {
         if (geoRequest.current !== request) return;
+        const inEmbeddedFrame = (() => { try { return window.self !== window.top; } catch { return true; } })();
         setError(failure.code === 1
-          ? (i18n.language === "en"
-            ? "Location permission was denied. Choose the shift site on the map."
-            : "لم يسمح المتصفح بالوصول إلى موقع الجهاز. اختر موقع الوردية من الخريطة.")
+          ? (inEmbeddedFrame
+            ? (i18n.language === "en"
+              ? "The embedded preview blocks device location. Open the app in a separate tab to use your current location, or choose the shift site on the map below."
+              : "نافذة المعاينة تمنع الوصول إلى موقع الجهاز. افتح التطبيق في تبويب مستقل لاستخدام موقعك الحالي، أو اختر موقع الوردية من الخريطة أدناه.")
+            : (i18n.language === "en"
+              ? "Location permission was denied. Choose the shift site on the map."
+              : "لم يسمح المتصفح بالوصول إلى موقع الجهاز. اختر موقع الوردية من الخريطة."))
           : (i18n.language === "en"
             ? "Could not determine your location. Choose the shift site on the map."
             : "تعذّر تحديد موقعك الحالي. اختر موقع الوردية من الخريطة."));
