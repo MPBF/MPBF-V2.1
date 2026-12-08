@@ -28,6 +28,12 @@ type Employee = {
 type History = { id: number; user_id: number; shift_id: string; assigned_at: string; unassigned_at: string | null; assigned_by: number | null };
 type HrData = { shifts: Shift[]; users: Employee[]; history: History[] };
 
+const normalizeHrData = (raw: Partial<HrData> | null | undefined): HrData => ({
+  shifts: Array.isArray(raw?.shifts) ? raw.shifts : [],
+  users: Array.isArray(raw?.users) ? raw.users : [],
+  history: Array.isArray(raw?.history) ? raw.history : [],
+});
+
 const emptyShift: Shift = {
   id: "", name_ar: "", name_en: "", start_time: "08:00", end_time: "16:00",
   next_day_checkin_time: "06:00",
@@ -73,7 +79,7 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
   const load = useCallback(async () => {
     if (!canManageHr) { setLoading(false); return; }
     setLoading(true); setError("");
-    try { setData(await api<HrData>("/data")); }
+    try { setData(normalizeHrData(await api<Partial<HrData>>("/data"))); }
     catch (cause) { setError((cause as Error).message); }
     finally { setLoading(false); }
   }, [canManageHr]);
