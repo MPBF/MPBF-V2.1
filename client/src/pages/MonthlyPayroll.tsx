@@ -44,8 +44,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const [data, setData] = useState<PayrollMonth | null>(null);
   const [draft, setDraft] = useState<PayrollEntry[] | null>(null);
   const [preview, setPreview] = useState<PayrollPreviewData | null>(null);
-  const [previewSource, setPreviewSource] = useState<"manual" | "attendance" | "import" | null>(null);
-  const [attendanceDraft, setAttendanceDraft] = useState<PayrollPreviewData | null>(null);
+  const [previewSource, setPreviewSource] = useState<"manual" | "import" | null>(null);
   const [monthlyInputs, setMonthlyInputs] = useState<Record<number, MonthlyInput>>({});
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -102,7 +101,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       const result = await hrApi<PayrollMonth>(`/payroll/${encodeURIComponent(targetMonth)}`, { headers: { "Content-Type": "application/json", "Accept-Language": i18n.language || "en" } });
       if (requestId.current !== id || currentMonth.current !== targetMonth) return;
        setData(result); setDraft(null); setPreview(null); setPreviewSource(null); setSelectedId(null); setDetailsOpen(false); setDayInputs({}); setMonthlyInputs({});
-       setReopenReason(""); setUpload(null); setAddRows(createBlankRows(Math.max(1, 10 - (result.entries || []).length))); setAttendanceDraft(null);
+       setReopenReason(""); setUpload(null); setAddRows(createBlankRows(Math.max(1, 10 - (result.entries || []).length)));
     } catch (cause) {
       if (requestId.current === id && currentMonth.current === targetMonth) setError((cause as Error).message || tx("تعذر تحميل مسير الرواتب.", "Could not load payroll."));
     } finally { if (requestId.current === id && currentMonth.current === targetMonth) setLoading(false); }
@@ -149,8 +148,6 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       const local = dirtyCalculation(entry);
       if (monthlyInputs[entry.userId]) return local || undefined;
       if (entry.monthlySummary) return local || undefined;
-      const imported = attendanceDraft?.entries.find((item) => item.userId === entry.userId);
-      if (imported && JSON.stringify(imported) === JSON.stringify(entry)) return attendanceDraft?.totals[String(entry.userId)];
       const saved = data?.entries.find((item) => item.userId === entry.userId);
       if (!saved || entry.salary !== saved.salary || entry.food !== saved.food || (entry.other ?? "0") !== (saved.other ?? "0") ||
           JSON.stringify(entry.days) !== JSON.stringify(saved.days)) return undefined;
@@ -181,7 +178,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     } else {
       setAddRows(createBlankRows(blankCount));
     }
-    setReopenReason(""); setAttendanceDraft(null);
+    setReopenReason("");
   };
   const emptyTable = () => {
     if (!canManage || busy || loading || preview) return;
@@ -240,58 +237,39 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     return current;
   };
 
-  const createPreview = async (kind: "attendance" | "manual", importMode = false) => {
+  const createPreview = async (kind: "manual", importMode = false) => {
     if (!canManage || !data || busy) return;
-    if (kind === "attendance" && (entries.length > 0 || protectedDraft) &&
-        !window.confirm(tx("استيراد الحضور سيستبدل بيانات الجدول وتعديلاته بمجاميع الشهر من الحضور اليومي. لن يتغير المحفوظ حتى تأكيد الحفظ. متابعة؟", "Attendance import replaces the table and its edits with this month's daily attendance totals. Saved payroll is unchanged until confirmed saving. Continue?"))) return;
-    if (kind === "manual" && !draft) { setError(tx("لا توجد تعديلات يدوية لمعاينتها.", "There are no manual changes to preview.")); return; }
-    if (kind === "manual") {
-      const incomplete = Object.entries(monthlyInputs).find(([, input]) => !decimalInputValid(input.overtime, 744) || !decimalInputValid(input.absence, 30));
-      if (incomplete) {
-        const userId = Number(incomplete[0]); setSelectedId(userId);
-        setError(tx("أدخل ساعات إضافي وأيام غياب صحيحة لكلا الحقلين. لا تُعامل الخانات الفارغة كصفر.", "Enter valid overtime and absence in both fields. Blank values are not treated as zero."));
-        return;
-      }
-      const invalidDaily = (draft || []).find((entry) => !entry.monthlySummary && !monthlyInputs[entry.userId] && entry.days.some((day) => {
-        const raw = dayInputs[`${month}-${entry.userId}-${day.date}`];
-        const minutes = raw === undefined ? day.minutes : parseMinutes(raw);
-        return (day.status === "worked" && (minutes === null || minutes === undefined || minutes < 0 || minutes > 1440)) ||
-          (day.source === "manual" && !day.note.trim());
-      }));
-      if (invalidDaily) {
-        setSelectedId(invalidDaily.userId);
-        setError(tx("أكمل مدة العمل وأضف ملاحظة لكل تعديل يدوي قبل المعاينة.", "Complete worked minutes and add a note for each manual day before previewing."));
-        return;
-      }
+    if (!draft) { setError(tx("لا توجد تعديلات يدوية لمعاينتها.", "There are no manual changes to preview.")); return; }
+    const incomplete = Object.entries(monthlyInputs).find(([, input]) => !decimalInputValid(input.overtime, 744) || !decimalInputValid(input.absence, 30));
+    if (incomplete) {
+      const userId = Number(incomplete[0]); setSelectedId(userId);
+      setError(tx("أدخل ساعات إضافي وأيام غياب صحيحة لكلا الحقلين. لا تُعامل الخانات الفارغة كصفر.", "Enter valid overtime and absence in both fields. Blank values are not treated as zero."));
+      return;
+    }
+    const invalidDaily = (draft || []).find((entry) => !entry.monthlySummary && !monthlyInputs[entry.userId] && entry.days.some((day) => {
+      const raw = dayInputs[`${month}-${entry.userId}-${day.date}`];
+      const minutes = raw === undefined ? day.minutes : parseMinutes(raw);
+      return (day.status === "worked" && (minutes === null || minutes === undefined || minutes < 0 || minutes > 1440)) ||
+        (day.source === "manual" && !day.note.trim());
+    }));
+    if (invalidDaily) {
+      setSelectedId(invalidDaily.userId);
+      setError(tx("أكمل مدة العمل وأضف ملاحظة لكل تعديل يدوي قبل المعاينة.", "Complete worked minutes and add a note for each manual day before previewing."));
+      return;
     }
     const request = requestId.current, requestMonth = month;
-    const manualEntries = kind === "manual" ? (draft || []).map((entry) => {
+    const manualEntries = (draft || []).map((entry) => {
       const input = monthlyInputs[entry.userId];
       return input ? { ...entry, calculationVersion: 2 as const, monthlySummary: { overtimeHours: Number(input.overtime), absenceDays: Number(input.absence) } } : entry;
-    }) : undefined;
+    });
     setBusy(importMode ? "import" : "preview"); setError(""); setNotice(""); setPreview(null); setPreviewSource(null);
     try {
       const body = await hrApi<PayrollPreviewData>(`/payroll/${encodeURIComponent(requestMonth)}/preview`, {
         method: "POST", headers: languageHeaders(),
-        body: JSON.stringify({ revision: data.revision, kind, ...(kind === "manual" ? { entries: manualEntries } : { replaceManual: true }) }),
+        body: JSON.stringify({ revision: data.revision, kind, entries: manualEntries }),
       });
       if (requestId.current !== request || currentMonth.current !== requestMonth) return;
-      if (kind === "attendance") {
-        const imported = body.entries.map((entry) => {
-          const totals = body.totals[String(entry.userId)];
-          // Unknown days stay daily and pending until explicitly reviewed, never assumed zero.
-          if (!totals || totals.pending > 0 || totals.deductionMinutes > 30 * 480 || totals.overtimeMinutes > 744 * 60) return entry;
-          return { ...entry, calculationVersion: 2 as const, days: [], monthlySummary: {
-            overtimeHours: Math.round(totals.overtimeMinutes / 60 * 100) / 100,
-            absenceDays: Math.round(totals.deductionMinutes / 480 * 100) / 100,
-          } };
-        });
-        clearTransient(Math.max(1, 10 - imported.length));
-        setAttendanceDraft(body); setDraft(cloneEntries(imported)); setSelectedId(null); setDetailsOpen(false);
-        setNotice(tx("استُورد الحضور إلى المسودة ويمكن تعديله. السجلات الناقصة تبقى قيد المراجعة؛ أدخل مجموعي الإضافي والغياب صراحةً أو راجع تفاصيل الأيام. لم يُحفظ شيء بعد.", "Attendance imported into an editable draft. Incomplete records remain pending; explicitly enter both monthly totals or review daily details. Nothing has been saved yet."));
-      } else {
-        setPreview(body); setPreviewSource(kind);
-      }
+      setPreview(body); setPreviewSource(kind);
     } catch (cause) {
       if (requestId.current === request && currentMonth.current === requestMonth) setError((cause as Error).message || tx("تعذر إنشاء المعاينة.", "Could not create preview."));
     } finally { if (requestId.current === request && currentMonth.current === requestMonth) setBusy(""); }
@@ -566,9 +544,6 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           <label className="mp-field">{tx("الشهر", "Payroll month")}
             <input aria-label={tx("شهر مسير الرواتب", "Payroll month")} className="mp-month" type="month" value={month} disabled={busy === "commit" || busy === "approve" || busy === "reopen"} onChange={(event) => changeMonth(event.target.value)} />
           </label>
-          <button type="button" data-testid="payroll-attendance-import" className="mp-btn mp-btn-secondary" disabled={!canManage || !!busy || loading || !!preview} onClick={() => void createPreview("attendance")}>
-            <RefreshCw size={15} aria-hidden="true" />{busy === "preview" ? tx("جارٍ الاستيراد…", "Importing…") : tx("استيراد سجلات الحضور", "Import attendance records")}
-          </button>
           <button type="button" data-testid="payroll-clear" className="mp-btn" disabled={!canManage || !!busy || loading || !!preview} onClick={emptyTable}>
             <Trash2 size={15} aria-hidden="true" />{tx("إفراغ", "Clear")}
           </button>

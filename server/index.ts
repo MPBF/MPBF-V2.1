@@ -9,13 +9,10 @@ import { pool, sessionPool } from "./db";
 import api from "./routes";
 import { serveStatic, setupVite } from "./vite";
 import { createWhatsAppWebhook, startNotificationWorker } from "./notifications/delivery";
-import { startAttendanceNotificationWorker } from "./notifications/attendance";
 import { createWhatsAppBridge, startWhatsAppArchiveWorker } from "./notifications/bridge";
 import type { Database } from "./integrations/common";
 import { apiErrorHandler } from "./middleware/api-error-handler";
 import { logSafeError } from "./utils/safe-error-log";
-import { startAttendanceSessionExpiry } from "./attendance-session-expiry";
-import { assertAttendanceReleaseReady } from "./attendance-release-readiness";
 
 const app = express();
 const isProduction = process.env.NODE_ENV === "production";
@@ -72,7 +69,6 @@ app.use("/api", (_req, res) => res.status(404).json({ message: "المسار غ�
 app.use(apiErrorHandler);
 
 async function start() {
-  if (isProduction) await assertAttendanceReleaseReady();
   const server = http.createServer(app);
   if (!isProduction) await setupVite(app, server);
   else serveStatic(app);
@@ -80,13 +76,9 @@ async function start() {
     console.log(`Minimal ERP server listening on 0.0.0.0:${port}`);
   });
   const stopNotifications = startNotificationWorker(pool as unknown as Database);
-  const stopAttendanceNotifications = startAttendanceNotificationWorker(pool as unknown as Database);
   const stopWhatsAppArchive = startWhatsAppArchiveWorker(pool as unknown as Database);
-  const stopAttendanceExpiry = startAttendanceSessionExpiry();
   server.once("close", stopNotifications);
-  server.once("close", stopAttendanceNotifications);
   server.once("close", stopWhatsAppArchive);
-  server.once("close", stopAttendanceExpiry);
 }
 
 void start().catch((error) => {
