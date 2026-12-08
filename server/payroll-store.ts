@@ -1,7 +1,7 @@
 import { and, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import {
   administrative_requests, attendance_day_exceptions, attendance_events, attendance_sessions, payroll_months, payroll_reviews,
-  shift_definitions, user_shift_assignments, users,
+  shift_definitions, system_settings, user_shift_assignments, users,
 } from "@shared/schema";
 import type { PayrollEntry, PayrollMonth, PayrollSavedReport } from "@shared/payroll";
 import { db } from "./db";
@@ -65,7 +65,7 @@ export async function actualPayrollMonth(month: string, previous: PayrollEntry[]
   const weeklyRestDay = policy.scheduledAttendance ? await readWeeklyRestDay(db) : undefined;
   if (!roster.employees.length) return [];
   const scope = sql`${users.id} IN (${sql.join(roster.employees.map(employee => sql`${employee.id}`), sql`, `)})`;
-  const [employees, assignments, sessions, events, leaves, exceptions] = await Promise.all([
+  const [employees, assignments, sessions, events, leaves, exceptions, [overtimeSetting]] = await Promise.all([
     db.select({ id: users.id, serviceStart: users.service_start_date, createdAt: users.created_at })
       .from(users).where(scope),
     effectiveDate && first > effectiveDate ? Promise.resolve([]) : db.select({
@@ -104,7 +104,11 @@ export async function actualPayrollMonth(month: string, previous: PayrollEntry[]
     db.select({ userId: attendance_day_exceptions.user_id, start: attendance_day_exceptions.accounting_date,
       end: attendance_day_exceptions.accounting_date }).from(attendance_day_exceptions)
       .where(and(gte(attendance_day_exceptions.accounting_date, first), sql`${attendance_day_exceptions.accounting_date} <= ${last}`)),
+    db.select({ value: system_settings.setting_value }).from(system_settings)
+      .where(eq(system_settings.setting_key, "overtime_factor")),
   ]);
+  const rate = Number(overtimeSetting?.value) * 100;
+  const overtimeRatePercent = rate === 125 || rate === 175 || rate === 200 ? rate : 150;
   const initialValues = roster.employees.map(employee =>
     previous.find(entry => entry.userId === employee.id) ?? {
       userId: employee.id, salary: roster.salaryDefaults?.[employee.id]?.salary ?? "0.00",
@@ -112,5 +116,6 @@ export async function actualPayrollMonth(month: string, previous: PayrollEntry[]
       other: roster.salaryDefaults?.[employee.id]?.other ?? "0.00", days: [],
     });
   return attendancePayroll(month, employees, assignments, sessions, events,
-    [...leaves, ...exceptions.map(row => ({ ...row, exception: true }))], initialValues, new Date(), effectiveDate, weeklyRestDay);
+    [...leaves, ...exceptions.map(row => ({ ...row, exception: true }))], initialValues, new Date(), effectiveDate, weeklyRestDay)
+    .map(entry => ({ ...entry, overtimeRatePercent }));
 }

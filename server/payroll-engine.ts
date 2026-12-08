@@ -43,6 +43,7 @@ export const entriesSchema = z.array(z.object({
   food: money,
   other: money.optional(),
   attendancePolicyReview: z.literal(true).optional(),
+  overtimeRatePercent: z.union([z.literal(125), z.literal(150), z.literal(175), z.literal(200)]).optional(),
   calculationVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   monthlySummary: z.object({
     overtimeHours: monthlyNumber(744),
@@ -111,7 +112,8 @@ export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTot
   // Exact integer cents × rational rate. Round only monthly components, not hours.
   const basic = cents(entry.salary), food = cents(entry.food), other = cents(entry.other ?? "0");
   const deductionBase = entry.calculationVersion === 2 ? basic + food + other : basic;
-  const overtime = roundRatio(basic * BigInt(Math.round(overtimeMinutes * 1_000_000)) * 3n, 28800n * 1_000_000n);
+  const overtime = roundRatio(basic * BigInt(Math.round(overtimeMinutes * 1_000_000)) *
+    BigInt(entry.overtimeRatePercent ?? 150), 1_440_000n * 1_000_000n);
   const deduction = roundRatio(deductionBase * BigInt(Math.round(deductionMinutes * 1_000_000)), 14400n * 1_000_000n);
   return {
     overtimeMinutes, deductionMinutes, pending, ready: pending === 0 && basic > 0n,
@@ -139,10 +141,11 @@ export function payrollChanges(before: PayrollEntry[], after: PayrollEntry[]): P
   for (const entry of after) {
     const previous = old.get(entry.userId);
     if (!isDeepStrictEqual(previous?.monthlySummary ?? null, entry.monthlySummary ?? null) ||
-        (previous?.calculationVersion ?? 1) !== (entry.calculationVersion ?? 1)) changes.push({
+        (previous?.calculationVersion ?? 1) !== (entry.calculationVersion ?? 1) ||
+        (previous?.overtimeRatePercent ?? 150) !== (entry.overtimeRatePercent ?? 150)) changes.push({
       userId: entry.userId, date: null,
-      before: JSON.stringify({ monthlySummary: previous?.monthlySummary ?? null, calculationVersion: previous?.calculationVersion ?? 1 }),
-      after: JSON.stringify({ monthlySummary: entry.monthlySummary ?? null, calculationVersion: entry.calculationVersion ?? 1 }),
+      before: JSON.stringify({ monthlySummary: previous?.monthlySummary ?? null, calculationVersion: previous?.calculationVersion ?? 1, overtimeRatePercent: previous?.overtimeRatePercent ?? 150 }),
+      after: JSON.stringify({ monthlySummary: entry.monthlySummary ?? null, calculationVersion: entry.calculationVersion ?? 1, overtimeRatePercent: entry.overtimeRatePercent ?? 150 }),
     });
     if (previous?.salary !== entry.salary || previous?.food !== entry.food ||
         (previous?.other ?? "0.00") !== (entry.other ?? "0.00")) changes.push({

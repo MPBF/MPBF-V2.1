@@ -27,6 +27,8 @@ export type PayrollEntry = {
   /** Explicit monthly input, independent of recorded daily attendance. */
   monthlySummary?: { overtimeHours: number; absenceDays: number };
   attendancePolicyReview?: true;
+  /** Captured factory overtime multiplier in percent for attendance drafts. */
+  overtimeRatePercent?: 125 | 150 | 175 | 200;
   days: PayrollDay[];
 };
 export type PayrollTotals = {

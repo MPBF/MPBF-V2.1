@@ -117,6 +117,7 @@ router.post("/:month/preview", write, route(async (req, res) => {
     markManualChanges(current.entries, entries);
     entries = entries.map(entry => {
       const previous = current.entries.find(old => old.userId === entry.userId);
+      entry.overtimeRatePercent = previous?.overtimeRatePercent;
       const financialInputs = (value: PayrollEntry) => ({
         salary: value.salary, food: value.food, other: value.other ?? "0.00", monthlySummary: value.monthlySummary,
         days: value.days.map(({ date, status, minutes, scheduled, attendanceTotals }) =>
@@ -152,7 +153,9 @@ router.post("/:month/import-preview", write, (req, res, next) => {
   const entries = await parsePayrollWorkbook(req.file.buffer, month, new Set(current.employees.map(employee => employee.id)), current.entries, current.salaryDefaults);
   const underReview = current.entries.some(entry => entry.attendancePolicyReview);
   res.json(await savePreview(month, base, underReview ?
-    entries.map(entry => ({ ...entry, attendancePolicyReview: true })) : entries, req.user!.id));
+    entries.map(entry => ({ ...entry, attendancePolicyReview: true,
+      overtimeRatePercent: current.entries.find(previous => previous.userId === entry.userId)?.overtimeRatePercent,
+    })) : entries, req.user!.id));
 }));
 router.post("/:month/commit", write, route(async (req, res) => {
   const { previewId } = z.object({ previewId: z.string().uuid() }).strict().parse(req.body);
