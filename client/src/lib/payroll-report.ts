@@ -1,5 +1,5 @@
 import type { PayrollMonth, PayrollPayslip } from "../../../shared/payroll";
-import { loadReportBranding, type ReportBranding } from "./hr-monthly-report";
+import { loadReportBranding, type ReportBranding } from "./report-branding";
 import { payrollReportCss } from "./payroll-report.css";
 import { payrollPayslipCss } from "./payroll-payslip.css";
 import { openPayrollPrintPreview } from "./payroll-print-preview";

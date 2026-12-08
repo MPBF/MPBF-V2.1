@@ -6,7 +6,6 @@ import { appendArchivePacket, archiveOutbound, archivePacket, packetKey, localAr
 import { readSettings } from "./service";
 import type { WhatsAppRuntimeStatus } from "../../shared/whatsapp-archive";
 import { archiveSyncEnabled, bridgeSecret, primaryUrl } from "./bridge-config";
-import { applyAttendanceAuthority, attendanceAuthorityInput } from "./attendance-authority";
 import { readStoredMedia, sendMedia, startWhatsAppMediaWorker, type PrivateMediaStore } from "./media";
 import { WHATSAPP_MEDIA_FILE_LIMIT, WHATSAPP_MEDIA_TYPES } from "../../shared/whatsapp-media";
 import { allowedMediaMime } from "./media-provider";
@@ -78,20 +77,6 @@ export function createWhatsAppBridge(db: Database, store?: PrivateMediaStore) {
       next();
     } catch (error) { next(error); }
   });
-  router.post("/attendance/claim",endpoint(async (req,res) => {
-    // A mirror (including one with a cloned production DB) is never authority.
-    if (process.env.NODE_ENV !== "production")
-      throw httpError(409,"حماية الإرسال تُدار من الإنتاج فقط","Sending protection is managed in production only");
-    const input = attendanceAuthorityInput.parse(req.body);
-    const result = await transaction(db,async tx => {
-      const settings = await readSettings(tx,true);
-      if (input.waba_id !== settings.waba_id || input.phone_number_id !== settings.phone_number_id)
-        throw httpError(409,"حساب واتساب ورقم الهاتف مختلفان بين البيئتين","WhatsApp account and phone do not match across environments");
-      // Remote callers can claim ONLY as development, never impersonate production.
-      return applyAttendanceAuthority(tx,input,"development");
-    });
-    res.json(result);
-  }));
   router.get("/events",endpoint(async (req,res) => {
     await requireArchiveSchema(db);
     const after = cursor.parse(req.query.after ?? "0");

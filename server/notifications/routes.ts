@@ -11,8 +11,6 @@ import { graphCall, providerError, type GraphCall } from "./provider";
 import { enqueueMessages, messageProjection, previewMessage, readSettings, requireConfigured, saveTemplate, sendInput, settingsView, syncTemplates } from "./service";
 import { environmentAppSecret, hasAppSecret } from "./app-secret";
 import { environmentVerifyToken, hasVerifyToken } from "./verify-token";
-import { readAttendanceSettings, saveAttendanceSettings } from "./attendance";
-import { readAttendanceReadiness } from "./attendance-readiness";
 import { readArchive, archiveOutbound } from "./archive";
 import { readPrimaryMedia, requireArchiveSchema, synchronizeWhatsAppArchive, whatsappRuntimeStatus } from "./bridge";
 import { mediaPolicy, readStoredMedia, sendMedia, type PrivateMediaStore } from "./media";
@@ -70,17 +68,6 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
     await requireArchiveSchema(db);
     await archiveOutbound(db);
     res.json(await synchronizeWhatsAppArchive(db));
-  }));
-  router.get("/attendance", endpoint(async (_req, res) => res.json(await readAttendanceSettings(db))));
-  router.get("/attendance/readiness", endpoint(async (req, res) => {
-    const { limit, offset, search } = page.extend({limit:z.coerce.number().int().min(1).max(25).default(25)}).parse(req.query);
-    const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value =>
-      Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value
-    ).parse(req.query.date ?? new Date(Date.now()+10800000).toISOString().slice(0,10));
-    res.json(await readAttendanceReadiness(db,date,limit,offset,search));
-  }));
-  router.put("/attendance", manage, endpoint(async (req, res) => {
-    res.json(await saveAttendanceSettings(db, req.user!.id, req.body));
   }));
   router.put("/settings", manage, endpoint(async (req, res) => {
     const input = z.object({

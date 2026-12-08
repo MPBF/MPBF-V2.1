@@ -90,113 +90,6 @@ export const users = pgTable(
   ],
 );
 
-export const shift_definitions = pgTable(
-  "shift_definitions",
-  {
-    id: varchar("id", { length: 80 }).primaryKey(),
-    name_ar: varchar("name_ar", { length: 120 }).notNull(),
-    name_en: varchar("name_en", { length: 120 }),
-    start_time: varchar("start_time", { length: 5 }).notNull(),
-    end_time: varchar("end_time", { length: 5 }).notNull(),
-    next_day_checkin_time: varchar("next_day_checkin_time", { length: 5 }).notNull().default("06:00"),
-    early_checkin_minutes: integer("early_checkin_minutes").notNull().default(15),
-    late_checkout_minutes: integer("late_checkout_minutes").notNull().default(15),
-    break_minutes: integer("break_minutes").notNull().default(30),
-    geofence_enabled: boolean("geofence_enabled").notNull().default(true),
-    geofence_center_lat: decimal("geofence_center_lat", { precision: 9, scale: 6 }),
-    geofence_center_lng: decimal("geofence_center_lng", { precision: 9, scale: 6 }),
-    geofence_radius_meters: integer("geofence_radius_meters").notNull().default(200),
-    is_active: boolean("is_active").notNull().default(true),
-    created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [index("idx_shift_definitions_active").on(table.is_active)],
-);
-
-export const user_shift_assignments = pgTable(
-  "user_shift_assignments",
-  {
-    id: serial("id").primaryKey(),
-    user_id: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-    shift_id: varchar("shift_id", { length: 80 }).notNull().references(() => shift_definitions.id, { onDelete: "restrict" }),
-    assigned_at: timestamp("assigned_at", { withTimezone: true }).notNull().defaultNow(),
-    unassigned_at: timestamp("unassigned_at", { withTimezone: true }),
-    assigned_by: integer("assigned_by").references(() => users.id, { onDelete: "set null" }),
-  },
-  (table) => [
-    index("idx_user_shift_assignments_user_history").on(table.user_id, table.assigned_at),
-    index("idx_user_shift_assignments_shift_active").on(table.shift_id, table.unassigned_at),
-    uniqueIndex("uniq_user_active_shift").on(table.user_id).where(sql`${table.unassigned_at} IS NULL`),
-  ],
-);
-
-export const attendance_sessions = pgTable(
-  "attendance_sessions",
-  {
-    id: serial("id").primaryKey(),
-    user_id: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-    shift_assignment_id: integer("shift_assignment_id").references(() => user_shift_assignments.id, { onDelete: "set null" }),
-    shift_id: varchar("shift_id", { length: 80 }).notNull(),
-    shift_date: date("shift_date").notNull(),
-    shift_start_at: timestamp("shift_start_at", { withTimezone: true }).notNull(),
-    shift_end_at: timestamp("shift_end_at", { withTimezone: true }).notNull(),
-    window_start_at: timestamp("window_start_at", { withTimezone: true }).notNull(),
-    window_end_at: timestamp("window_end_at", { withTimezone: true }).notNull(),
-    expected_minutes: integer("expected_minutes").notNull(),
-    check_in_at: timestamp("check_in_at", { withTimezone: true }).notNull(),
-    check_out_at: timestamp("check_out_at", { withTimezone: true }),
-    session_status: varchar("session_status", { length: 24 }).notNull().default("open"),
-    closed_at: timestamp("closed_at", { withTimezone: true }),
-    policy_snapshot: jsonb("policy_snapshot").$type<import("./attendance-calculation").AttendancePolicy>(),
-    created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    uniqueIndex("uniq_attendance_session_occurrence").on(table.user_id, table.shift_start_at),
-    index("idx_attendance_sessions_user_date").on(table.user_id, table.shift_date),
-    uniqueIndex("uniq_attendance_daily_session").on(table.user_id, table.shift_date).where(sql`${table.policy_snapshot} IS NOT NULL`),
-    uniqueIndex("uniq_attendance_open_session").on(table.user_id).where(sql`${table.policy_snapshot} IS NOT NULL AND ${table.session_status} = 'open' AND ${table.check_out_at} IS NULL`),
-    check("attendance_session_time_check", sql`${table.shift_start_at} < ${table.shift_end_at} AND ${table.window_start_at} <= ${table.shift_start_at} AND ${table.window_end_at} >= ${table.shift_end_at}`),
-    check("attendance_session_checkout_check", sql`${table.check_out_at} IS NULL OR ${table.check_out_at} >= ${table.check_in_at}`),
-  ],
-);
-
-export const attendance_day_exceptions = pgTable("attendance_day_exceptions", {
-  id: serial("id").primaryKey(),
-  user_id: integer("user_id").notNull().references(() => users.id),
-  accounting_date: date("accounting_date").notNull(),
-  reason: text("reason").notNull(),
-  created_by: integer("created_by").notNull().references(() => users.id),
-  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-}, table => [uniqueIndex("uniq_attendance_day_exception").on(table.user_id, table.accounting_date)]);
-
-export const attendance_events = pgTable(
-  "attendance_events",
-  {
-    id: serial("id").primaryKey(),
-    user_id: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-    shift_assignment_id: integer("shift_assignment_id").references(() => user_shift_assignments.id, { onDelete: "set null" }),
-    session_id: integer("session_id").references(() => attendance_sessions.id, { onDelete: "set null" }),
-    action: varchar("action", { length: 20 }).notNull(),
-    occurred_at: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
-    latitude: decimal("latitude", { precision: 9, scale: 6 }).notNull(),
-    longitude: decimal("longitude", { precision: 9, scale: 6 }).notNull(),
-    accuracy: decimal("accuracy", { precision: 10, scale: 2 }).notNull(),
-    source: varchar("source", { length: 20 }).notNull().default("employee"),
-    created_by: integer("created_by").references(() => users.id, { onDelete: "set null" }),
-    updated_by: integer("updated_by").references(() => users.id, { onDelete: "set null" }),
-    updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    index("idx_attendance_events_user_time").on(table.user_id, table.occurred_at),
-    index("idx_attendance_events_session").on(table.session_id, table.id),
-    check("attendance_events_action_check", sql`${table.action} IN ('check_in', 'break_start', 'break_end', 'check_out')`),
-    check("attendance_events_latitude_check", sql`${table.latitude} BETWEEN -90 AND 90`),
-    check("attendance_events_longitude_check", sql`${table.longitude} BETWEEN -180 AND 180`),
-    check("attendance_events_accuracy_check", sql`${table.accuracy} BETWEEN 0 AND 10000`),
-    check("attendance_events_source_check", sql`${table.source} IN ('employee', 'manual')`),
-  ],
-);
-
 export const employee_salaries = pgTable("employee_salaries", {
   user_id: integer("user_id").primaryKey().references(() => users.id),
   salary: decimal("salary", { precision: 11, scale: 2 }).notNull(),
@@ -575,16 +468,6 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   role: one(roles, { fields: [users.role_id], references: [roles.id] }),
   salesCustomers: many(customers),
   createdOrders: many(orders),
-  shiftAssignments: many(user_shift_assignments, { relationName: "shift_assignee" }),
-}));
-export const shiftDefinitionsRelations = relations(shift_definitions, ({ many }) => ({
-  assignments: many(user_shift_assignments),
-}));
-export const userShiftAssignmentsRelations = relations(user_shift_assignments, ({ one, many }) => ({
-  user: one(users, { fields: [user_shift_assignments.user_id], references: [users.id], relationName: "shift_assignee" }),
-  assignedBy: one(users, { fields: [user_shift_assignments.assigned_by], references: [users.id], relationName: "shift_assigner" }),
-  shift: one(shift_definitions, { fields: [user_shift_assignments.shift_id], references: [shift_definitions.id] }),
-  attendanceEvents: many(attendance_events),
 }));
 export const customersRelations = relations(customers, ({ one, many }) => ({
   salesRep: one(users, { fields: [customers.sales_rep_id], references: [users.id] }),
@@ -619,7 +502,6 @@ const omitGenerated = { id: true, created_at: true, updated_at: true } as const;
 export const insertRoleSchema = createInsertSchema(roles).omit({ id: true });
 export const insertSectionSchema = createInsertSchema(sections).omit({ id: true });
 export const insertUserSchema = createInsertSchema(users).omit({ id: true, created_at: true, updated_at: true });
-export const insertShiftDefinitionSchema = createInsertSchema(shift_definitions).omit({ created_at: true, updated_at: true });
 export const insertCustomerSchema = createInsertSchema(customers).omit({ created_at: true });
 export const insertCategorySchema = createInsertSchema(categories).omit({ id: true }).extend({
   overrun_percentage: z.union([z.literal(0), z.literal(5), z.literal(10), z.literal(20)]).optional(),

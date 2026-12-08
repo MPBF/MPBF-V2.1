@@ -7,11 +7,10 @@ import { z } from "zod";
 import { payroll_months, payroll_previews, payroll_reviews, users } from "@shared/schema";
 import type { PayrollEntry, PayrollPreview } from "@shared/payroll";
 import { db } from "./db";
-import { assertPayrollEditable, assertPayrollReady, markManualChanges, mergeAttendance, monthDays, payrollChanges, payrollError, payrollTotals, validateEntries } from "./payroll-engine";
-import { actualPayrollMonth, readPayrollMonth, readPayrollReview } from "./payroll-store";
+import { assertPayrollEditable, assertPayrollReady, markManualChanges, monthDays, payrollChanges, payrollError, payrollTotals, validateEntries } from "./payroll-engine";
+import { payrollWorkbookBranding, readPayrollMonth, readPayrollReview } from "./payroll-store";
 import { createPayrollTemplate, createSavedPayrollWorkbook, parsePayrollWorkbook } from "./payroll-excel";
 import { arabicPayrollError } from "./payroll-errors";
-import { attendanceWorkbookBranding } from "./attendance-workbook-store";
 
 const router = Router();
 const permission = (...required: string[]) => (req: Request, res: Response, next: NextFunction) => {
@@ -63,7 +62,7 @@ const exportPayrollExcel = route(async (req, res) => {
   if (current.revision < 1 || !current.entries.length) return res.status(409).json({ message: english
     ? "Save a payroll with employees before exporting Excel."
     : "احفظ مسيرًا يحتوي على موظفين قبل تصدير Excel." });
-  const workbook = await createSavedPayrollWorkbook(current, english ? "en" : "ar", await attendanceWorkbookBranding());
+  const workbook = await createSavedPayrollWorkbook(current, english ? "en" : "ar", await payrollWorkbookBranding());
   res.type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   res.set("Content-Disposition", `attachment; filename="payroll-saved-${current.month}-r${current.revision}-${english ? "en" : "ar"}.xlsx"`);
   res.send(workbook);
@@ -97,7 +96,7 @@ router.get("/:month/payslips/:userId", route(async (req, res) => {
 }));
 router.get("/:month/template", route(async (req, res) => {
   const current = await readPayrollMonth(req.params.month);
-  const branding = await attendanceWorkbookBranding();
+  const branding = await payrollWorkbookBranding();
   if (!branding.logo) payrollError("Factory logo must be PNG or JPEG.");
   const workbook = await createPayrollTemplate(current.month, current.employees, current.entries, current.salaryDefaults, branding.logo);
   res.type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
@@ -111,24 +110,23 @@ router.post("/:month/preview", write, route(async (req, res) => {
   if (current.revision !== input.revision) payrollError("Payroll changed. Reload the month.", 409);
   let entries: PayrollEntry[];
   if (input.kind === "attendance") {
-    entries = mergeAttendance(current.entries, await actualPayrollMonth(month, current.entries), input.replaceManual ?? false);
-  } else {
-    entries = validateEntries(month, input.entries, new Set(current.employees.map(employee => employee.id)));
-    markManualChanges(current.entries, entries);
-    entries = entries.map(entry => {
-      const previous = current.entries.find(old => old.userId === entry.userId);
-      const financialInputs = (value: PayrollEntry) => ({
-        salary: value.salary, food: value.food, other: value.other ?? "0.00", monthlySummary: value.monthlySummary,
-        days: value.days.map(({ date, status, minutes, scheduled, attendanceTotals }) =>
-          ({ date, status, minutes, scheduled, attendanceTotals })),
-      });
-      const same = previous && isDeepStrictEqual(financialInputs(entry), financialInputs(previous));
-      if (entry.monthlySummary && Number(entry.salary) <= 0) {
-        payrollError(`Missing positive basic salary for employee ID: ${entry.userId}`);
-      }
-      return same ? { ...entry, calculationVersion: previous.calculationVersion } : { ...entry, calculationVersion: 2 };
-    });
+    payrollError("Automatic attendance import is currently disabled while the attendance system is being rebuilt.", 409);
   }
+  entries = validateEntries(month, input.entries, new Set(current.employees.map(employee => employee.id)));
+  markManualChanges(current.entries, entries);
+  entries = entries.map(entry => {
+    const previous = current.entries.find(old => old.userId === entry.userId);
+    const financialInputs = (value: PayrollEntry) => ({
+      salary: value.salary, food: value.food, other: value.other ?? "0.00", monthlySummary: value.monthlySummary,
+      days: value.days.map(({ date, status, minutes, scheduled, attendanceTotals }) =>
+        ({ date, status, minutes, scheduled, attendanceTotals })),
+    });
+    const same = previous && isDeepStrictEqual(financialInputs(entry), financialInputs(previous));
+    if (entry.monthlySummary && Number(entry.salary) <= 0) {
+      payrollError(`Missing positive basic salary for employee ID: ${entry.userId}`);
+    }
+    return same ? { ...entry, calculationVersion: previous.calculationVersion } : { ...entry, calculationVersion: 2 };
+  });
   res.json(await savePreview(month, input.revision, entries, req.user!.id));
 }));
 router.post("/:month/import-preview", write, (req, res, next) => {
