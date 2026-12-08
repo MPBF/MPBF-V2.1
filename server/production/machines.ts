@@ -58,6 +58,25 @@ function requireRange(
   throw new ProductionError(`${labels[0]} لا يطابق حدود الماكينة. ${range(0)}.`,
     `${labels[1]} does not meet machine limits. ${range(1)}.`);
 }
+/** HDPE\LDPE (and HDPE/LDPE) means an extruder accepts all raw materials. */
+export function filmMachineAcceptsAllMaterials(rawMaterialType: string | null | undefined): boolean {
+  const normalized = rawMaterialType?.trim().toUpperCase();
+  if (!normalized || normalized === "MIX") return true;
+  const parts = normalized.split(/[\\/]/).map(material => material.trim()).filter(Boolean);
+  return parts.length === 2 && parts.includes("HDPE") && parts.includes("LDPE");
+}
+
+export function isFilmRawMaterialCompatible(
+  machineRawMaterialType: string | null | undefined,
+  productRawMaterial: string | null | undefined,
+): boolean {
+  if (filmMachineAcceptsAllMaterials(machineRawMaterialType)) return true;
+  const productMaterial = productRawMaterial?.trim().toUpperCase();
+  if (!productMaterial) return false;
+  const machineMaterial = machineRawMaterialType!.trim().toUpperCase();
+  return machineMaterial.split(/[\\/]/).some(material => material.trim() === productMaterial);
+}
+
 export async function machine(tx: Connection, id: string, stage: ProductionStage, product: ProductSnapshot) {
   const selected = await one<ProductionMachine & {
     raw_material_type: string | null; max_print_colors: number | null;
@@ -86,10 +105,7 @@ export async function machine(tx: Connection, id: string, stage: ProductionStage
   if (stage === "printing")
     requireRange(printingCylinderInches(product.printing_cylinder), selected.min_cylinder_inch, selected.max_cylinder_inch,
       ["سلندر الطباعة", "Printing cylinder"], ["بوصة", "in"]);
-  const machineMaterial = selected.raw_material_type?.trim().toUpperCase();
-  const productMaterial = product.raw_material?.trim().toUpperCase();
-  if (stage === "film" && machineMaterial && machineMaterial !== "MIX" &&
-      !machineMaterial.split(/[\\/]/).some(material => material.trim() === productMaterial))
+  if (stage === "film" && !isFilmRawMaterialCompatible(selected.raw_material_type, product.raw_material))
     throw new ProductionError("المادة الخام لا تطابق الماكينة", "The raw material is incompatible with this machine.");
   if (stage === "printing" && selected.max_print_colors != null &&
       Math.max(product.front_print_colors?.length ?? 0, product.back_print_colors?.length ?? 0) > selected.max_print_colors)

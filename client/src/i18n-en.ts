@@ -715,6 +715,8 @@ const english: Record<string, string> = {
   "نسبة الزيادة في الإنتاج": "Production overrun percentage",
   "نوع اللولب": "Screw type",
   "نوع المادة الخام": "Raw material type",
+  "HDPE\\LDPE (جميع المواد الخام)": "HDPE\\LDPE (All raw materials)",
+  "خيار HDPE\\LDPE يقبل جميع المواد الخام (HDPE / LDPE / LLDPE / Regrind).": "HDPE\\LDPE accepts all raw materials (HDPE / LDPE / LLDPE / Regrind).",
   "نوع الماكينة": "Machine type",
   "وزن الكيس بالجرام": "Bag weight (g)",
   "وصف المنتج": "Product description",
