@@ -108,7 +108,7 @@ export async function actualPayrollMonth(month: string, previous: PayrollEntry[]
       .where(eq(system_settings.setting_key, "overtime_factor")),
   ]);
   const rate = Number(overtimeSetting?.value) * 100;
-  const overtimeRatePercent = rate === 125 || rate === 175 || rate === 200 ? rate : 150;
+  const overtimeRatePercent: PayrollEntry["overtimeRatePercent"] = rate === 125 || rate === 175 || rate === 200 ? rate : 150;
   const initialValues = roster.employees.map(employee =>
     previous.find(entry => entry.userId === employee.id) ?? {
       userId: employee.id, salary: roster.salaryDefaults?.[employee.id]?.salary ?? "0.00",
