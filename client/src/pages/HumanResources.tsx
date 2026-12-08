@@ -4,10 +4,12 @@ import { Check, ClipboardList, Clock3, Edit3, FileSpreadsheet, LocateFixed, MapP
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useAccessibleDialog } from "../lib/use-accessible-dialog";
 
+import type { SitePoint } from "./admin/AttendanceSiteMap";
 import HumanResourcesOperations from "./HumanResourcesOperations";
 import SelfServiceAdmin from "./SelfServiceAdmin";
 import PageHero from "../components/PageHero";
 import "./human-resources.css";
+const AttendanceSiteMap = lazy(() => import("./admin/AttendanceSiteMap"));
 const MonthlyPayroll = lazy(() => import("./MonthlyPayroll"));
 
 type Shift = {
@@ -30,8 +32,8 @@ const emptyShift: Shift = {
   id: "", name_ar: "", name_en: "", start_time: "08:00", end_time: "16:00",
   next_day_checkin_time: "06:00",
   early_checkin_minutes: 15, late_checkout_minutes: 15, break_minutes: 30,
-  geofence_enabled: true, geofence_center_lat: null, geofence_center_lng: null,
-  geofence_radius_meters: 200, is_active: true, assigned_users: 0,
+  geofence_enabled: false, geofence_center_lat: null, geofence_center_lng: null,
+  geofence_radius_meters: 300, is_active: true, assigned_users: 0,
 };
 
 const employeeName = (employee: Employee) => localizedName(employee.display_name_ar, employee.display_name,
@@ -48,6 +50,7 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
   const [bulkShift, setBulkShift] = useState("");
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState<Shift | null>(null);
+  const [choosingLocation, setChoosingLocation] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -61,6 +64,7 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
   const closeShift = () => {
     if (busy === "shift") return;
     geoRequest.current++;
+    setChoosingLocation(false);
     setDraft(null);
     if (busy === "location") setBusy("");
   };
@@ -88,7 +92,7 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
 
   const saveShift = async (event: FormEvent) => {
     event.preventDefault();
-    if (!draft) return;
+    if (!draft || choosingLocation || busy === "location") return;
     if (draft.start_time === draft.end_time) { setError(translate("وقت بداية الوردية ونهايتها لا يمكن أن يتساويا.")); return; }
     if (draft.geofence_enabled && (draft.geofence_center_lat === null || draft.geofence_center_lng === null)) {
       setError(translate("حدد إحداثيات مركز النطاق الجغرافي قبل حفظ الوردية.")); return;
@@ -135,19 +139,33 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
     finally { setBusy(""); }
   };
 
+  const setShiftLocation = (point: SitePoint) => {
+    setDraft(current => current ? {
+      ...current, geofence_enabled: true,
+      geofence_center_lat: Number(point.latitude.toFixed(6)),
+      geofence_center_lng: Number(point.longitude.toFixed(6)),
+    } : null);
+    setChoosingLocation(false);
+    setError("");
+  };
+
   const useCurrentLocation = () => {
-    if (!draft || !navigator.geolocation) return setError(translate("المتصفح لا يدعم تحديد الموقع."));
+    if (!draft) return;
+    if (!navigator.geolocation) {
+      setChoosingLocation(true);
+      return;
+    }
     setBusy("location"); setError("");
     const request = ++geoRequest.current;
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
         if (geoRequest.current !== request) return;
-        setDraft(current => current ? { ...current, geofence_center_lat: coords.latitude, geofence_center_lng: coords.longitude } : null);
+        setShiftLocation(coords);
         setBusy("");
       },
       () => {
         if (geoRequest.current !== request) return;
-        setError(translate("تعذر تحديد الموقع. اسمح للموقع ثم أعد المحاولة.")); setBusy("");
+        setChoosingLocation(true); setBusy("");
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
     );
@@ -180,7 +198,7 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
       <div className="hr-shift-grid">{data.shifts.map((shift) => <article className={`hr-shift-card ${shift.is_active ? "" : "inactive"}`} key={shift.id}>
         <div className="hr-shift-top"><div className="hr-shift-clock"><Clock3 size={19} /></div><div><strong>{shiftName(shift)}</strong><small>{i18n.language === "en" ? shift.id : shift.name_en || shift.id}</small></div><span>{shift.assigned_users}{" "}{translate("موظف")}</span></div>
         <div className="hr-shift-time"><b>{shift.start_time}</b><i /><b>{shift.end_time}</b></div>
-         <div className="hr-shift-meta"><span><MapPin size={13} />{shift.geofence_enabled ? `${shift.geofence_radius_meters} متر` : translate("الموقع غير مفعّل")}</span><span>{translate("تُحتسب الوردية في يوم بدايتها")}</span><span>{translate("سماح ±")}{" "}{shift.early_checkin_minutes}/{shift.late_checkout_minutes}{" "}{translate("د")}</span></div>
+         <div className="hr-shift-meta"><span><MapPin size={13} />{shift.geofence_enabled ? `${shift.geofence_radius_meters} متر` : (i18n.language === "en" ? "Factory sites" : "مواقع المصنع")}</span><span>{translate("تُحتسب الوردية في يوم بدايتها")}</span><span>{translate("سماح ±")}{" "}{shift.early_checkin_minutes}/{shift.late_checkout_minutes}{" "}{translate("د")}</span></div>
         <footer><button type="button" onClick={() => { setEditingId(shift.id); setDraft({ ...shift }); }}><Edit3 size={15} />{" "}{translate("تعديل")}</button><button type="button" disabled={busy === `delete-${shift.id}`} onClick={() => void removeShift(shift)}><Trash2 size={15} />{" "}{translate("حذف")}</button></footer>
       </article>)}{!loading && !data.shifts.length && <div className="hr-empty">{translate("لا توجد ورديات. أنشئ الوردية الأولى للبدء.")}</div>}</div>
     </section>
@@ -209,9 +227,22 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
         value={draft.break_window_start ?? ""} onChange={event => setDraft({ ...draft, break_window_start: event.target.value || null })} /></label>
       <label><span>{i18n.language === "en" ? "Break window ends" : "نهاية نافذة الاستراحة"}</span><input type="time"
         value={draft.break_window_end ?? ""} onChange={event => setDraft({ ...draft, break_window_end: event.target.value || null })} /></label>
-      <label><span>{translate("تفعيل النطاق الجغرافي")}</span><select value={String(draft.geofence_enabled)} onChange={(event) => setDraft({ ...draft, geofence_enabled: event.target.value === "true" })}><option value="true">{translate("مفعّل")}</option><option value="false">{translate("غير مفعّل")}</option></select></label>
+      <label><span>{i18n.language === "en" ? "Attendance site" : "موقع تسجيل البصمة"}</span><select value={String(draft.geofence_enabled)} onChange={(event) => { setChoosingLocation(false); setDraft({ ...draft, geofence_enabled: event.target.value === "true" }); }}><option value="false">{i18n.language === "en" ? "Approved factory sites" : "مواقع المصنع المعتمدة"}</option><option value="true">{i18n.language === "en" ? "Site for this shift" : "موقع خاص بهذه الوردية"}</option></select></label>
        <label><span>{translate("خط العرض")}</span><input type="number" step="any" required={draft.geofence_enabled} disabled={!draft.geofence_enabled} value={draft.geofence_center_lat ?? ""} onChange={(event) => setDraft({ ...draft, geofence_center_lat: event.target.value ? Number(event.target.value) : null })} /></label><label><span>{translate("خط الطول")}</span><input type="number" step="any" required={draft.geofence_enabled} disabled={!draft.geofence_enabled} value={draft.geofence_center_lng ?? ""} onChange={(event) => setDraft({ ...draft, geofence_center_lng: event.target.value ? Number(event.target.value) : null })} /></label><label><span>{translate("نصف القطر بالمتر")}</span><input type="number" min="20" max="5000" disabled={!draft.geofence_enabled} value={draft.geofence_radius_meters} onChange={(event) => setDraft({ ...draft, geofence_radius_meters: Number(event.target.value) })} /></label>
-      <button className="hr-location" type="button" disabled={!draft.geofence_enabled || busy === "location"} onClick={useCurrentLocation}><LocateFixed size={16} />{busy === "location" ? translate("جارٍ تحديد الموقع…") : translate("استخدام موقعي كمركز")}</button>
-    </div><footer><button className="hr-primary" disabled={busy === "shift" || busy === "location"}>{busy === "shift" ? translate("جارٍ الحفظ…") : translate("حفظ الوردية")}</button><button type="button" disabled={busy === "shift"} onClick={closeShift}>{translate("إلغاء")}</button></footer></form></div>}
+      <button className="hr-location" type="button" disabled={choosingLocation || busy === "location" || busy === "shift"} onClick={useCurrentLocation}><LocateFixed size={16} />{busy === "location" ? translate("جارٍ تحديد الموقع…") : translate("استخدام موقعي كمركز")}</button>
+      <button className="hr-location" type="button" disabled={choosingLocation || busy === "location" || busy === "shift"}
+        onClick={() => { setError(""); setChoosingLocation(true); }}><MapPin size={16} />
+        {i18n.language === "en" ? "Choose shift site on map" : "تحديد موقع الوردية على الخريطة"}
+      </button>
+      {choosingLocation && <div style={{ gridColumn: "1 / -1" }}>
+        <Suspense fallback={<p role="status">{i18n.language === "en" ? "Loading map…" : "جارٍ تحميل الخريطة…"}</p>}>
+          <AttendanceSiteMap
+            initial={draft.geofence_center_lat !== null && draft.geofence_center_lng !== null
+              ? { latitude: Number(draft.geofence_center_lat), longitude: Number(draft.geofence_center_lng) } : undefined}
+            english={i18n.language === "en"} onChoose={setShiftLocation} onCancel={() => setChoosingLocation(false)}
+          />
+        </Suspense>
+      </div>}
+    </div><footer><button className="hr-primary" disabled={choosingLocation || busy === "shift" || busy === "location"}>{busy === "shift" ? translate("جارٍ الحفظ…") : translate("حفظ الوردية")}</button><button type="button" disabled={busy === "shift"} onClick={closeShift}>{translate("إلغاء")}</button></footer></form></div>}
   </div>;
 }

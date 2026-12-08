@@ -17,7 +17,7 @@ import { requireAuth, requirePermission } from "./auth";
 import { db } from "./db";
 import { readScheduledShift, readWeeklyRestDay, shiftAllowsAction } from "./scheduled-attendance";
 import { dailyBreakScope } from "./hr-single-break";
-import { readAttendanceEffectiveDate, readAttendancePolicy, enforceAttendanceLocation } from "./attendance-policy";
+import { readAttendanceEffectiveDate, readAttendancePolicy, enforceAttendanceLocation, readShiftAttendanceLocation } from "./attendance-policy";
 import { expireAttendanceForUser, reconcileAttendanceSessions } from "./attendance-session-expiry";
 import { attendanceDay, attendanceDeadline } from "../shared/attendance-calculation";
 import { requestInput, reviewInput } from "./self-service-inputs";
@@ -271,13 +271,14 @@ router.post("/attendance", handle(async (req, res) => {
     if (!employee?.included || employee.status !== "active" || employee.systemUser)
       throw httpError("هذا المستخدم غير مشمول بالحضور", 403);
     const policy = await readAttendancePolicy(tx);
-    enforceAttendanceLocation(policy, input);
     await expireAttendanceForUser(tx, userId, now);
     if (input.action === "check_in") {
       const scheduled = policy.scheduledAttendance ? await readScheduledShift(tx, userId, now) : undefined;
       if (policy.scheduledAttendance && !scheduled?.canCheckIn)
         throw httpError("التسجيل خارج نافذة حضور الوردية", 409, "OUTSIDE_CHECKIN_WINDOW");
       const occurrence = scheduled?.canCheckIn ? scheduled : undefined;
+      const shiftLocation = occurrence ? await readShiftAttendanceLocation(tx, occurrence.id) : undefined;
+      enforceAttendanceLocation(policy, input, shiftLocation);
       const shiftDate = occurrence?.day ?? attendanceDay(now);
       const existing = await tx.select({ id: attendance_sessions.id })
         .from(attendance_sessions)
@@ -301,7 +302,7 @@ router.post("/attendance", handle(async (req, res) => {
         expected_minutes: occurrence ? (occurrence.policy.weeklyRest ? 0 : 480) : policy.basicWindowMinutes - policy.basicBreakMinutes,
         check_in_at: now,
         session_status: "open",
-        policy_snapshot: occurrence?.policy ?? { maxSessionMinutes: policy.maxSessionMinutes,
+        policy_snapshot: occurrence ? { ...occurrence.policy, shiftLocation } : { maxSessionMinutes: policy.maxSessionMinutes,
           basicWindowMinutes: policy.basicWindowMinutes, basicBreakMinutes: policy.basicBreakMinutes },
       }).returning({ id: attendance_sessions.id, check_in_at: attendance_sessions.check_in_at });
       await tx.insert(attendance_events).values({
@@ -332,6 +333,8 @@ router.post("/attendance", handle(async (req, res) => {
     if (!session) {
       throw httpError("لا توجد جلسة حضور نشطة. الانصراف المفقود يحتاج تصحيحًا إداريًا", 409, "NO_OPEN_SESSION");
     }
+
+    enforceAttendanceLocation(policy, input, session.policy_snapshot?.shiftLocation);
 
     const sessionEvents = await tx.select({ id: attendance_events.id, action: attendance_events.action })
       .from(attendance_events)

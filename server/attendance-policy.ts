@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { system_settings } from "../shared/schema";
+import { shift_definitions, system_settings } from "../shared/schema";
 import { DEFAULT_ATTENDANCE_POLICY, validAttendancePolicy } from "../shared/attendance-calculation";
 import { db } from "./db";
 import { distanceMeters } from "./shift-geofence";
@@ -12,6 +12,28 @@ export const siteInput = z.object({
   longitude: z.number().finite().min(-180).max(180),
   radiusMeters: z.number().int().min(20).max(5000),
 }).strict();
+
+const shiftLocationInput = siteInput.omit({ name: true });
+type ShiftLocation = z.infer<typeof shiftLocationInput>;
+
+export async function readShiftAttendanceLocation(reader: Pick<typeof db, "select">, shiftId: string) {
+  const [shift] = await reader.select({
+    enabled: shift_definitions.geofence_enabled,
+    latitude: shift_definitions.geofence_center_lat,
+    longitude: shift_definitions.geofence_center_lng,
+    radiusMeters: shift_definitions.geofence_radius_meters,
+  }).from(shift_definitions).where(eq(shift_definitions.id, shiftId));
+  if (!shift?.enabled) return undefined;
+  const location = shiftLocationInput.safeParse({
+    latitude: shift.latitude === null ? null : Number(shift.latitude),
+    longitude: shift.longitude === null ? null : Number(shift.longitude),
+    radiusMeters: shift.radiusMeters,
+  });
+  if (!location.success) throw Object.assign(new Error("حدد موقعًا صالحًا لهذه الوردية من الموارد البشرية"), {
+    status: 409, code: "INVALID_GEOFENCE",
+  });
+  return location.data;
+}
 
 export const attendancePolicyInput = z.object({
   maxSessionMinutes: z.number().int().min(60).max(1440),
@@ -47,15 +69,16 @@ export async function readAttendancePolicy(reader: Pick<typeof db, "select"> = d
 export function enforceAttendanceLocation(
   policy: Awaited<ReturnType<typeof readAttendancePolicy>>,
   input: { latitude: number; longitude: number; accuracy: number },
+  shiftLocation?: ShiftLocation,
 ) {
   if (!policy.configured) throw Object.assign(new Error("يجب اعتماد إعدادات الحضور ونطاق الموقع من إدارة الموارد البشرية أولًا"), { status: 409, code: "INVALID_GEOFENCE" });
-  if (policy.scheduledAttendance) {
-    const sites = policy.sites?.length ? policy.sites : policy.centerLat !== null && policy.centerLng !== null
+  if (policy.scheduledAttendance || shiftLocation) {
+    const sites = shiftLocation ? [shiftLocation] : policy.sites?.length ? policy.sites : policy.centerLat !== null && policy.centerLng !== null
       ? [{ latitude: policy.centerLat, longitude: policy.centerLng, radiusMeters: policy.radiusMeters }] : [];
     if (input.accuracy > 300)
       throw Object.assign(new Error("دقة الموقع المطلوبة 300 متر أو أفضل"), { status: 403, code: "LOW_LOCATION_ACCURACY" });
     if (!sites.some(site => distanceMeters(input.latitude, input.longitude, site.latitude, site.longitude) <= site.radiusMeters))
-      throw Object.assign(new Error("موقعك خارج مواقع الحضور المعتمدة"), { status: 403, code: "OUTSIDE_GEOFENCE" });
+      throw Object.assign(new Error(shiftLocation ? "موقعك خارج النطاق المحدد لهذه الوردية" : "موقعك خارج مواقع الحضور المعتمدة"), { status: 403, code: "OUTSIDE_GEOFENCE" });
     return;
   }
   if (!policy.geofenceEnabled) return;

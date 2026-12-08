@@ -329,3 +329,30 @@ test("factory shifts use a saved site, server windows, eight credited hours and 
     await pool.query("DELETE FROM user_shift_assignments WHERE user_id=1 AND shift_id='factory-night'");
   }
 });
+
+test("a shift site overrides factory sites and stays fixed for an open session", async () => {
+  const response = await fetch(`${base}/factory-attendance`, { method: "PUT", headers: adminHeaders,
+    body: JSON.stringify({ scheduledAttendance: true,
+      sites: [{ name: "Factory", latitude: 24, longitude: 46, radiusMeters: 300 }] }) });
+  expect(response.status).toBe(200);
+  const shift = { latitude: 25, longitude: 46 };
+  await pool.query(`UPDATE shift_definitions SET geofence_enabled=true, geofence_center_lat=25,
+    geofence_center_lng=46, geofence_radius_meters=300 WHERE id='factory-night';
+    INSERT INTO user_shift_assignments(user_id,shift_id,assigned_at) VALUES (1,'factory-night','2027-01-01T00:00:00+03:00');`);
+  jest.useFakeTimers({ doNotFake: ["nextTick", "queueMicrotask", "setImmediate", "clearImmediate",
+    "setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "hrtime"] });
+  try {
+    jest.setSystemTime(new Date("2027-01-02T20:00:00+03:00"));
+    expect((await punch("check_in")).status).toBe(403);
+    expect((await punch("check_in", shift)).status).toBe(200);
+    await pool.query("UPDATE shift_definitions SET geofence_center_lat=26 WHERE id='factory-night'");
+    jest.setSystemTime(new Date("2027-01-03T07:00:00+03:00"));
+    expect((await punch("check_out", { latitude: 26, longitude: 46 })).status).toBe(403);
+    expect((await punch("check_out", shift)).status).toBe(200);
+  } finally {
+    jest.useRealTimers();
+    await pool.query(`DELETE FROM user_shift_assignments WHERE user_id=1 AND shift_id='factory-night';
+      UPDATE shift_definitions SET geofence_enabled=false, geofence_center_lat=NULL,
+        geofence_center_lng=NULL WHERE id='factory-night';`);
+  }
+});

@@ -4,6 +4,7 @@ export type AttendancePolicy = {
   basicWindowMinutes: number;
   basicBreakMinutes: number;
   creditRule?: "eight_hours";
+  shiftLocation?: { latitude: number; longitude: number; radiusMeters: number };
   creditStartAt?: string;
   weeklyRest?: boolean;
   breakStartAt?: string;
