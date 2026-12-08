@@ -26,7 +26,7 @@ type ActiveShift = {
   centerLat?: number | null;
   centerLng?: number | null;
 };
-type SessionPolicy = { maxSessionMinutes: number; basicWindowMinutes: number; basicBreakMinutes: number; geofenceEnabled: boolean; centerLat: number | null; centerLng: number | null; radiusMeters: number | null; configured: boolean };
+type SessionPolicy = { scheduledAttendance?: boolean; maxSessionMinutes: number; basicWindowMinutes: number; basicBreakMinutes: number; geofenceEnabled: boolean; centerLat: number | null; centerLng: number | null; radiusMeters: number | null; configured: boolean };
 type CurrentSession = { id: number; shiftDate?: string; accountingDay?: string; accountingday?: string; incomplete?: boolean; sessionStatus?: "open" | "completed" | "missing_checkout"; startedAt?: string | null; startAt?: string | null; start?: string | null; checkInAt?: string | null; windowEndAt?: string | null; endedAt?: string | null; end?: string | null };
 type AttendanceData = { events: AttendanceEvent[]; dayStatuses?: AttendanceDayStatus[]; absenceAssessmentBlocked?: boolean; status: "out" | "working" | "break"; month: string; daysPresent: number; currentSession?: CurrentSession | null; unresolvedIncompleteSession?: { id: number; shiftDate: string } | null; activeShift: ActiveShift | null; withinShiftWindow: boolean; allowedActions?: string[]; policy?: SessionPolicy; serverNow: string; workedSeconds: number; sessionStartedAt: string | null; actionTimes: Partial<Record<AttendanceAction, string>> };
 
@@ -359,7 +359,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
                     <strong>{geofenceConfigured
                       ? geofenceEnabled ? localized("التحقق من الموقع مفعّل", "Location verification is on") : localized("التحقق من الموقع غير مفعّل", "Location verification is off")
                       : localized("إعداد الموقع مطلوب", "Location setup required")}</strong>
-                    {geofenceConfigured && geofenceEnabled && (attendance?.policy?.radiusMeters ?? attendance?.activeShift?.radiusMeters) != null &&
+                    {!attendance?.policy?.scheduledAttendance && geofenceConfigured && geofenceEnabled && (attendance?.policy?.radiusMeters ?? attendance?.activeShift?.radiusMeters) != null &&
                       <span>{localized("نطاق", "Radius")} {attendance?.policy?.radiusMeters ?? attendance?.activeShift?.radiusMeters} {localized("م", "m")}</span>}
                   </div>
                   <div className="self-shift-geofence">
@@ -370,8 +370,9 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
                           : localized("لا يوجد تقييد جغرافي", "No geofence restriction")}
                     </span>
                     <small>
-                      {attendance?.policy
-                        ? localized(
+                      {attendance?.policy?.scheduledAttendance && attendance.activeShift?.startTime && attendance.activeShift.endTime
+                        ? attendance.activeShift.startTime + " – " + attendance.activeShift.endTime
+                        : attendance?.policy ? localized(
                           `حد الجلسة ${attendance.policy.maxSessionMinutes} دقيقة · الأساسي ${attendance.policy.basicWindowMinutes} دقيقة · الاستراحة الأساسية ${attendance.policy.basicBreakMinutes} دقيقة.`,
                           `${attendance.policy.maxSessionMinutes}-minute session limit · ${attendance.policy.basicWindowMinutes}-minute basic window · ${attendance.policy.basicBreakMinutes}-minute basic break.`,
                         )

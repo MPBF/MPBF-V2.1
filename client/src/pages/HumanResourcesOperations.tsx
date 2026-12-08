@@ -25,6 +25,7 @@ export type HrEmployee = {
   section_name?: string | null;
 };
 type AttendancePolicy = {
+  scheduledAttendance?: boolean;
   maxSessionMinutes: number;
   basicWindowMinutes: number;
   basicBreakMinutes: number;
@@ -597,7 +598,7 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
       </section>}
 
       {tab === "audit" && <>
-        <div className="hr-ops-head"><div><span>{translate("تدقيق الحضور")}</span><h3>{translate("سجل التدقيق")}</h3><p>{auditTranslate("أيام الشهر لكل موظف وفق تاريخ الحضور المحاسبي؛ مرجع الوردية التاريخي للعرض فقط ولا يحدد وقت التسجيل.", "Calendar days by accounting check-in date; historical shift references are informational and never restrict recording time.")}</p></div></div>
+        <div className="hr-ops-head"><div><span>{translate("تدقيق الحضور")}</span><h3>{translate("سجل التدقيق")}</h3><p>{auditTranslate("يعرض السجل الحركات بحسب تاريخ بداية الوردية، بما فيها الورديات التي تمتد إلى اليوم التالي.", "Records are grouped by shift start date, including shifts that continue into the following day.")}</p></div></div>
         <section className="hr-attendance-policy" aria-labelledby="hr-attendance-policy-title">
           <header className="hr-attendance-policy-head">
             <span className="hr-policy-icon" aria-hidden="true"><MapPin size={18} /></span>
@@ -606,14 +607,17 @@ export default function HumanResourcesOperations({ tab, employees, refreshToken 
               {attendancePolicy.configured ? auditTranslate("مهيأ", "Configured") : auditTranslate("الإعداد مطلوب", "Setup required")}
             </span>}
           </header>
-          <p className="hr-policy-intro">{auditTranslate(
+          <p className="hr-policy-intro">{attendancePolicy?.scheduledAttendance
+            ? auditTranslate("تُحدَّد أوقات التسجيل من تعريف الوردية، وتُدار مواقع التسجيل من إعدادات المصنع.",
+                "Shift definitions set registration windows. Manage approved sites in Factory settings.")
+            : auditTranslate(
             "تبدأ الجلسة عند بصمة الحضور ولا تعتمد على تعيين وردية أو وقت ثابت. السبت إلى الخميس أيام عمل، والجمعة راحة أسبوعية؛ كل عمل فعلي يوم الجمعة إضافي.",
             "Sessions begin at check-in and are not tied to shift assignments or fixed hours. Saturday–Thursday are workdays; Friday is the weekly rest day and all actual Friday work is overtime.",
           )}</p>
           {policyLoadError ? <div className="hr-policy-error" role="alert">
             <AlertTriangle size={16} /><span>{policyLoadError}</span><button type="button" disabled={loading} onClick={() => void load()}>{auditTranslate("إعادة المحاولة", "Retry")}</button>
           </div> : policyLoading && !attendancePolicy ? <div className="hr-policy-skeleton" role="status">{auditTranslate("جارٍ تحميل إعدادات الحضور…", "Loading attendance settings…")}</div>
-            : attendancePolicy && <form className="hr-policy-form" onSubmit={(event) => void saveAttendancePolicy(event)}>
+            : attendancePolicy && !attendancePolicy.scheduledAttendance && <form className="hr-policy-form" onSubmit={(event) => void saveAttendancePolicy(event)}>
               <div className="hr-policy-fields">
                 <label><span>{auditTranslate("أقصى مدة للجلسة (دقيقة)", "Maximum session (minutes)")}</span><input required type="number" min={1} max={1440} step={1} value={attendancePolicy.maxSessionMinutes} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, maxSessionMinutes: Number(event.target.value) })} /></label>
                 <label><span>{auditTranslate("نافذة العمل الأساسي (دقيقة)", "Basic work window (minutes)")}</span><input required type="number" min={1} max={1439} step={1} value={attendancePolicy.basicWindowMinutes} onChange={(event) => setAttendancePolicy({ ...attendancePolicy, basicWindowMinutes: Number(event.target.value) })} /></label>
