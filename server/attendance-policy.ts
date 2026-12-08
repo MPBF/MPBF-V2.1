@@ -38,12 +38,12 @@ export function enforceAttendanceLocation(
   policy: Awaited<ReturnType<typeof readAttendancePolicy>>,
   input: { latitude: number; longitude: number },
 ) {
-  if (!policy.configured) throw Object.assign(new Error("يجب اعتماد إعدادات الحضور ونطاق الموقع من إدارة الموارد البشرية أولًا"), { status: 409 });
+  if (!policy.configured) throw Object.assign(new Error("يجب اعتماد إعدادات الحضور ونطاق الموقع من إدارة الموارد البشرية أولًا"), { status: 409, code: "INVALID_GEOFENCE" });
   if (!policy.geofenceEnabled) return;
   if (policy.centerLat === null || policy.centerLng === null)
-    throw Object.assign(new Error("إعداد نطاق الحضور غير مكتمل"), { status: 409 });
+    throw Object.assign(new Error("إعداد نطاق الحضور غير مكتمل"), { status: 409, code: "INVALID_GEOFENCE" });
   if (distanceMeters(input.latitude, input.longitude, policy.centerLat, policy.centerLng) > policy.radiusMeters)
-    throw Object.assign(new Error("موقعك خارج نطاق الحضور المسموح"), { status: 403 });
+    throw Object.assign(new Error("موقعك خارج نطاق الحضور المسموح"), { status: 403, code: "OUTSIDE_GEOFENCE" });
 }
 
 export async function readAttendanceEffectiveDate(reader: Pick<typeof db, "select"> = db): Promise<string | undefined> {
