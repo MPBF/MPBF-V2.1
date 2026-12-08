@@ -100,8 +100,13 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
     event.preventDefault();
     if (!draft || choosingLocation || busy === "location") return;
     if (draft.start_time === draft.end_time) { setError(translate("وقت بداية الوردية ونهايتها لا يمكن أن يتساويا.")); return; }
-    if (draft.geofence_enabled && (draft.geofence_center_lat === null || draft.geofence_center_lng === null)) {
-      setError(translate("حدد إحداثيات مركز النطاق الجغرافي قبل حفظ الوردية.")); return;
+    const hasValidPoint = draft.geofence_center_lat !== null && draft.geofence_center_lng !== null
+      && Number.isFinite(Number(draft.geofence_center_lat)) && Number.isFinite(Number(draft.geofence_center_lng));
+    if (draft.geofence_enabled && !hasValidPoint) {
+      setError(i18n.language === "en"
+        ? "Choose the shift site on the map or use your current location before saving."
+        : "اختر موقع الوردية من الخريطة أو استخدم موقعك الحالي قبل حفظ الوردية.");
+      return;
     }
     setBusy("shift"); setError(""); setNotice("");
     try {
@@ -109,8 +114,8 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
       const payload = {
         ...editable,
         name_en: draft.name_en || null,
-        geofence_center_lat: draft.geofence_center_lat === null ? null : Number(draft.geofence_center_lat),
-        geofence_center_lng: draft.geofence_center_lng === null ? null : Number(draft.geofence_center_lng),
+        geofence_center_lat: draft.geofence_enabled && hasValidPoint ? Number(draft.geofence_center_lat) : null,
+        geofence_center_lng: draft.geofence_enabled && hasValidPoint ? Number(draft.geofence_center_lng) : null,
         geofence_radius_meters: Number(draft.geofence_radius_meters),
         early_checkin_minutes: Number(draft.early_checkin_minutes),
         late_checkout_minutes: Number(draft.late_checkout_minutes),
@@ -158,6 +163,9 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
   const useCurrentLocation = () => {
     if (!draft) return;
     if (!navigator.geolocation) {
+      setError(i18n.language === "en"
+        ? "This browser does not provide device location. Choose the shift site on the map."
+        : "المتصفح لا يدعم تحديد موقع الجهاز. اختر موقع الوردية من الخريطة.");
       setChoosingLocation(true);
       return;
     }
@@ -169,8 +177,15 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
         setShiftLocation(coords);
         setBusy("");
       },
-      () => {
+      (failure) => {
         if (geoRequest.current !== request) return;
+        setError(failure.code === 1
+          ? (i18n.language === "en"
+            ? "Location permission was denied. Choose the shift site on the map."
+            : "لم يسمح المتصفح بالوصول إلى موقع الجهاز. اختر موقع الوردية من الخريطة.")
+          : (i18n.language === "en"
+            ? "Could not determine your location. Choose the shift site on the map."
+            : "تعذّر تحديد موقعك الحالي. اختر موقع الوردية من الخريطة."));
         setChoosingLocation(true); setBusy("");
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
@@ -200,12 +215,12 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
     <div id={`hr-panel-${tab}`} role="tabpanel" aria-labelledby={`hr-tab-${tab}`}>
     {tab === "shifts" && <>
     <section className="hr-shift-section">
-      <div className="hr-section-head"><div><span>{translate("تعريفات التشغيل")}</span><h3>{translate("الورديات الحالية")}</h3></div><button className="hr-primary" type="button" onClick={() => { setEditingId(null); setDraft({ ...emptyShift, id: `shift-${Date.now()}` }); }}><Plus size={17} />{" "}{translate("إضافة وردية")}</button></div>
+      <div className="hr-section-head"><div><span>{translate("تعريفات التشغيل")}</span><h3>{translate("الورديات الحالية")}</h3></div><button className="hr-primary" type="button" onClick={() => { setError(""); setChoosingLocation(false); setEditingId(null); setDraft({ ...emptyShift, id: `shift-${Date.now()}` }); }}><Plus size={17} />{" "}{translate("إضافة وردية")}</button></div>
       <div className="hr-shift-grid">{data.shifts.map((shift) => <article className={`hr-shift-card ${shift.is_active ? "" : "inactive"}`} key={shift.id}>
         <div className="hr-shift-top"><div className="hr-shift-clock"><Clock3 size={19} /></div><div><strong>{shiftName(shift)}</strong><small>{i18n.language === "en" ? shift.id : shift.name_en || shift.id}</small></div><span>{shift.assigned_users}{" "}{translate("موظف")}</span></div>
         <div className="hr-shift-time"><b>{shift.start_time}</b><i /><b>{shift.end_time}</b></div>
          <div className="hr-shift-meta"><span><MapPin size={13} />{shift.geofence_enabled ? `${shift.geofence_radius_meters} متر` : (i18n.language === "en" ? "Factory sites" : "مواقع المصنع")}</span><span>{translate("تُحتسب الوردية في يوم بدايتها")}</span><span>{translate("سماح ±")}{" "}{shift.early_checkin_minutes}/{shift.late_checkout_minutes}{" "}{translate("د")}</span></div>
-        <footer><button type="button" onClick={() => { setEditingId(shift.id); setDraft({ ...shift }); }}><Edit3 size={15} />{" "}{translate("تعديل")}</button><button type="button" disabled={busy === `delete-${shift.id}`} onClick={() => void removeShift(shift)}><Trash2 size={15} />{" "}{translate("حذف")}</button></footer>
+        <footer><button type="button" onClick={() => { setError(""); setChoosingLocation(false); setEditingId(shift.id); setDraft({ ...shift }); }}><Edit3 size={15} />{" "}{translate("تعديل")}</button><button type="button" disabled={busy === `delete-${shift.id}`} onClick={() => void removeShift(shift)}><Trash2 size={15} />{" "}{translate("حذف")}</button></footer>
       </article>)}{!loading && !data.shifts.length && <div className="hr-empty">{translate("لا توجد ورديات. أنشئ الوردية الأولى للبدء.")}</div>}</div>
     </section>
 
@@ -233,13 +248,34 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
         value={draft.break_window_start ?? ""} onChange={event => setDraft({ ...draft, break_window_start: event.target.value || null })} /></label>
       <label><span>{i18n.language === "en" ? "Break window ends" : "نهاية نافذة الاستراحة"}</span><input type="time"
         value={draft.break_window_end ?? ""} onChange={event => setDraft({ ...draft, break_window_end: event.target.value || null })} /></label>
-      <label><span>{i18n.language === "en" ? "Attendance site" : "موقع تسجيل البصمة"}</span><select value={String(draft.geofence_enabled)} onChange={(event) => { setChoosingLocation(false); setDraft({ ...draft, geofence_enabled: event.target.value === "true" }); }}><option value="false">{i18n.language === "en" ? "Approved factory sites" : "مواقع المصنع المعتمدة"}</option><option value="true">{i18n.language === "en" ? "Site for this shift" : "موقع خاص بهذه الوردية"}</option></select></label>
-       <label><span>{translate("خط العرض")}</span><input type="number" step="any" required={draft.geofence_enabled} disabled={!draft.geofence_enabled} value={draft.geofence_center_lat ?? ""} onChange={(event) => setDraft({ ...draft, geofence_center_lat: event.target.value ? Number(event.target.value) : null })} /></label><label><span>{translate("خط الطول")}</span><input type="number" step="any" required={draft.geofence_enabled} disabled={!draft.geofence_enabled} value={draft.geofence_center_lng ?? ""} onChange={(event) => setDraft({ ...draft, geofence_center_lng: event.target.value ? Number(event.target.value) : null })} /></label><label><span>{translate("نصف القطر بالمتر")}</span><input type="number" min="20" max="5000" disabled={!draft.geofence_enabled} value={draft.geofence_radius_meters} onChange={(event) => setDraft({ ...draft, geofence_radius_meters: Number(event.target.value) })} /></label>
-      <button className="hr-location" type="button" disabled={choosingLocation || busy === "location" || busy === "shift"} onClick={useCurrentLocation}><LocateFixed size={16} />{busy === "location" ? translate("جارٍ تحديد الموقع…") : translate("استخدام موقعي كمركز")}</button>
-      <button className="hr-location" type="button" disabled={choosingLocation || busy === "location" || busy === "shift"}
-        onClick={() => { setError(""); setChoosingLocation(true); }}><MapPin size={16} />
-        {i18n.language === "en" ? "Choose shift site on map" : "تحديد موقع الوردية على الخريطة"}
-      </button>
+      <label><span>{i18n.language === "en" ? "Attendance site" : "موقع تسجيل البصمة"}</span><select value={String(draft.geofence_enabled)} onChange={(event) => { const enabled = event.target.value === "true"; setChoosingLocation(false); setError(""); setDraft({ ...draft, geofence_enabled: enabled }); }}><option value="false">{i18n.language === "en" ? "Approved factory sites" : "مواقع المصنع المعتمدة"}</option><option value="true">{i18n.language === "en" ? "Site for this shift" : "موقع خاص بهذه الوردية"}</option></select></label>
+      <label><span>{translate("نصف القطر بالمتر")}</span><input type="number" min="20" max="5000" disabled={!draft.geofence_enabled} value={draft.geofence_radius_meters} onChange={(event) => setDraft({ ...draft, geofence_radius_meters: Number(event.target.value) })} /></label>
+      <div className="hr-site-picker">
+        <div className="hr-site-summary">
+          <MapPin size={16} aria-hidden="true" />
+          <div>
+            <strong>{draft.geofence_enabled
+              ? (draft.geofence_center_lat !== null && draft.geofence_center_lng !== null
+                ? (i18n.language === "en" ? "Selected shift site" : "تم تحديد موقع الوردية")
+                : (i18n.language === "en" ? "No site selected yet" : "لم يتم تحديد موقع للوردية بعد"))
+              : (i18n.language === "en" ? "Using approved factory sites" : "تستخدم الوردية مواقع المصنع المعتمدة")}</strong>
+            {draft.geofence_enabled && draft.geofence_center_lat !== null && draft.geofence_center_lng !== null ? (
+              <span dir="ltr">{Number(draft.geofence_center_lat).toFixed(6)}, {Number(draft.geofence_center_lng).toFixed(6)}</span>
+            ) : (
+              <small>{i18n.language === "en"
+                ? "Pick a point on the map or use your current location."
+                : "اختر الموقع من الخريطة أو استخدم موقعك الحالي."}</small>
+            )}
+          </div>
+        </div>
+        <div className="hr-site-actions">
+          <button className="hr-location" type="button" disabled={choosingLocation || busy === "location" || busy === "shift"} onClick={useCurrentLocation}><LocateFixed size={16} />{busy === "location" ? translate("جارٍ تحديد الموقع…") : (i18n.language === "en" ? "Use my location" : "استخدام موقعي")}</button>
+          <button className="hr-location" type="button" disabled={choosingLocation || busy === "location" || busy === "shift"}
+            onClick={() => { setError(""); setChoosingLocation(true); }}><MapPin size={16} />
+            {i18n.language === "en" ? "Choose on map" : "اختيار من الخريطة"}
+          </button>
+        </div>
+      </div>
       {choosingLocation && <div style={{ gridColumn: "1 / -1" }}>
         <Suspense fallback={<p role="status">{i18n.language === "en" ? "Loading map…" : "جارٍ تحميل الخريطة…"}</p>}>
           <AttendanceSiteMap
