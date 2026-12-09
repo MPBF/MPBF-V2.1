@@ -119,12 +119,18 @@ const leaveRangeLabel = (start?: string | null, end?: string | null) => {
 };
 
 async function locate(accuracyLimit?: number) {
+  const embedded = (() => { try { return window.self !== window.top; } catch { return true; } })();
   return locateAttendancePosition({
     geolocation: navigator.geolocation,
     accuracyLimit,
     messages: {
       unsupported: translate("المتصفح لا يدعم تحديد الموقع. لا يمكن تسجيل الحضور من هذا الجهاز."),
-      permissionDenied: translate("يجب السماح بالوصول إلى الموقع لتسجيل هذا الإجراء."),
+      permissionDenied: embedded
+        ? localized(
+          "نافذة المعاينة المدمجة تمنع الوصول إلى موقع الجهاز. افتح التطبيق في تبويب مستقل بالمتصفح لتسجيل هذا الإجراء.",
+          "The embedded preview blocks device location. Open the app in a separate browser tab to record this action.",
+        )
+        : translate("يجب السماح بالوصول إلى الموقع لتسجيل هذا الإجراء."),
       timeout: translate("تعذر تحديد الموقع في الوقت المحدد. حاول مرة أخرى في مكان مفتوح."),
       unavailable: translate("تعذر تحديد الموقع. تحقق من إعدادات الموقع ثم أعد المحاولة."),
       missingAccuracy: localized(
