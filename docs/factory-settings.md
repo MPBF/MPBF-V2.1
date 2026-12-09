@@ -11,7 +11,7 @@ hours, rest days or overtime settings. Existing values are not migrated on load.
 | Company names/contact/language/logo | Branding, reports and identity consumers | Factory identity |
 | `company_profile.working_hours_per_day` | No active attendance calculation consumer | Retained, not shown or written by identity |
 | `factory_timezone` | No active attendance calculation consumer; attendance dates use Riyadh | Retained, not shown as an effective option |
-| `attendance_session_policy.sites` | Factory geofence; HR shift-site selectors; new attendance-session snapshots | Map-first sites editor |
+| `attendance_session_policy.sites` | Factory geofence (sole location source for all shifts & daily sessions); new attendance-session snapshots | Map-first sites editor |
 | Legacy center coordinates | Read compatibility when there is no explicit sites list | Converted to an explicit site only on intentional attendance save |
 | `dailyBasicHours` | Scheduled-shift snapshot basic window | Advanced attendance policy |
 | `weeklyRestDay` | Scheduled attendance, HR summaries, explicit attendance import | Advanced attendance policy |
@@ -40,9 +40,9 @@ hours. Policy labels distinguish scheduled-shift options from daily sessions.
   editor draft. Staging a point/site is not server approval.
 - Site rows compare against the last server response. Modified/new rows remain
   visibly unapproved until a successful save.
-- Removal requires explicit draft confirmation. A site referenced by any shift
-  cannot be removed on the server. HR must change that reference first; the
-  server never broadens a shift to all factory sites as a deletion side effect.
+- Removal requires explicit draft confirmation. Locations are managed centrally
+  in Factory Settings rather than per shift; removing a site clears any legacy
+  shift-level site references while open sessions keep their frozen snapshot.
 - New site identities are independent UUIDs, retained in client save/retry
   payloads. Missing IDs from older clients receive new server-generated
   identities, never array-position identities; duplicate explicit IDs are

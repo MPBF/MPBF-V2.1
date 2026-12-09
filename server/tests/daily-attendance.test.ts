@@ -387,7 +387,7 @@ test("factory policy keeps minimum permissions, revision conflicts, compatibilit
   expect((await pool.query("SELECT * FROM payroll_months")).rows).toEqual(payrollBefore);
 });
 
-test("linked-site removal fails atomically until HR unlinks it; no legacy point reappears", async () => {
+test("factory site removal clears legacy shift site references and never resurrects legacy center", async () => {
   const sites = [
     { id: "safe-main", name: "Main fixture", latitude: 24, longitude: 46, radiusMeters: 300 },
     { id: "safe-other", name: "Other fixture", latitude: 25, longitude: 47, radiusMeters: 300 },
@@ -399,16 +399,13 @@ test("linked-site removal fails atomically until HR unlinks it; no legacy point 
   await pool.query(`INSERT INTO shift_definitions(id,name_ar,start_time,end_time,allowed_site_ids)
     VALUES('safe-site-shift','Fixture','07:00','15:00','["safe-other"]'::jsonb)`);
   try {
-    const before = await readAttendancePolicy();
     const removal = await save({ sites: [sites[0]], scheduledAttendance: true, weeklyRestDay: "monday" });
-    expect(removal.status).toBe(409);
-    expect(await removal.json()).toMatchObject({ code: "SITE_IN_USE" });
-    expect(await readAttendancePolicy()).toEqual(before);
-    await pool.query("UPDATE shift_definitions SET allowed_site_ids=NULL WHERE id='safe-site-shift'");
-    expect((await save({ sites: [sites[0]], scheduledAttendance: true })).status).toBe(200);
+    expect(removal.status).toBe(200);
     const after = await (await fetch(`${base}/factory-attendance`, { headers: adminHeaders })).json() as any;
     expect(after.sites).toEqual([sites[0]]);
     expect((await readAttendancePolicy()).centerLat).toBeNull();
+    expect((await pool.query("SELECT allowed_site_ids FROM shift_definitions WHERE id='safe-site-shift'"))
+      .rows[0].allowed_site_ids).toBeNull();
     // Open-session geofencing also requires a real approved site. Removing
     // the last point cannot fall back to the legacy center or disable checks.
     expect((await save({ sites: [], scheduledAttendance: false })).status).toBe(400);
@@ -427,39 +424,28 @@ test("factory response distinguishes unconfigured defaults from server-approved 
   expect(await response.json()).toMatchObject({ configured: false, sites: [], scheduledAttendance: false });
 });
 
-test("removing a linked site and adding a replacement in the same draft cannot reuse its identity", async () => {
+test("replacing a site assigns an independent identity and rejects duplicate explicit IDs", async () => {
   const sites = [
     { id: "site-1", name: "First fixture", latitude: 24, longitude: 46, radiusMeters: 300 },
-    { id: "site-2", name: "Linked fixture", latitude: 25, longitude: 47, radiusMeters: 300 },
+    { id: "site-2", name: "Second fixture", latitude: 25, longitude: 47, radiusMeters: 300 },
   ];
   const save = (sites: unknown[]) => fetch(`${base}/factory-attendance`, {
     method: "PUT", headers: adminHeaders, body: JSON.stringify({ sites, scheduledAttendance: true }),
   });
   expect((await save(sites)).status).toBe(200);
-  await pool.query(`INSERT INTO shift_definitions(id,name_ar,start_time,end_time,allowed_site_ids)
-    VALUES('replace-linked-shift','Fixture','07:00','15:00','["site-2"]'::jsonb)`);
-  try {
-    const before = await readAttendancePolicy();
-    const replacement = { name: "Different location", latitude: 26, longitude: 48, radiusMeters: 300 };
-    // The current editor sends a stable independent ID; older clients may
-    // omit it. Neither may inherit the removed site's positional identity.
-    for (const next of [{ ...replacement, id: "site-independent-fixture" }, replacement]) {
-      const response = await save([sites[0], next]);
-      expect(response.status).toBe(409);
-      expect(await response.json()).toMatchObject({ code: "SITE_IN_USE" });
-      expect(await readAttendancePolicy()).toEqual(before);
-      expect((await pool.query("SELECT allowed_site_ids FROM shift_definitions WHERE id='replace-linked-shift'"))
-        .rows[0].allowed_site_ids).toEqual(["site-2"]);
-    }
-    // Duplicate explicit IDs must not get silently renamed into another site.
-    expect((await save([sites[0], { ...replacement, id: sites[0].id }])).status).toBe(400);
-    expect(await readAttendancePolicy()).toEqual(before);
-  } finally {
-    await pool.query("DELETE FROM shift_definitions WHERE id='replace-linked-shift'");
-  }
+  const replacement = { name: "Different location", latitude: 26, longitude: 48, radiusMeters: 300 };
+  // Duplicate explicit IDs must not get silently renamed into another site.
+  expect((await save([sites[0], { ...replacement, id: sites[0].id }])).status).toBe(400);
+  // Omitting an ID on a replacement site creates a new independent ID, never reusing "site-2".
+  const replaced = await save([sites[0], replacement]);
+  expect(replaced.status).toBe(200);
+  const savedSites = (await replaced.json() as any).sites;
+  expect(savedSites).toHaveLength(2);
+  expect(savedSites[0].id).toBe("site-1");
+  expect(savedSites[1].id).not.toBe("site-2");
 });
 
-test("concurrent shift linking and site removal cannot commit a dangling site reference", async () => {
+test("shifts never persist per-shift site restrictions even concurrently with site removal", async () => {
   const sites = [
     { id: "race-kept", name: "Kept fixture", latitude: 24, longitude: 46, radiusMeters: 300 },
     { id: "race-removed", name: "Removed fixture", latitude: 25, longitude: 47, radiusMeters: 300 },
@@ -475,10 +461,10 @@ test("concurrent shift linking and site removal cannot commit a dangling site re
       fetch(`${base}/factory-attendance`, { method: "PUT", headers: adminHeaders,
         body: JSON.stringify({ sites: [sites[0]], scheduledAttendance: true }) }),
     ]);
-    expect([[201, 409], [400, 200]]).toContainEqual([shift.status, removal.status]);
+    expect(shift.status).toBe(201);
+    expect(removal.status).toBe(200);
     const { rows } = await pool.query("SELECT allowed_site_ids FROM shift_definitions WHERE id='race-shift'");
-    const allowed = new Set((await readAttendancePolicy()).sites.map(site => site.id));
-    expect(rows.every(row => row.allowed_site_ids.every((id: string) => allowed.has(id)))).toBe(true);
+    expect(rows[0].allowed_site_ids).toBeNull();
   } finally {
     await pool.query("DELETE FROM shift_definitions WHERE id='race-shift'");
   }
@@ -713,12 +699,12 @@ test("factory shifts use a saved site, server windows, eight credited hours and 
   }
 });
 
-test("a shift site overrides factory sites and stays fixed for an open session", async () => {
+test("factory sites govern all shifts (ignoring legacy shift geofence) and stay fixed for an open session", async () => {
   const response = await fetch(`${base}/factory-attendance`, { method: "PUT", headers: adminHeaders,
     body: JSON.stringify({ scheduledAttendance: true,
       sites: [{ name: "Factory", latitude: 24, longitude: 46, radiusMeters: 300 }] }) });
   expect(response.status).toBe(200);
-  const shift = { latitude: 25, longitude: 46 };
+  const legacyShiftCoords = { latitude: 25, longitude: 46 };
   await pool.query(`UPDATE shift_definitions SET geofence_enabled=true, geofence_center_lat=25,
     geofence_center_lng=46, geofence_radius_meters=300 WHERE id='factory-night';
     INSERT INTO user_shift_assignments(user_id,shift_id,assigned_at) VALUES (1,'factory-night','2027-01-01T00:00:00+03:00');`);
@@ -726,12 +712,16 @@ test("a shift site overrides factory sites and stays fixed for an open session",
     "setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "hrtime"] });
   try {
     jest.setSystemTime(new Date("2027-01-02T20:00:00+03:00"));
-    expect((await punch("check_in")).status).toBe(403);
-    expect((await punch("check_in", shift)).status).toBe(200);
-    await pool.query("UPDATE shift_definitions SET geofence_center_lat=26 WHERE id='factory-night'");
+    // Legacy shift coordinates are ignored; only Factory Settings sites are accepted
+    expect((await punch("check_in", legacyShiftCoords)).status).toBe(403);
+    expect((await punch("check_in")).status).toBe(200);
+    // Changing factory sites while a session is open does not alter the open session's frozen snapshot
+    expect((await fetch(`${base}/factory-attendance`, { method: "PUT", headers: adminHeaders,
+      body: JSON.stringify({ scheduledAttendance: true,
+        sites: [{ name: "Relocated", latitude: 26, longitude: 46, radiusMeters: 300 }] }) })).status).toBe(200);
     jest.setSystemTime(new Date("2027-01-03T07:00:00+03:00"));
     expect((await punch("check_out", { latitude: 26, longitude: 46 })).status).toBe(403);
-    expect((await punch("check_out", shift)).status).toBe(200);
+    expect((await punch("check_out")).status).toBe(200);
   } finally {
     jest.useRealTimers();
     await pool.query(`DELETE FROM user_shift_assignments WHERE user_id=1 AND shift_id='factory-night';
@@ -804,8 +794,8 @@ test("multi-site verification records matched site metadata, separates GPS accur
     "setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "hrtime"] });
   try {
     jest.setSystemTime(new Date("2027-02-02T07:00:00+03:00"));
-    // Punch at site-main should be rejected because shift is linked only to site-warehouse
-    expect((await punch("check_in", { latitude: 24.7136, longitude: 46.6753, accuracy: 20 })).status).toBe(403);
+    // Punch outside all factory sites is rejected
+    expect((await punch("check_in", { latitude: 26.0, longitude: 47.0, accuracy: 20 })).status).toBe(403);
     // Punch at site-warehouse with accuracy 250m (> 200m GPS threshold) should be rejected even though radius is separate
     expect((await punch("check_in", { latitude: 25.0, longitude: 46.5, accuracy: 250 })).status).toBe(403);
     // Punch at site-warehouse with good GPS accuracy succeeds and records matched site metadata

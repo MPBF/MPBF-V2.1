@@ -198,13 +198,11 @@ router.put("/", async (req, res, next) => {
       const keptIds = new Set(normalizedSites.map(site => site.id));
       const removedIds = new Set(effectiveFactorySites(current).filter(site => !keptIds.has(site.id)).map(site => site.id));
       if (removedIds.size) {
-        const shifts = await tx.select({ siteIds: shift_definitions.allowed_site_ids }).from(shift_definitions);
-        if (shifts.some(shift => shift.siteIds?.some(id => removedIds.has(id)))) {
-          throw Object.assign(new Error("هذا الموقع مرتبط بوردية. عدّل مواقع الوردية في الموارد البشرية قبل إزالته."), {
-            status: 409, code: "SITE_IN_USE",
-            message_en: "This site is linked to a shift. Update the shift sites in HR before removing it.",
-          });
-        }
+        // Attendance locations are managed centrally in Factory Settings rather
+        // than per shift; clear any legacy shift-level site references when sites change.
+        await tx.update(shift_definitions)
+          .set({ allowed_site_ids: null })
+          .where(sql`${shift_definitions.allowed_site_ids} IS NOT NULL`);
       }
       const { configured: _configured, ...previous } = current;
       // Once the explicit site list is saved it is authoritative. Retaining

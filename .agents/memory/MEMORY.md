@@ -133,6 +133,6 @@
 - [ExcelJS tail rows](exceljs-tail-rows.md) — end-of-sheet spliceRows may silently retain rows; verify fixture contents or explicitly clear row values.
 - [Error logging privacy](error-logging-privacy.md) — project errors require fixed-field diagnostic projection, not message scrubbing; only recognized codes and server-generated traces.
 - [SQL console batches](replit-sql-console-batches.md) — manual console wraps selected statements in a transaction; omit explicit BEGIN/COMMIT and run the whole batch.
-- [Factory settings boundaries](factory-settings-boundaries.md) — reject linked-site removal rather than widening shift access; inactive legacy options must not appear effective.
+- [Factory settings boundaries](factory-settings-boundaries.md) — locations are managed exclusively in Factory Settings (never per shift); inactive legacy options must not appear effective.
 - [Daily GPS accuracy policy](daily-gps-accuracy-policy.md) — user approved unifying GPS accuracy on new geofenced daily sessions in a separate task; keep distance separate and grandfather open sessions.
 - [Official holidays policy](official-holidays-policy.md) — official Eid and national holidays only, separate approval permission, all worked hours count as standard Article 107 overtime once, prospective-only snapshots.
