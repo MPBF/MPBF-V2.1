@@ -1,3 +1,5 @@
+import type { AttendanceBreakMode } from "../shared/attendance-calculation";
+
 export type ShiftDefinition = {
   id: string;
   nameAr?: string;
@@ -10,6 +12,13 @@ export type ShiftDefinition = {
   breakMinutes?: number;
   breakWindowStart?: string | null;
   breakWindowEnd?: string | null;
+  cutoffTime?: string | null;
+  expectedCheckoutTime?: string | null;
+  breakMode?: AttendanceBreakMode;
+  overtimeEnabled?: boolean;
+  overtimeMaxMinutes?: number | null;
+  overtimeMultiplier?: number | null;
+  allowedSiteIds?: string[] | null;
   geofenceEnabled: boolean;
   geofenceCenterLat?: number;
   geofenceCenterLng?: number;

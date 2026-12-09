@@ -9,7 +9,7 @@ import { attendanceCalendarDate, groupAttendanceEventsByDay, type AttendanceDayS
 import "./user-dashboard.css";
 
 type AttendanceAction = "check_in" | "break_start" | "break_end" | "check_out";
-type AttendanceEvent = { id: number; action: AttendanceAction; occurred_at: string; shift_date?: string | null; latitude: number; longitude: number; accuracy: number | null };
+type AttendanceEvent = { id: number; action: AttendanceAction; occurred_at: string; shift_date?: string | null; latitude: number; longitude: number; accuracy: number | null; site_id?: string | null; site_name?: string | null; site_distance_meters?: number | null };
 type Recipient = { id: number; display_name: string | null; display_name_ar: string | null };
 type Message = { id: number; sender_id: number; recipient_id: number; sender_name: string; recipient_name: string; body: string; reply_to_id: number | null; created_at: string; read_at: string | null };
 type RequestRecord = { id: number; type: "leave" | "permission" | "other"; title: string; details: string; status: "pending" | "approved" | "rejected"; response: string | null; created_at: string; leave_start_date?: string | null; leave_end_date?: string | null };
@@ -20,6 +20,7 @@ type ActiveShift = {
   name?: string;
   startTime?: string;
   endTime?: string;
+  cutoffTime?: string | null;
   geofenceStatus?: "enabled" | "disabled" | "invalid";
   radiusMeters?: number | null;
   configured?: boolean;
@@ -27,7 +28,7 @@ type ActiveShift = {
   centerLat?: number | null;
   centerLng?: number | null;
 };
-type SessionPolicy = { scheduledAttendance?: boolean; maxSessionMinutes: number; basicWindowMinutes: number; basicBreakMinutes: number; geofenceEnabled: boolean; centerLat: number | null; centerLng: number | null; radiusMeters: number | null; configured: boolean };
+type SessionPolicy = { scheduledAttendance?: boolean; gpsAccuracyThresholdMeters?: number; maxSessionMinutes: number; basicWindowMinutes: number; basicBreakMinutes: number; geofenceEnabled: boolean; centerLat: number | null; centerLng: number | null; radiusMeters: number | null; configured: boolean };
 type CurrentSession = { id: number; shiftDate?: string; accountingDay?: string; accountingday?: string; incomplete?: boolean; sessionStatus?: "open" | "completed" | "missing_checkout"; startedAt?: string | null; startAt?: string | null; start?: string | null; checkInAt?: string | null; windowEndAt?: string | null; endedAt?: string | null; end?: string | null };
 type AttendanceData = { events: AttendanceEvent[]; dayStatuses?: AttendanceDayStatus[]; absenceAssessmentBlocked?: boolean; status: "out" | "working" | "break"; month: string; daysPresent: number; currentSession?: CurrentSession | null; unresolvedIncompleteSession?: { id: number; shiftDate: string } | null; activeShift: ActiveShift | null; withinShiftWindow: boolean; allowedActions?: string[]; policy?: SessionPolicy; serverNow: string; workedSeconds: number; sessionStartedAt: string | null; actionTimes: Partial<Record<AttendanceAction, string>> };
 
@@ -264,15 +265,16 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
 
   const registerAttendance = async (action: AttendanceAction) => {
     setBusy(action); setError(""); setErrorTitle(""); setNotice("");
+    const accuracyThreshold = attendance?.policy?.gpsAccuracyThresholdMeters ?? ATTENDANCE_LOCATION_MAX_ACCURACY;
     try {
-      const location = await locate(attendance?.policy?.scheduledAttendance ? ATTENDANCE_LOCATION_MAX_ACCURACY : undefined);
+      const location = await locate(attendance?.policy?.scheduledAttendance ? accuracyThreshold : undefined);
       await post("/attendance", { action, ...location });
       setNotice(translate("تم {{action}} بنجاح بعد التحقق من الموقع.", { action: translate(actionNames[action]) }));
       await load(true);
     } catch (cause) {
       const apiError = cause as ApiError;
       setError(apiError.message);
-      if (apiError.code === "LOW_LOCATION_ACCURACY") setErrorTitle(localized("دقة الموقع المطلوبة 300 متر أو أفضل", "Location accuracy of 300 m or better is required"));
+      if (apiError.code === "LOW_LOCATION_ACCURACY") setErrorTitle(localized(`دقة الموقع المطلوبة ${accuracyThreshold} متر أو أفضل`, `Location accuracy of ${accuracyThreshold} m or better is required`));
       else if (apiError.code === "OUTSIDE_GEOFENCE") setErrorTitle(translate("تعذر تسجيل الحضور من هذا الموقع"));
       else if (apiError.code === "INVALID_GEOFENCE") setErrorTitle(localized("إعداد الموقع المعتمد غير مكتمل", "Approved site configuration is incomplete"));
     } finally {
@@ -404,7 +406,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
                     </span>
                     <small>
                       {attendance?.policy?.scheduledAttendance && attendance.activeShift?.startTime && attendance.activeShift.endTime
-                        ? attendance.activeShift.startTime + " – " + attendance.activeShift.endTime
+                        ? `${attendance.activeShift.name ? `${attendance.activeShift.name} · ` : ""}${attendance.activeShift.startTime} – ${attendance.activeShift.endTime}${attendance.activeShift.cutoffTime ? ` · ${localized("إغلاق الدورة", "Cutoff")} ${attendance.activeShift.cutoffTime}` : ""}`
                         : attendance?.policy ? localized(
                           `حد الجلسة ${attendance.policy.maxSessionMinutes} دقيقة · الأساسي ${attendance.policy.basicWindowMinutes} دقيقة · الاستراحة الأساسية ${attendance.policy.basicBreakMinutes} دقيقة.`,
                           `${attendance.policy.maxSessionMinutes}-minute session limit · ${attendance.policy.basicWindowMinutes}-minute basic window · ${attendance.policy.basicBreakMinutes}-minute basic break.`,

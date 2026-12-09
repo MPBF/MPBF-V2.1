@@ -17,7 +17,7 @@ import { requireAuth, requirePermission } from "./auth";
 import { db } from "./db";
 import { readScheduledShift, readWeeklyRestDay, shiftAllowsAction } from "./scheduled-attendance";
 import { dailyBreakScope } from "./hr-single-break";
-import { readAttendanceEffectiveDate, readAttendancePolicy, enforceAttendanceLocation, readShiftAttendanceLocation } from "./attendance-policy";
+import { readAttendanceEffectiveDate, readAttendancePolicy, enforceAttendanceLocation, resolveShiftAllowedSites } from "./attendance-policy";
 import { expireAttendanceForUser, reconcileAttendanceSessions } from "./attendance-session-expiry";
 import { attendanceDay, attendanceDeadline } from "../shared/attendance-calculation";
 import { requestInput, reviewInput } from "./self-service-inputs";
@@ -106,6 +106,9 @@ router.get("/attendance", handle(async (req, res) => {
       latitude: attendance_events.latitude,
       longitude: attendance_events.longitude,
       accuracy: attendance_events.accuracy,
+      site_id: attendance_events.site_id,
+      site_name: attendance_events.site_name,
+      site_distance_meters: attendance_events.site_distance_meters,
     })
       .from(attendance_events)
       .leftJoin(attendance_sessions, eq(attendance_events.session_id, attendance_sessions.id))
@@ -228,7 +231,8 @@ router.get("/attendance", handle(async (req, res) => {
     status,
     month,
     daysPresent,
-    activeShift: { id: "daily-session", name: scheduled?.name ?? "جلسة الحضور", startTime: scheduled?.startTime ?? "", endTime: scheduled?.endTime ?? "",
+    activeShift: { id: scheduled?.id ?? "daily-session", name: scheduled?.name ?? "جلسة الحضور", startTime: scheduled?.startTime ?? "", endTime: scheduled?.endTime ?? "",
+      cutoffTime: scheduled?.cutoffTime ?? null,
       geofenceStatus: !policy.configured ? "invalid" : policy.geofenceEnabled ? "enabled" : "disabled",
       radiusMeters: policy.geofenceEnabled ? policy.radiusMeters : null },
     policy,
@@ -277,15 +281,18 @@ router.post("/attendance", handle(async (req, res) => {
       if (policy.scheduledAttendance && !scheduled?.canCheckIn)
         throw httpError("التسجيل خارج نافذة حضور الوردية", 409, "OUTSIDE_CHECKIN_WINDOW");
       const occurrence = scheduled?.canCheckIn ? scheduled : undefined;
-      const shiftLocation = occurrence ? await readShiftAttendanceLocation(tx, occurrence.id) : undefined;
-      enforceAttendanceLocation(policy, input, shiftLocation);
+      const shiftAllowedSites = occurrence ? await resolveShiftAllowedSites(tx, occurrence.id, policy) : undefined;
+      const matchedSite = enforceAttendanceLocation(policy, input, shiftAllowedSites);
       const shiftDate = occurrence?.day ?? attendanceDay(now);
       const existing = await tx.select({ id: attendance_sessions.id })
         .from(attendance_sessions)
         .where(and(
           eq(attendance_sessions.user_id, userId),
-          or(eq(attendance_sessions.shift_date, shiftDate),
-            and(eq(attendance_sessions.session_status, "open"), isNull(attendance_sessions.check_out_at))),
+          or(
+            eq(attendance_sessions.shift_date, shiftDate),
+            and(eq(attendance_sessions.session_status, "open"), isNull(attendance_sessions.check_out_at)),
+            and(sql`${attendance_sessions.check_in_at} <= ${now}`, sql`${attendance_sessions.check_out_at} > ${now}`),
+          ),
         ))
         .limit(1);
       if (existing[0]) throw httpError("توجد جلسة نشطة أو تم تسجيل حضور هذا اليوم مسبقًا", 409, "SESSION_ALREADY_EXISTS");
@@ -299,11 +306,19 @@ router.post("/attendance", handle(async (req, res) => {
         shift_end_at: occurrence?.end ?? new Date(+now + policy.basicWindowMinutes * 60_000),
         window_start_at: occurrence?.checkInStart ?? now,
         window_end_at: occurrence?.checkoutEnd ?? attendanceDeadline(now, policy),
-        expected_minutes: occurrence ? (occurrence.policy.weeklyRest ? 0 : 480) : policy.basicWindowMinutes - policy.basicBreakMinutes,
+        expected_minutes: occurrence ? (occurrence.policy.weeklyRest ? 0 : occurrence.policy.basicWindowMinutes) : policy.basicWindowMinutes - policy.basicBreakMinutes,
         check_in_at: now,
         session_status: "open",
-        policy_snapshot: occurrence ? { ...occurrence.policy, shiftLocation } : { maxSessionMinutes: policy.maxSessionMinutes,
-          basicWindowMinutes: policy.basicWindowMinutes, basicBreakMinutes: policy.basicBreakMinutes },
+        policy_snapshot: occurrence ? {
+          ...occurrence.policy,
+          gpsAccuracyThresholdMeters: policy.gpsAccuracyThresholdMeters,
+          ...(shiftAllowedSites ? { allowedSites: shiftAllowedSites } : {}),
+        } : {
+          maxSessionMinutes: policy.maxSessionMinutes,
+          basicWindowMinutes: policy.basicWindowMinutes,
+          basicBreakMinutes: policy.basicBreakMinutes,
+          gpsAccuracyThresholdMeters: policy.gpsAccuracyThresholdMeters,
+        },
       }).returning({ id: attendance_sessions.id, check_in_at: attendance_sessions.check_in_at });
       await tx.insert(attendance_events).values({
         user_id: userId,
@@ -314,6 +329,9 @@ router.post("/attendance", handle(async (req, res) => {
         latitude: String(input.latitude),
         longitude: String(input.longitude),
         accuracy: storedAccuracy,
+        site_id: matchedSite?.id ?? null,
+        site_name: matchedSite?.name ?? null,
+        site_distance_meters: matchedSite?.distanceMeters ?? null,
       });
       return;
     }
@@ -334,7 +352,12 @@ router.post("/attendance", handle(async (req, res) => {
       throw httpError("لا توجد جلسة حضور نشطة. الانصراف المفقود يحتاج تصحيحًا إداريًا", 409, "NO_OPEN_SESSION");
     }
 
-    enforceAttendanceLocation(policy, input, session.policy_snapshot?.shiftLocation);
+    const matchedSite = enforceAttendanceLocation(
+      policy,
+      input,
+      session.policy_snapshot?.allowedSites ?? session.policy_snapshot?.shiftLocation,
+      session.policy_snapshot?.gpsAccuracyThresholdMeters,
+    );
 
     const sessionEvents = await tx.select({ id: attendance_events.id, action: attendance_events.action })
       .from(attendance_events)
@@ -375,6 +398,9 @@ router.post("/attendance", handle(async (req, res) => {
         latitude: String(input.latitude),
         longitude: String(input.longitude),
         accuracy: storedAccuracy,
+        site_id: matchedSite?.id ?? null,
+        site_name: matchedSite?.name ?? null,
+        site_distance_meters: matchedSite?.distanceMeters ?? null,
       });
       return;
     }
@@ -387,6 +413,9 @@ router.post("/attendance", handle(async (req, res) => {
       latitude: String(input.latitude),
       longitude: String(input.longitude),
       accuracy: storedAccuracy,
+      site_id: matchedSite?.id ?? null,
+      site_name: matchedSite?.name ?? null,
+      site_distance_meters: matchedSite?.distanceMeters ?? null,
     });
   });
   res.json({ success: true });
