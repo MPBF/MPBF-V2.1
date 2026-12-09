@@ -3,8 +3,10 @@ import {
   AttendanceLocationError,
   buildGpsAccuracyCorrectionRequest,
   effectiveSessionGpsPolicy,
+  evaluateGeofenceStatus,
   formatSessionGpsAccuracyBadge,
   locateAttendancePosition,
+  resolvePolicyGeofenceSites,
   runAttendancePunch,
   type GeolocationLike,
   type LocateMessages,
@@ -323,5 +325,32 @@ describe("Employee dashboard GPS accuracy UX (synthetic readings)", () => {
     expect(serverFallbackDraft.details).toContain("180");
     expect(serverFallbackDraft.details).toContain("لم يُسجّل أي وقت للحركة المرفوضة");
     expect(serverFallbackDraft.details).not.toMatch(/\b\d{1,2}:\d{2}\b/);
+  });
+
+  test("evaluates live geofence indicator status for sites inside and outside range", () => {
+    const sites = resolvePolicyGeofenceSites({
+      sites: [{ id: "site-1", name: "MODERN", latitude: 26.453645, longitude: 50.048631, radiusMeters: 300 }],
+      centerLat: null,
+      centerLng: null,
+      radiusMeters: 300,
+    });
+    expect(sites).toHaveLength(1);
+
+    const inside = evaluateGeofenceStatus({ latitude: 26.4539, longitude: 50.0487 }, sites);
+    expect(inside).toEqual({ inRange: true, siteName: "MODERN", distanceMeters: expect.any(Number) });
+    expect(inside!.distanceMeters).toBeLessThanOrEqual(300);
+
+    const outside = evaluateGeofenceStatus({ latitude: 26.48, longitude: 50.08 }, sites);
+    expect(outside).toEqual({ inRange: false, siteName: "MODERN", distanceMeters: expect.any(Number) });
+    expect(outside!.distanceMeters).toBeGreaterThan(300);
+
+    const legacySites = resolvePolicyGeofenceSites({
+      sites: [],
+      centerLat: 26.453645,
+      centerLng: 50.048631,
+      radiusMeters: 250,
+    });
+    expect(legacySites).toHaveLength(1);
+    expect(evaluateGeofenceStatus({ latitude: 26.453645, longitude: 50.048631 }, legacySites)?.inRange).toBe(true);
   });
 });

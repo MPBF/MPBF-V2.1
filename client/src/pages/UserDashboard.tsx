@@ -9,9 +9,12 @@ import { attendanceCalendarDate, groupAttendanceEventsByDay, type AttendanceDayS
 import {
   buildGpsAccuracyCorrectionRequest,
   effectiveSessionGpsPolicy,
+  evaluateGeofenceStatus,
   formatSessionGpsAccuracyBadge,
   locateAttendancePosition,
+  resolvePolicyGeofenceSites,
   runAttendancePunch,
+  type GeofenceEvaluation,
 } from "../lib/self-attendance-gps";
 import "./user-dashboard.css";
 
@@ -37,7 +40,7 @@ type ActiveShift = {
   centerLat?: number | null;
   centerLng?: number | null;
 };
-type SessionPolicy = { scheduledAttendance?: boolean; sites?: { radiusMeters: number }[]; gpsAccuracyEnforced?: boolean; gpsAccuracyThresholdMeters?: number; maxSessionMinutes: number; basicWindowMinutes: number; basicBreakMinutes: number; geofenceEnabled: boolean; centerLat: number | null; centerLng: number | null; radiusMeters: number | null; configured: boolean };
+type SessionPolicy = { scheduledAttendance?: boolean; sites?: { id?: string; name?: string; latitude?: number; longitude?: number; radiusMeters: number }[]; gpsAccuracyEnforced?: boolean; gpsAccuracyThresholdMeters?: number; maxSessionMinutes: number; basicWindowMinutes: number; basicBreakMinutes: number; geofenceEnabled: boolean; centerLat: number | null; centerLng: number | null; radiusMeters: number | null; configured: boolean };
 type CurrentSession = { id: number; shiftDate?: string; accountingDay?: string; accountingday?: string; incomplete?: boolean; sessionStatus?: "open" | "completed" | "missing_checkout"; startedAt?: string | null; startAt?: string | null; start?: string | null; checkInAt?: string | null; windowEndAt?: string | null; endedAt?: string | null; end?: string | null; gpsAccuracyEnforced?: boolean; gpsAccuracyThresholdMeters?: number };
 type AttendanceData = { events: AttendanceEvent[]; dayStatuses?: AttendanceDayStatus[]; absenceAssessmentBlocked?: boolean; status: "out" | "working" | "break"; month: string; daysPresent: number; currentSession?: CurrentSession | null; unresolvedIncompleteSession?: { id: number; shiftDate: string } | null; activeShift: ActiveShift | null; withinShiftWindow: boolean; allowedActions?: string[]; policy?: SessionPolicy; serverNow: string; workedSeconds: number; sessionStartedAt: string | null; actionTimes: Partial<Record<AttendanceAction, string>> };
 
@@ -169,6 +172,10 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
   const [replyTo, setReplyTo] = useState<number | null>(null);
   const [requestForm, setRequestForm] = useState({ type: "leave" as RequestRecord["type"], title: "", details: "", leave_start_date: "", leave_end_date: "" });
   const [timerTick, setTimerTick] = useState(Date.now());
+  const [geofenceLamp, setGeofenceLamp] = useState<
+    | { state: "idle" | "checking" | "unavailable" }
+    | { state: "in_range" | "out_of_range"; evaluation: GeofenceEvaluation }
+  >({ state: "idle" });
   const [needsReconnect, setNeedsReconnect] = useState(false);
   const [payslipRefreshToken, setPayslipRefreshToken] = useState(0);
   const loadController = useRef<AbortController | null>(null);
@@ -385,6 +392,51 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
   const geofenceEnabled = attendance?.policy?.geofenceEnabled ?? attendance?.activeShift?.geofenceEnabled ??
     (attendance?.activeShift?.geofenceStatus !== "disabled");
   const factorySites = attendance?.policy?.sites ?? [];
+  const resolvedGeofenceSites = useMemo(
+    () => resolvePolicyGeofenceSites(attendance?.policy),
+    [attendance?.policy],
+  );
+  const geofenceWatchKey = useMemo(
+    () => (geofenceConfigured && geofenceEnabled ? JSON.stringify(resolvedGeofenceSites) : ""),
+    [geofenceConfigured, geofenceEnabled, resolvedGeofenceSites],
+  );
+  useEffect(() => {
+    if (!geofenceWatchKey || !resolvedGeofenceSites.length) {
+      setGeofenceLamp({ state: "idle" });
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setGeofenceLamp({ state: "unavailable" });
+      return;
+    }
+    let active = true;
+    setGeofenceLamp({ state: "checking" });
+    const onPosition = ({ coords }: GeolocationPosition) => {
+      if (!active) return;
+      const evaluation = evaluateGeofenceStatus(coords, resolvedGeofenceSites);
+      if (!evaluation) {
+        setGeofenceLamp({ state: "unavailable" });
+        return;
+      }
+      setGeofenceLamp({
+        state: evaluation.inRange ? "in_range" : "out_of_range",
+        evaluation,
+      });
+    };
+    const onError = () => {
+      if (!active) return;
+      setGeofenceLamp({ state: "unavailable" });
+    };
+    const watchId = navigator.geolocation.watchPosition(onPosition, onError, {
+      enableHighAccuracy: true,
+      timeout: 15_000,
+      maximumAge: 10_000,
+    });
+    return () => {
+      active = false;
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [geofenceWatchKey, resolvedGeofenceSites]);
   const locationRadius = factorySites.length === 1 ? factorySites[0].radiusMeters
     : factorySites.length > 1 ? null : attendance?.policy?.radiusMeters ?? attendance?.activeShift?.radiusMeters;
   const sessionGpsAccuracyBadge = formatSessionGpsAccuracyBadge(
@@ -444,7 +496,38 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
       <section className="self-attendance self-panel" aria-labelledby="self-attendance-title">
         <div className="self-attendance-main">
           <div className="self-section-kicker"><Fingerprint size={15} />{" "}{translate("نظام البصمة")}</div>
-          <div className="self-attendance-status-line"><h3 id="self-attendance-title">{loading && !attendance ? translate("جارٍ تحميل الحالة…") : statusLabel}</h3><span className={`self-current-status is-${missingCheckout ? "missing_checkout" : attendance?.status || "out"}`}>{statusLabel}</span></div>
+          <div className="self-attendance-status-line">
+            <h3 id="self-attendance-title">{loading && !attendance ? translate("جارٍ تحميل الحالة…") : statusLabel}</h3>
+            <span className={`self-current-status is-${missingCheckout ? "missing_checkout" : attendance?.status || "out"}`}>{statusLabel}</span>
+            {geofenceLamp.state !== "idle" && (
+              <span
+                className={`self-geofence-lamp is-${geofenceLamp.state === "in_range" ? "in-range" : geofenceLamp.state === "out_of_range" ? "out-of-range" : geofenceLamp.state}`}
+                role="status"
+                aria-live="polite"
+                data-testid="geofence-range-lamp"
+              >
+                <span className="self-geofence-lamp-dot" aria-hidden="true" />
+                {geofenceLamp.state === "in_range" ? (
+                  <>
+                    <span>{localized("ضمن النطاق", "Within range")}</span>
+                    <small>
+                      {geofenceLamp.evaluation.siteName ? `${geofenceLamp.evaluation.siteName} · ` : ""}
+                      {formatNumber(geofenceLamp.evaluation.distanceMeters)} {localized("م", "m")}
+                    </small>
+                  </>
+                ) : geofenceLamp.state === "out_of_range" ? (
+                  <>
+                    <span>{localized("خارج النطاق", "Outside range")}</span>
+                    <small>{formatNumber(geofenceLamp.evaluation.distanceMeters)} {localized("م", "m")}</small>
+                  </>
+                ) : geofenceLamp.state === "checking" ? (
+                  <span>{localized("جارٍ فحص النطاق…", "Checking range…")}</span>
+                ) : (
+                  <span>{localized("تعذر فحص الموقع", "Location unavailable")}</span>
+                )}
+              </span>
+            )}
+          </div>
           <div className={`self-shift-context ${geofenceConfigured ? (geofenceEnabled ? "is-enabled" : "is-disabled") : "is-invalid"}`}>
             <span className="self-shift-icon"><Navigation size={18} /></span>
             <div className="self-shift-copy">

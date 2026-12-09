@@ -82,6 +82,67 @@
 .self-current-status.is-working { background:var(--theme-user-dashboard-self-current-status-is-working-surface); color:var(--theme-user-dashboard-self-current-status-is-working-text); }
 .self-current-status.is-break { background:var(--theme-user-dashboard-self-current-status-is-break-surface); color:var(--theme-user-dashboard-self-current-status-is-break-text); }
 .self-current-status.is-out { background:var(--theme-user-dashboard-self-current-status-is-out-surface); color:var(--theme-user-dashboard-self-current-status-is-out-text); }
+.self-geofence-lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 26px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  border: 1px solid var(--self-line);
+  background: var(--theme-user-dashboard-self-refresh-surface);
+  color: var(--self-ink);
+}
+.self-geofence-lamp-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex: 0 0 10px;
+  background: #9ca3af;
+}
+.self-geofence-lamp.is-in-range {
+  border-color: rgba(22, 163, 74, 0.45);
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+}
+.self-geofence-lamp.is-in-range .self-geofence-lamp-dot {
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.25), 0 0 10px rgba(34, 197, 94, 0.75);
+}
+.self-geofence-lamp.is-out-of-range {
+  border-color: rgba(220, 38, 38, 0.45);
+  background: rgba(220, 38, 38, 0.11);
+  color: #b91c1c;
+}
+.self-geofence-lamp.is-out-of-range .self-geofence-lamp-dot {
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.25), 0 0 10px rgba(239, 68, 68, 0.75);
+}
+.self-geofence-lamp.is-checking {
+  border-color: rgba(217, 119, 6, 0.35);
+  background: rgba(217, 119, 6, 0.09);
+  color: #b45309;
+}
+.self-geofence-lamp.is-checking .self-geofence-lamp-dot {
+  background: #f59e0b;
+  animation: self-lamp-pulse 1.4s ease-in-out infinite;
+}
+.self-geofence-lamp.is-unavailable {
+  color: var(--self-muted);
+}
+.self-geofence-lamp small {
+  font-weight: 700;
+  opacity: 0.85;
+}
+@keyframes self-lamp-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .self-geofence-lamp.is-checking .self-geofence-lamp-dot { animation: none; }
+}
 .self-attendance-main p { margin: 0; color: var(--self-muted); font-size: 12px; }
 .self-shift-context {
   margin-top: 17px;
