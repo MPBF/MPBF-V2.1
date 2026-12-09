@@ -213,6 +213,34 @@ export const attendance_events = pgTable(
   ],
 );
 
+export type AttendanceCorrectionEventSnapshot = {
+  id?: number;
+  action: string;
+  occurred_at: string;
+  source?: string;
+  site_id?: string | null;
+  site_name?: string | null;
+};
+
+export const attendance_correction_logs = pgTable(
+  "attendance_correction_logs",
+  {
+    id: serial("id").primaryKey(),
+    user_id: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    session_id: integer("session_id").references(() => attendance_sessions.id, { onDelete: "set null" }),
+    shift_date: date("shift_date").notNull(),
+    actor_id: integer("actor_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    reason: text("reason").notNull(),
+    original_events: jsonb("original_events").$type<AttendanceCorrectionEventSnapshot[]>().notNull().default([]),
+    corrected_events: jsonb("corrected_events").$type<AttendanceCorrectionEventSnapshot[]>().notNull().default([]),
+    source: varchar("source", { length: 24 }).notNull().default("manual"),
+    created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("idx_attendance_correction_logs_user_date").on(table.user_id, table.shift_date, table.created_at),
+  ],
+);
+
 export const employee_salaries = pgTable("employee_salaries", {
   user_id: integer("user_id").primaryKey().references(() => users.id),
   salary: decimal("salary", { precision: 11, scale: 2 }).notNull(),

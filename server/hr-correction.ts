@@ -1,6 +1,6 @@
 import { and, eq, gte, isNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { attendance_events, attendance_sessions, users } from "@shared/schema";
+import { attendance_correction_logs, attendance_events, attendance_sessions, users } from "@shared/schema";
 import { db } from "./db";
 import { dayRange } from "./hr-report";
 import { dailyBreakScope } from "./hr-single-break";
@@ -10,33 +10,53 @@ import { type AttendancePolicy, attendanceDay, attendanceDeadline, calculateAtte
 import { readAttendanceEffectiveDate, readAttendancePolicy } from "./attendance-policy";
 
 const action = z.enum(["check_in", "break_start", "break_end", "check_out"]);
-export const correctionInput = z.object({
+const correctionBaseSchema = z.object({
   session_id: z.number().int().positive().nullable(),
   user_id: z.number().int().positive(),
   shift_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  reason: z.string().trim().min(1, "سبب التصحيح مطلوب").max(1000, "سبب التصحيح طويل جدًا"),
   expected_events: z.array(z.object({
     id: z.number().int().positive(),
-    updated_at: z.string().datetime(),
+    updated_at: z.string().datetime({ offset: true }),
   }).strict()).max(500),
   events: z.array(z.object({
     id: z.number().int().positive().optional(),
     action,
-    occurred_at: z.string().datetime(),
+    occurred_at: z.string().datetime({ offset: true }),
   }).strict()).min(2).max(500),
-}).strict().refine(input => input.session_id == null || input.expected_events.length > 0, {
-  message: "جلسة الحضور تتطلب الحركات الأصلية للتحقق من التعارض",
-}).refine(input => {
-  const date = new Date(`${input.shift_date}T00:00:00Z`);
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === input.shift_date;
-}, { message: "تاريخ السجل غير صالح" });
+}).strict();
 
-type Correction = z.infer<typeof correctionInput>;
+const validShiftDate = (shiftDate: string) => {
+  const date = new Date(`${shiftDate}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === shiftDate;
+};
+
+export const correctionInput = correctionBaseSchema
+  .refine(input => input.session_id == null || input.expected_events.length > 0, {
+    message: "جلسة الحضور تتطلب الحركات الأصلية للتحقق من التعارض",
+  })
+  .refine(input => validShiftDate(input.shift_date), { message: "تاريخ السجل غير صالح" });
+
+export type Correction = z.infer<typeof correctionInput>;
+
+const bulkItemInput = correctionBaseSchema.extend({
+  reason: z.string().trim().min(1).max(1000).optional(),
+}).strict()
+  .refine(input => input.session_id == null || input.expected_events.length > 0, {
+    message: "جلسة الحضور تتطلب الحركات الأصلية للتحقق من التعارض",
+  })
+  .refine(input => validShiftDate(input.shift_date), { message: "تاريخ السجل غير صالح" });
+
 export const bulkCorrectionInput = z.object({
-  corrections: z.array(correctionInput).min(1).max(100),
-}).strict().superRefine(({ corrections }, ctx) => {
+  reason: z.string().trim().min(1, "سبب التصحيح مطلوب").max(1000).optional(),
+  corrections: z.array(bulkItemInput).min(1).max(100),
+}).strict().superRefine(({ reason, corrections }, ctx) => {
   const keys = corrections.map((entry) => `${entry.user_id}:${entry.session_id == null ? entry.shift_date : `session:${entry.session_id}`}`);
   if (new Set(keys).size !== keys.length) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["corrections"], message: "لا يمكن تكرار السجل ضمن التصحيح الجماعي" });
+  }
+  if (corrections.some((entry) => !(entry.reason?.trim() || reason?.trim()))) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["reason"], message: "سبب التصحيح مطلوب" });
   }
 });
 type CorrectionTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -84,7 +104,7 @@ export function validateCorrection(input: Correction, current: StoredEvent[], no
 }
 
 export async function correctAttendance(input: Correction, actorId: number) {
-  return db.transaction((tx) => correctAttendanceInTransaction(tx, input, actorId));
+  return db.transaction((tx) => correctAttendanceInTransaction(tx, input, actorId, false, "manual"));
 }
 
 /** Lock every employee in a stable order; any rejected record rolls back the whole batch. */
@@ -94,7 +114,10 @@ export async function correctAttendanceBulk(input: z.infer<typeof bulkCorrection
     for (const userId of userIds) await tx.execute(sql`SELECT pg_advisory_xact_lock(${18497}, ${userId})`);
     for (const correction of input.corrections) {
       try {
-        await correctAttendanceInTransaction(tx, correction, actorId);
+        await correctAttendanceInTransaction(tx, {
+          ...correction,
+          reason: (correction.reason?.trim() || input.reason?.trim() || ""),
+        }, actorId, false, "bulk");
       } catch (error) {
         const cause = error as Error & { status?: number };
         throw Object.assign(new Error(`الموظف ${correction.user_id} · ${correction.shift_date}: ${cause.message}`), { status: cause.status ?? 500 });
@@ -104,7 +127,13 @@ export async function correctAttendanceBulk(input: z.infer<typeof bulkCorrection
   });
 }
 
-export async function correctAttendanceInTransaction(tx: CorrectionTransaction, input: Correction, actorId: number, validateOnly = false) {
+export async function correctAttendanceInTransaction(
+  tx: CorrectionTransaction,
+  input: Omit<Correction, "reason"> & { reason?: string },
+  actorId: number,
+  validateOnly = false,
+  source: "manual" | "bulk" | "workbook" = "manual",
+) {
   const range = dayRange(input.shift_date);
     // Same per-employee lock as self-attendance and the existing checkout correction.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${18497}, ${input.user_id})`);
@@ -130,7 +159,11 @@ export async function correctAttendanceInTransaction(tx: CorrectionTransaction, 
       ) : eq(attendance_events.session_id, input.session_id),
     );
     const current = await tx.select().from(attendance_events).where(scope).orderBy(attendance_events.id);
-    const timeline = validateCorrection(input, current);
+    const reasonText = (input.reason ?? "").trim();
+    if (!validateOnly && source !== "workbook" && !reasonText) {
+      throw Object.assign(new Error("سبب التصحيح مطلوب"), { status: 400 });
+    }
+    const timeline = validateCorrection({ ...input, reason: reasonText || "workbook" }, current);
     const checkIn = new Date(timeline[0].occurred_at);
     const checkOut = new Date(timeline[timeline.length - 1].occurred_at);
     const effectiveDate = await readAttendanceEffectiveDate(tx);
@@ -201,13 +234,23 @@ export async function correctAttendanceInTransaction(tx: CorrectionTransaction, 
     }
     if (validateOnly) return { success: true };
     const now = new Date();
+    const originalSnapshot = current.map((event) => ({
+      id: event.id,
+      action: event.action,
+      occurred_at: event.occurred_at.toISOString(),
+      source: event.source,
+      site_id: event.site_id ?? null,
+      site_name: event.site_name ?? null,
+    }));
+    const correctedSnapshot: { id?: number; action: string; occurred_at: string; source?: string }[] = [];
     for (const event of timeline) {
       if (event.id != null) {
         await tx.update(attendance_events).set({
           occurred_at: new Date(event.occurred_at), updated_by: actorId, updated_at: now,
         }).where(and(eq(attendance_events.id, event.id), eq(attendance_events.user_id, input.user_id)));
+        correctedSnapshot.push({ id: event.id, action: event.action, occurred_at: new Date(event.occurred_at).toISOString(), source: "manual" });
       } else {
-        await tx.insert(attendance_events).values({
+        const [inserted] = await tx.insert(attendance_events).values({
           user_id: input.user_id,
           session_id: session?.id ?? input.session_id,
           shift_assignment_id: session?.shift_assignment_id ?? null,
@@ -215,7 +258,8 @@ export async function correctAttendanceInTransaction(tx: CorrectionTransaction, 
           occurred_at: new Date(event.occurred_at),
           source: "manual", latitude: "0", longitude: "0", accuracy: "0",
           created_by: actorId, updated_by: actorId, updated_at: now,
-        });
+        }).returning({ id: attendance_events.id });
+        correctedSnapshot.push({ id: inserted?.id, action: event.action, occurred_at: new Date(event.occurred_at).toISOString(), source: "manual" });
       }
     }
     if (session) {
@@ -229,5 +273,16 @@ export async function correctAttendanceInTransaction(tx: CorrectionTransaction, 
         session_status: "completed", closed_at: now,
       }).where(eq(attendance_sessions.id, session.id));
     }
+    await tx.insert(attendance_correction_logs).values({
+      user_id: input.user_id,
+      session_id: session?.id ?? input.session_id,
+      shift_date: input.shift_date,
+      actor_id: actorId,
+      reason: reasonText || "استيراد تصحيحات كشف الحضور (Excel)",
+      original_events: originalSnapshot,
+      corrected_events: correctedSnapshot,
+      source,
+      created_at: now,
+    });
     return { success: true };
 }

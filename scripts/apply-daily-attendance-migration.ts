@@ -11,6 +11,8 @@ const migrations = [
   "0032_daily_attendance_sessions.sql",
   "0033_attendance_policy_effective_date.sql",
   "0034_factory_attendance_shifts.sql",
+  "0035_unified_sites_and_shifts.sql",
+  "0036_attendance_correction_audit.sql",
 ];
 
 try {

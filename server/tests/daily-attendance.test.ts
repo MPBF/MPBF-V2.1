@@ -81,10 +81,13 @@ beforeAll(async () => {
   await pool.query("TRUNCATE attendance_events,attendance_sessions RESTART IDENTITY CASCADE");
   await pool.query(readFileSync("migrations/0033_attendance_policy_effective_date.sql", "utf8"));
   await expect(readAttendanceEffectiveDate()).resolves.toBe("2026-01-01");
+  await expect(assertAttendanceReleaseReady()).rejects.toThrow("Attendance schema is not ready");
+  await pool.query(readFileSync("migrations/0036_attendance_correction_audit.sql", "utf8"));
   await expect(assertAttendanceReleaseReady()).rejects.toThrow("Attendance location policy is missing");
   for (let retry = 0; retry < 2; retry++) {
     await pool.query(readFileSync("migrations/0034_factory_attendance_shifts.sql", "utf8"));
     await pool.query(readFileSync("migrations/0035_unified_sites_and_shifts.sql", "utf8"));
+    await pool.query(readFileSync("migrations/0036_attendance_correction_audit.sql", "utf8"));
   }
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => {
@@ -100,8 +103,8 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
 beforeEach(async () => {
-  await pool.query("TRUNCATE attendance_events,attendance_sessions,attendance_day_exceptions RESTART IDENTITY CASCADE");
-  await pool.query("UPDATE users SET status='active',include_in_attendance=true,is_system_user=false");
+  await pool.query("TRUNCATE attendance_events,attendance_sessions,attendance_day_exceptions,attendance_correction_logs,administrative_requests RESTART IDENTITY CASCADE");
+  await pool.query("UPDATE users SET status='active',include_in_attendance=true,is_system_user=false,service_start_date=NULL");
   await pool.query(`INSERT INTO system_settings(setting_key,setting_value) VALUES('attendance_session_policy',$1)
     ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value`, [JSON.stringify(policy)]);
 });
@@ -215,13 +218,24 @@ test("authorized correction closes missing checkout, detects stale replay, leave
   await reconcileAttendanceSessions(1);
   const events = (await pool.query("SELECT * FROM attendance_events WHERE session_id=$1", [id])).rows;
   const body = { session_id: id, user_id: 1, shift_date: attendanceDay(start),
+    reason: "Missing checkout confirmed by supervisor",
     expected_events: events.map(row => ({ id: row.id, updated_at: row.updated_at.toISOString() })),
     events: [...events.map(row => ({ id: row.id, action: row.action, occurred_at: row.occurred_at.toISOString() })),
       { action: "check_out", occurred_at: end.toISOString() }] };
   const denied = await fetch(`${base}/hr/attendance-corrections`, { method: "POST", headers, body: JSON.stringify(body) });
   expect(denied.status).toBe(403);
+  const missingReason = await fetch(`${base}/hr/attendance-corrections`, {
+    method: "POST", headers: adminHeaders, body: JSON.stringify({ ...body, reason: "" }),
+  });
+  expect(missingReason.status).toBe(400);
   const corrected = await fetch(`${base}/hr/attendance-corrections`, { method: "POST", headers: adminHeaders, body: JSON.stringify(body) });
   expect(await corrected.json()).toEqual({ success: true });
+  const logs = await (await fetch(`${base}/hr/attendance-corrections?user_id=1&shift_date=${attendanceDay(start)}`, { headers: adminHeaders })).json() as any[];
+  expect(logs).toHaveLength(1);
+  expect(logs[0].reason).toBe("Missing checkout confirmed by supervisor");
+  expect(logs[0].actor_id).toBe(99);
+  expect(logs[0].original_events).toHaveLength(1);
+  expect(logs[0].corrected_events).toHaveLength(2);
   const session = (await pool.query("SELECT * FROM attendance_sessions WHERE id=$1", [id])).rows[0];
   expect(session.session_status).toBe("completed");
   expect(session.check_out_at.toISOString()).toBe(end.toISOString());
@@ -232,7 +246,7 @@ test("authorized correction closes missing checkout, detects stale replay, leave
 });
 test("admin can create an overnight session without assignments; overlapping correction is rejected", async () => {
   const start = new Date("2026-11-30T19:00:00+03:00"), end = new Date("2026-12-01T07:00:00+03:00");
-  const body = { session_id: null, user_id: 1, shift_date: "2026-11-30", expected_events: [],
+  const body = { session_id: null, user_id: 1, shift_date: "2026-11-30", reason: "Overnight manual entry", expected_events: [],
     events: [{ action: "check_in", occurred_at: start.toISOString() }, { action: "check_out", occurred_at: end.toISOString() }] };
   const res = await fetch(`${base}/hr/attendance-corrections`, { method: "POST", headers: adminHeaders, body: JSON.stringify(body) });
   expect(await res.json()).toEqual({ success: true });
@@ -505,5 +519,226 @@ test("configurable cutoff closes incomplete overnight cycle without fake checkou
   } finally {
     jest.useRealTimers();
     await pool.query("DELETE FROM user_shift_assignments WHERE user_id=1");
+  }
+});
+
+test("daily attendance log and period summary reconcile 100% across normal, late, early, absent-after-cutoff, leave, incomplete, overnight month-end, and shift reassignment", async () => {
+  const sites = [
+    { id: "site-main", name: "المصنع الرئيسي", latitude: 24, longitude: 46, radiusMeters: 300 },
+  ];
+  expect((await fetch(`${base}/factory-attendance`, {
+    method: "PUT",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      scheduledAttendance: true,
+      sites,
+      weeklyRestDay: "friday",
+      dailyBasicHours: 8,
+      overtimeMultiplier: 1.5,
+      maxDailyOvertimeHours: 4,
+    }),
+  })).status).toBe(200);
+
+  // Set service_start_date for users 1 and 2 before the test range
+  await pool.query("UPDATE users SET service_start_date = '2026-11-01' WHERE id IN (1, 2, 99)");
+
+  // User 1: factory-night effective 2026-11-28, reassigned to factory-day effective 2026-12-02
+  expect((await fetch(`${base}/hr/assignments`, {
+    method: "POST", headers: adminHeaders,
+    body: JSON.stringify({ user_ids: [1], shift_id: "factory-night", effective_date: "2026-11-28" }),
+  })).status).toBe(200);
+  expect((await fetch(`${base}/hr/assignments`, {
+    method: "POST", headers: adminHeaders,
+    body: JSON.stringify({ user_ids: [1], shift_id: "factory-day", effective_date: "2026-12-02" }),
+  })).status).toBe(200);
+
+  // User 2: factory-day effective 2026-11-28
+  expect((await fetch(`${base}/hr/assignments`, {
+    method: "POST", headers: adminHeaders,
+    body: JSON.stringify({ user_ids: [2], shift_id: "factory-day", effective_date: "2026-11-28" }),
+  })).status).toBe(200);
+
+  // Approved leave for User 2 on 2026-12-01
+  await pool.query(`INSERT INTO administrative_requests(user_id, type, title, details, status, leave_start_date, leave_end_date)
+    VALUES (2, 'leave', 'Annual leave', 'Approved', 'approved', '2026-12-01', '2026-12-01')`);
+
+  const punchAs = async (userId: number, action: string) => {
+    const response = await fetch(`${base}/self/attendance`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-user": String(userId) },
+      body: JSON.stringify({ action, latitude: 24, longitude: 46, accuracy: 10 }),
+    });
+    return { status: response.status, body: await response.json() as any };
+  };
+
+  jest.useFakeTimers({ doNotFake: ["nextTick", "queueMicrotask", "setImmediate", "clearImmediate",
+    "setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "hrtime"] });
+  try {
+    // --- 2026-11-29 (Sunday): User 2 normal attendance 07:00-17:00 (8h regular + 2h overtime) ---
+    jest.setSystemTime(new Date("2026-11-29T07:00:00+03:00"));
+    expect((await punchAs(2, "check_in")).status).toBe(200);
+    jest.setSystemTime(new Date("2026-11-29T17:00:00+03:00"));
+    expect((await punchAs(2, "check_out")).status).toBe(200);
+
+    // --- 2026-11-30 (Monday, month-end):
+    // User 1 overnight night shift 19:25 -> 2026-12-01 05:00 (25m late, 8h regular + 1h35m overtime = 95m OT)
+    jest.setSystemTime(new Date("2026-11-30T19:25:00+03:00"));
+    expect((await punchAs(1, "check_in")).status).toBe(200);
+
+    // User 2 on 2026-11-30: checks in at 07:00, never checks out -> incomplete after 19:00 cutoff
+    jest.setSystemTime(new Date("2026-11-30T07:00:00+03:00"));
+    expect((await punchAs(2, "check_in")).status).toBe(200);
+
+    // Finish User 1's overnight month-end shift on 2026-12-01 at 05:00
+    jest.setSystemTime(new Date("2026-12-01T05:00:00+03:00"));
+    expect((await punchAs(1, "check_out")).status).toBe(200);
+
+    // --- 2026-12-01 (Tuesday):
+    // User 2 has approved leave.
+    // User 1 has factory-night (19:00-03:00, cutoff 07:00 Dec 2) and does NOT punch in.
+    // Verify at 2026-12-02T02:00+03:00 (past midnight, BEFORE 07:00 cutoff), User 1 is NOT marked absent yet!
+    jest.setSystemTime(new Date("2026-12-02T02:00:00+03:00"));
+    const beforeCutoff = await (await fetch(`${base}/hr/daily-attendance?date=2026-12-01&user_id=1`, { headers: adminHeaders })).json() as any;
+    expect(beforeCutoff.rows[0].status).toBe("scheduled");
+    expect(beforeCutoff.rows[0].shiftId).toBe("factory-night");
+
+    // --- 2026-12-02 (Wednesday):
+    // User 1 is now on factory-day (07:00-15:00). Checks in at 07:00, leaves early at 14:20 via manual correction (40m early).
+    jest.setSystemTime(new Date("2026-12-02T07:00:00+03:00"));
+    expect((await punchAs(1, "check_in")).status).toBe(200);
+
+    // Check while User 1 is on_duty at 10:00 (User 2 has not punched in yet, cutoff is 19:00 -> NOT absent!)
+    jest.setSystemTime(new Date("2026-12-02T10:00:00+03:00"));
+    const midDay = await (await fetch(`${base}/hr/daily-attendance?date=2026-12-02`, { headers: adminHeaders })).json() as any;
+    const u1Mid = midDay.rows.find((r: any) => r.userId === 1);
+    const u2Mid = midDay.rows.find((r: any) => r.userId === 2);
+    expect(u1Mid.status).toBe("on_duty");
+    expect(u1Mid.shiftId).toBe("factory-day");
+    expect(u1Mid.siteId).toBe("site-main");
+    expect(u1Mid.siteName).toBe("المصنع الرئيسي");
+    expect(u2Mid.status).toBe("scheduled"); // Never absent before cutoff!
+
+    // Advance to 2026-12-02T19:30+03:00 (past 19:00 cutoff):
+    // - User 1's open session on 2026-12-02 expires -> correct it with 14:20 early departure (40m early)
+    // - User 2 with no punch on 2026-12-02 is now ABSENT!
+    jest.setSystemTime(new Date("2026-12-02T19:30:00+03:00"));
+    const afterCutoffDay = await (await fetch(`${base}/hr/daily-attendance?date=2026-12-02`, { headers: adminHeaders })).json() as any;
+    const u1BeforeFix = afterCutoffDay.rows.find((r: any) => r.userId === 1);
+    const u2AfterCutoff = afterCutoffDay.rows.find((r: any) => r.userId === 2);
+    expect(u1BeforeFix.status).toBe("incomplete");
+    expect(u2AfterCutoff.status).toBe("absent");
+
+    // Administratively correct User 1 on 2026-12-02 to 07:00 -> 14:20 (early departure by 40m) with mandatory reason
+    const fixRes = await fetch(`${base}/hr/attendance-corrections`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        session_id: u1BeforeFix.sessionId,
+        user_id: 1,
+        shift_date: "2026-12-02",
+        reason: "Approved early departure at 14:20",
+        expected_events: u1BeforeFix.expectedEvents.map((e: any) => ({ id: e.id, updated_at: e.updatedAt })),
+        events: [
+          { id: u1BeforeFix.expectedEvents[0].id, action: "check_in", occurred_at: "2026-12-02T07:00:00+03:00" },
+          { action: "check_out", occurred_at: "2026-12-02T14:20:00+03:00" },
+        ],
+      }),
+    });
+    expect(fixRes.status).toBe(200);
+
+    // Verify filters on GET /hr/daily-attendance
+    const earlyFiltered = await (await fetch(`${base}/hr/daily-attendance?date=2026-12-02&status=early_departure&shift_id=factory-day&site_id=site-main`, { headers: adminHeaders })).json() as any;
+    expect(earlyFiltered.rows).toHaveLength(1);
+    expect(earlyFiltered.rows[0]).toMatchObject({
+      userId: 1,
+      status: "early_departure",
+      earlyDepartureMinutes: 40,
+      regularMinutes: 440,
+      overtimeMinutes: 0,
+      correctionCount: 1,
+    });
+
+    // Verify month-end overnight shift on 2026-11-30 is accounted in November (late by 25m)
+    const nov30 = await (await fetch(`${base}/hr/daily-attendance?date=2026-11-30`, { headers: adminHeaders })).json() as any;
+    const u1Nov30 = nov30.rows.find((r: any) => r.userId === 1);
+    const u2Nov30 = nov30.rows.find((r: any) => r.userId === 2);
+    expect(u1Nov30).toMatchObject({
+      shiftId: "factory-night",
+      status: "late",
+      lateMinutes: 25,
+      regularMinutes: 480,
+      overtimeMinutes: 95,
+      actualMinutes: 575,
+    });
+    expect(u2Nov30).toMatchObject({
+      shiftId: "factory-day",
+      status: "incomplete",
+      actualMinutes: 0,
+    });
+
+    // Verify approved leave on 2026-12-01 for User 2 and absent-after-cutoff for User 1
+    const dec01 = await (await fetch(`${base}/hr/daily-attendance?date=2026-12-01`, { headers: adminHeaders })).json() as any;
+    expect(dec01.rows.find((r: any) => r.userId === 2).status).toBe("leave");
+    expect(dec01.rows.find((r: any) => r.userId === 1).status).toBe("absent");
+
+    // --- 100% NUMERIC PARITY CHECK: Daily Log vs Period Summary over 2026-11-29..2026-12-02 ---
+    const from = "2026-11-29";
+    const to = "2026-12-02";
+    const [dailyRangeRes, periodRes] = await Promise.all([
+      fetch(`${base}/hr/daily-attendance?from=${from}&to=${to}`, { headers: adminHeaders }),
+      fetch(`${base}/hr/attendance-summary?from=${from}&to=${to}`, { headers: adminHeaders }),
+    ]);
+    const dailyRange = await dailyRangeRes.json() as any;
+    const periodSummary = await periodRes.json() as any;
+
+    expect(periodSummary.rows.length).toBeGreaterThanOrEqual(2);
+    for (const summaryRow of periodSummary.rows) {
+      const empDaily = dailyRange.rows.filter((r: any) => r.userId === summaryRow.id);
+      const expectedScheduled = empDaily.filter((r: any) => r.isScheduledWorkday).length;
+      const expectedAttended = empDaily.filter((r: any) => ["present", "late", "early_departure"].includes(r.status)).length;
+      const expectedAbsent = empDaily.filter((r: any) => r.status === "absent").length;
+      const expectedLeave = empDaily.filter((r: any) => r.status === "leave").length;
+      const expectedIncomplete = empDaily.filter((r: any) => r.status === "incomplete").length;
+      const expectedRegular = empDaily.reduce((s: number, r: any) => s + r.regularMinutes, 0);
+      const expectedOvertime = empDaily.reduce((s: number, r: any) => s + r.overtimeMinutes, 0);
+      const expectedActual = empDaily.reduce((s: number, r: any) => s + r.actualMinutes, 0);
+      const expectedLateMin = empDaily.reduce((s: number, r: any) => s + r.lateMinutes, 0);
+      const expectedLateCount = empDaily.filter((r: any) => r.lateMinutes > 0).length;
+      const expectedEarlyMin = empDaily.reduce((s: number, r: any) => s + r.earlyDepartureMinutes, 0);
+      const expectedEarlyCount = empDaily.filter((r: any) => r.earlyDepartureMinutes > 0).length;
+      const evaluable = expectedAttended + expectedAbsent + expectedIncomplete;
+      const expectedAdherence = evaluable > 0 ? Math.min(100, Math.round((expectedAttended / evaluable) * 1000) / 10) : null;
+
+      expect(summaryRow).toMatchObject({
+        scheduledDays: expectedScheduled,
+        attendedDays: expectedAttended,
+        daysWorked: expectedAttended,
+        absentDays: expectedAbsent,
+        leaveDays: expectedLeave,
+        incompleteDays: expectedIncomplete,
+        regularMinutes: expectedRegular,
+        overtimeMinutes: expectedOvertime,
+        actualMinutes: expectedActual,
+        workedMinutes: expectedActual,
+        lateMinutes: expectedLateMin,
+        lateCount: expectedLateCount,
+        earlyDepartureMinutes: expectedEarlyMin,
+        earlyDepartureCount: expectedEarlyCount,
+        adherenceRate: expectedAdherence,
+      });
+    }
+
+    // Also verify November-only summary includes the 2026-11-30 overnight shift and December-only does not duplicate it
+    const novSummary = await (await fetch(`${base}/hr/attendance-summary?from=2026-11-29&to=2026-11-30&user_id=1`, { headers: adminHeaders })).json() as any;
+    const decSummary = await (await fetch(`${base}/hr/attendance-summary?from=2026-12-01&to=2026-12-02&user_id=1`, { headers: adminHeaders })).json() as any;
+    expect(novSummary.rows[0]).toMatchObject({ attendedDays: 1, regularMinutes: 480, overtimeMinutes: 95, lateMinutes: 25 });
+    expect(decSummary.rows[0]).toMatchObject({ attendedDays: 1, absentDays: 1, regularMinutes: 440, overtimeMinutes: 0, earlyDepartureMinutes: 40 });
+
+    // Verify combined search + shift_id filter intersects both criteria (excludes User 2 who matches "worker" but is on factory-day)
+    const combinedSummary = await (await fetch(`${base}/hr/attendance-summary?from=2026-11-29&to=2026-11-30&search=worker&shift_id=factory-night`, { headers: adminHeaders })).json() as any;
+    expect(combinedSummary.rows.map((r: any) => r.id)).toEqual([1]);
+  } finally {
+    jest.useRealTimers();
+    await pool.query("DELETE FROM user_shift_assignments WHERE user_id IN (1, 2)");
   }
 });
