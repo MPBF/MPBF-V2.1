@@ -220,6 +220,7 @@ const english: Record<string, string> = {
   "الكمية محمية": "Quantity is locked",
   "اللغة الافتراضية": "Default language",
   "اللون (عينة)": "Color (sample)",
+  "المادة / اللون": "Material / Color",
   "المادة الخام": "Raw material",
   "المتابعة الإدارية": "Management follow-up",
   "المخالفات": "Violations",
