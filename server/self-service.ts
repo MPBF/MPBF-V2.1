@@ -22,6 +22,8 @@ import { expireAttendanceForUser, reconcileAttendanceSessions } from "./attendan
 import { attendanceDay, attendanceDeadline } from "../shared/attendance-calculation";
 import { requestInput, reviewInput } from "./self-service-inputs";
 import { monthlyAttendanceStatuses, riyadhCalendarDay } from "./self-attendance-history";
+import { readOwnPayrollPayslip, readOwnPayrollPayslips } from "./payroll-store";
+import { arabicPayrollError } from "./payroll-errors";
 import {
   attendanceSessionSummary,
   canRecordAttendance,
@@ -702,5 +704,56 @@ router.post("/admin/violations", admin, handle(async (req, res) => {
   });
   res.status(201).json(created);
 }));
+
+// Employee self-service payslips: identity comes strictly from the session without granting view_payroll.
+function rejectUnexpectedPayslipQuery(req: Request) {
+  if (Object.keys(req.query).length === 0) return;
+  const english = req.get("Accept-Language")?.startsWith("en");
+  throw httpError(
+    english ? "Invalid payslip request parameters." : "معاملات طلب قسيمة الراتب غير مسموح بها.",
+    400,
+  );
+}
+
+router.get("/payslips", handle(async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  rejectUnexpectedPayslipQuery(req);
+  const payslips = await readOwnPayrollPayslips(req.user!.id);
+  res.json({ payslips });
+}));
+
+router.get("/payslips/:month", handle(async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  rejectUnexpectedPayslipQuery(req);
+  const english = req.get("Accept-Language")?.startsWith("en");
+  let slip;
+  try {
+    slip = await readOwnPayrollPayslip(req.user!.id, req.params.month);
+  } catch (error) {
+    const cause = error as Error & { status?: number };
+    if (cause.status && cause.status < 500) {
+      return res.status(cause.status).json({
+        message: english ? cause.message : arabicPayrollError(cause.message),
+      });
+    }
+    throw error;
+  }
+  if (!slip) {
+    return res.status(404).json({
+      message: english
+        ? "No approved payslip is available for this month."
+        : "لا توجد قسيمة راتب معتمدة متاحة لك في هذا الشهر.",
+    });
+  }
+  return res.json(slip);
+}));
+
+router.all("/payslips/*", (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  const english = req.get("Accept-Language")?.startsWith("en");
+  res.status(404).json({
+    message: english ? "Payslip endpoint was not found." : "مسار قسيمة الراتب غير موجود.",
+  });
+});
 
 export default router;

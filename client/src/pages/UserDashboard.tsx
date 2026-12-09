@@ -15,6 +15,8 @@ import {
 } from "../lib/self-attendance-gps";
 import "./user-dashboard.css";
 
+import SelfPayslipsPanel from "../components/SelfPayslipsPanel";
+
 type AttendanceAction = "check_in" | "break_start" | "break_end" | "check_out";
 type AttendanceEvent = { id: number; action: AttendanceAction; occurred_at: string; shift_date?: string | null; latitude: number; longitude: number; accuracy: number | null; site_id?: string | null; site_name?: string | null; site_distance_meters?: number | null };
 type Recipient = { id: number; display_name: string | null; display_name_ar: string | null };
@@ -162,6 +164,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
   const [requestForm, setRequestForm] = useState({ type: "leave" as RequestRecord["type"], title: "", details: "", leave_start_date: "", leave_end_date: "" });
   const [timerTick, setTimerTick] = useState(Date.now());
   const [needsReconnect, setNeedsReconnect] = useState(false);
+  const [payslipRefreshToken, setPayslipRefreshToken] = useState(0);
   const loadController = useRef<AbortController | null>(null);
 
   const load = useCallback(async (quiet = false) => {
@@ -393,7 +396,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
 
   return (
     <div className="self-page" dir={document.documentElement.dir}>
-      <PageHero kicker={translate("مساحة الموظف · {{name}}", { name: displayName })} title={translate("لوحة المستخدم")} description="تابع يومك وسجلاتك وتواصل مع فريقك من مكان واحد." onRefresh={() => void load()} refreshing={loading || !!busy} />
+      <PageHero kicker={translate("مساحة الموظف · {{name}}", { name: displayName })} title={translate("لوحة المستخدم")} description="تابع يومك وسجلاتك وتواصل مع فريقك من مكان واحد." onRefresh={() => { void load(); setPayslipRefreshToken((current) => current + 1); }} refreshing={loading || !!busy} />
 
       {error && (
         <div className="self-alert self-alert-error" role="alert">
@@ -555,6 +558,8 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
           </div>
         )}
       </section>
+
+      <SelfPayslipsPanel refreshToken={payslipRefreshToken} />
 
       <div className="self-columns">
         <section className="self-panel">

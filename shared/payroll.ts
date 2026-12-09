@@ -136,6 +136,13 @@ export type PayrollPayslip = Pick<PayrollMonth, "month" | "revision" | "status">
   entry: PayrollEntry;
   totals: PayrollTotals;
 };
+/** Summary of one approved payroll month available to the signed-in employee only. */
+export type SelfPayslipSummary = {
+  month: string;
+  revision: number;
+  status: "approved";
+  net: string;
+};
 export type PayrollChange = { userId: number; date: string | null; before: string; after: string };
 export type PayrollPreview = {
   id: string;

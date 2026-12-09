@@ -83,7 +83,7 @@ router.get("/:month/report", route(async (req, res) => {
   }
   res.json(current);
 }));
-// Same financial grants as the month report; this is not an employee self-service API.
+// Same financial grants as the month report; employee self-service payslips live under /api/self/payslips.
 router.get("/:month/payslips/:userId", route(async (req, res) => {
   const userId = z.coerce.number().int().positive().parse(req.params.userId);
   const current = await readPayrollMonth(req.params.month);

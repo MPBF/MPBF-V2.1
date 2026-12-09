@@ -1,13 +1,20 @@
-import { and, eq, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, or, sql } from "drizzle-orm";
 import {
   payroll_months, payroll_reviews, users,
 } from "@shared/schema";
-import { findPayrollSalaryMismatches, type PayrollEntry, type PayrollMonth, type PayrollSavedReport } from "@shared/payroll";
+import {
+  findPayrollSalaryMismatches,
+  type PayrollEntry,
+  type PayrollMonth,
+  type PayrollPayslip,
+  type PayrollSavedReport,
+  type SelfPayslipSummary,
+} from "@shared/payroll";
 import { db } from "./db";
 import { reconciledPayrollEntries } from "./payroll-attendance";
 import { loadReconciledAttendance } from "./hr-attendance-scope";
 import { payrollConfigIssues, readPayrollRules, validPayrollRules } from "./payroll-rules";
-import { monthDays, payrollError, payrollTotals } from "./payroll-engine";
+import { calculatePayroll, monthDays, payrollError, payrollTotals } from "./payroll-engine";
 import { readSalaryDefaults } from "./salary-store";
 
 /** Historical money belongs to the review, never today's month or salary register. */
@@ -68,4 +75,80 @@ export async function actualPayrollMonth(month: string, previous: PayrollEntry[]
     loadReconciledAttendance({ from: dates[0], to: dates[dates.length - 1] })]);
   return reconciledPayrollEntries(month, attendance.employees, attendance.dailyRows, previous, roster.salaryDefaults ?? {},
     roster.ruleDefaults!).map(entry => ({ ...entry, ruleSnapshot: validPayrollRules(entry.ruleSnapshot) ? entry.ruleSnapshot : undefined }));
+}
+
+function sanitizeSelfPayslipEntry(entry: PayrollEntry): PayrollEntry {
+  const { adjustments: _internalAdjustments, ...employeeEntry } = entry;
+  return employeeEntry;
+}
+
+/** List only approved months that contain a saved entry for the signed-in employee. */
+export async function readOwnPayrollPayslips(userId: number): Promise<SelfPayslipSummary[]> {
+  const [employee] = await db.select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.id, userId), eq(users.status, "active"), eq(users.include_in_attendance, true)))
+    .limit(1);
+  if (!employee) return [];
+  const snapshots = await db.select({
+    month: payroll_months.month,
+    revision: payroll_months.revision,
+    entries: payroll_months.entries,
+  })
+    .from(payroll_months)
+    .where(and(eq(payroll_months.status, "approved"), gte(payroll_months.revision, 1)))
+    .orderBy(desc(payroll_months.month));
+  const summaries: SelfPayslipSummary[] = [];
+  for (const snapshot of snapshots) {
+    const ownEntry = snapshot.entries.find(item => item.userId === userId);
+    if (!ownEntry) continue;
+    const totals = calculatePayroll(ownEntry, snapshot.month);
+    summaries.push({
+      month: snapshot.month,
+      revision: snapshot.revision,
+      status: "approved",
+      net: totals.net,
+    });
+  }
+  return summaries;
+}
+
+/** Return one approved payslip strictly for the signed-in employee, never colleagues or drafts. */
+export async function readOwnPayrollPayslip(userId: number, month: string): Promise<PayrollPayslip | null> {
+  monthDays(month);
+  const [[employee], [snapshot]] = await Promise.all([
+    db.select({
+      id: users.id,
+      nameAr: users.display_name_ar,
+      nameEn: users.display_name,
+      username: users.username,
+    })
+      .from(users)
+      .where(and(eq(users.id, userId), eq(users.status, "active"), eq(users.include_in_attendance, true)))
+      .limit(1),
+    db.select({
+      month: payroll_months.month,
+      revision: payroll_months.revision,
+      status: payroll_months.status,
+      entries: payroll_months.entries,
+    })
+      .from(payroll_months)
+      .where(and(
+        eq(payroll_months.month, month),
+        eq(payroll_months.status, "approved"),
+        gte(payroll_months.revision, 1),
+      ))
+      .limit(1),
+  ]);
+  if (!employee || !snapshot) return null;
+  const ownEntry = snapshot.entries.find(item => item.userId === userId);
+  if (!ownEntry) return null;
+  const totals = calculatePayroll(ownEntry, snapshot.month);
+  return {
+    month: snapshot.month,
+    revision: snapshot.revision,
+    status: "approved",
+    employee,
+    entry: sanitizeSelfPayslipEntry(ownEntry),
+    totals,
+  };
 }
