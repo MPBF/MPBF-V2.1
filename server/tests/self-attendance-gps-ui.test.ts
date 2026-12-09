@@ -1,6 +1,7 @@
 import { describe, expect, jest, test } from "@jest/globals";
 import {
   AttendanceLocationError,
+  buildGpsAccuracyCorrectionRequest,
   effectiveSessionGpsPolicy,
   formatSessionGpsAccuracyBadge,
   locateAttendancePosition,
@@ -164,6 +165,7 @@ describe("Employee dashboard GPS accuracy UX (synthetic readings)", () => {
     if (!outcome.ok) {
       expect(outcome.code).toBe("LOW_LOCATION_ACCURACY");
       expect(outcome.accuracyThreshold).toBe(200);
+      expect(outcome.measuredAccuracyMeters).toBe(260);
       expect(outcome.errorTitle).toBe("دقة الموقع المطلوبة 200 متر أو أفضل");
       expect(outcome.error).toContain("لم تُسجّل الحركة");
       expect(outcome.error).toContain("260");
@@ -226,5 +228,54 @@ describe("Employee dashboard GPS accuracy UX (synthetic readings)", () => {
     expect(outcome).toEqual({ ok: true, accuracyThreshold: 200 });
     expect(geolocation.watchPosition).not.toHaveBeenCalled();
     expect(posted).toEqual([{ action: "check_out", latitude: 24, longitude: 46, accuracy: 500 }]);
+  });
+
+  test("builds bilingual HR administrative correction drafts on low GPS accuracy without inventing any punch time", () => {
+    const arDraft = buildGpsAccuracyCorrectionRequest({
+      action: "check_out",
+      accuracyThresholdMeters: 200,
+      measuredAccuracyMeters: 260,
+      formatMeters: String,
+      localized: arLocalized,
+    });
+    expect(arDraft.type).toBe("other");
+    expect(arDraft.leave_start_date).toBe("");
+    expect(arDraft.leave_end_date).toBe("");
+    expect(arDraft.title).toContain("تسجيل الانصراف");
+    expect(arDraft.title).toContain("GPS");
+    expect(arDraft.details).toContain("260");
+    expect(arDraft.details).toContain("200");
+    expect(arDraft.details).toContain("لم يُسجّل أي وقت للحركة المرفوضة");
+    expect(arDraft.details).not.toMatch(/\b\d{1,2}:\d{2}\b/);
+
+    const enDraft = buildGpsAccuracyCorrectionRequest({
+      action: "check_in",
+      accuracyThresholdMeters: 150,
+      measuredAccuracyMeters: 310,
+      formatMeters: String,
+      localized: enLocalized,
+    });
+    expect(enDraft.type).toBe("other");
+    expect(enDraft.title).toContain("check-in");
+    expect(enDraft.title).toContain("low GPS accuracy");
+    expect(enDraft.details).toContain("310 m");
+    expect(enDraft.details).toContain("150 m");
+    expect(enDraft.details).toContain("No movement time was recorded");
+    expect(enDraft.details).not.toMatch(/\b\d{1,2}:\d{2}\b/);
+    // Strict English check: no Arabic characters in English draft
+    expect(enDraft.title).not.toMatch(/[\u0600-\u06FF]/);
+    expect(enDraft.details).not.toMatch(/[\u0600-\u06FF]/);
+
+    // Server-rejected fallback without measured accuracy still produces a complete draft.
+    const serverFallbackDraft = buildGpsAccuracyCorrectionRequest({
+      action: "break_end",
+      accuracyThresholdMeters: 180,
+      formatMeters: String,
+      localized: arLocalized,
+    });
+    expect(serverFallbackDraft.type).toBe("other");
+    expect(serverFallbackDraft.details).toContain("180");
+    expect(serverFallbackDraft.details).toContain("لم يُسجّل أي وقت للحركة المرفوضة");
+    expect(serverFallbackDraft.details).not.toMatch(/\b\d{1,2}:\d{2}\b/);
   });
 });

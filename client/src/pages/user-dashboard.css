@@ -387,9 +387,11 @@
 }
 .self-alert-error { background: var(--theme-user-dashboard-self-attendance-day-status-status-absent-surface); color: var(--theme-user-dashboard-self-attendance-day-status-status-absent-text); border-color: var(--theme-user-dashboard-self-attendance-day-status-status-absent-border); }
 .self-alert-success { background: var(--theme-user-dashboard-self-attendance-day-status-status-leave-surface); color: var(--theme-user-dashboard-self-shift-badge-text); border-color: var(--theme-user-dashboard-self-attendance-day-status-status-leave-border); }
-.self-alert-copy { display: grid; gap: 1px; }
+.self-alert-copy { display: grid; gap: 1px; flex: 1; min-width: 0; }
 .self-alert-copy strong { font-size: 12px; }
 .self-alert-copy span { display: block; }
+.self-alert-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.self-alert-actions .self-correction-request { margin-inline-start: 0; min-height: 34px; padding: 4px 10px; font-size: 11px; }
 .self-violation-list { display: grid; }
 .self-violation {
   padding: 17px 19px;

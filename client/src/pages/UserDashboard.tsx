@@ -7,6 +7,7 @@ import { NetworkRequestError, resilientFetch } from "../lib/resilient-fetch";
 import { formatNumber } from "../lib/format-number";
 import { attendanceCalendarDate, groupAttendanceEventsByDay, type AttendanceDayStatus } from "../lib/self-attendance-days";
 import {
+  buildGpsAccuracyCorrectionRequest,
   effectiveSessionGpsPolicy,
   formatSessionGpsAccuracyBadge,
   locateAttendancePosition,
@@ -149,6 +150,11 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [errorTitle, setErrorTitle] = useState("");
+  const [gpsRejection, setGpsRejection] = useState<{
+    action: AttendanceAction;
+    accuracyThreshold: number;
+    measuredAccuracyMeters?: number;
+  } | null>(null);
   const [notice, setNotice] = useState("");
   const [recipientId, setRecipientId] = useState("");
   const [messageBody, setMessageBody] = useState("");
@@ -163,7 +169,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
     const controller = new AbortController();
     loadController.current = controller;
     if (!quiet) setLoading(true);
-    setError(""); setErrorTitle("");
+    setError(""); setErrorTitle(""); setGpsRejection(null);
     const results = await Promise.allSettled([
       api<AttendanceData>("/attendance", { signal: controller.signal }),
       api<Recipient[]>("/recipients", { signal: controller.signal }),
@@ -248,7 +254,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
   const effectiveGpsPolicy = effectiveSessionGpsPolicy(attendance?.currentSession, attendance?.policy);
 
   const registerAttendance = async (action: AttendanceAction) => {
-    setBusy(action); setError(""); setErrorTitle(""); setNotice("");
+    setBusy(action); setError(""); setErrorTitle(""); setGpsRejection(null); setNotice("");
     try {
       const outcome = await runAttendancePunch({
         action,
@@ -266,16 +272,36 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
       if (!outcome.ok) {
         setError(outcome.error);
         if (outcome.errorTitle) setErrorTitle(outcome.errorTitle);
+        if (outcome.code === "LOW_LOCATION_ACCURACY") {
+          setGpsRejection({
+            action,
+            accuracyThreshold: outcome.accuracyThreshold,
+            measuredAccuracyMeters: outcome.measuredAccuracyMeters,
+          });
+        }
       }
     } finally {
       setBusy("");
     }
   };
 
+  const openGpsCorrectionRequest = () => {
+    if (!gpsRejection) return;
+    setRequestForm(buildGpsAccuracyCorrectionRequest({
+      action: gpsRejection.action,
+      accuracyThresholdMeters: gpsRejection.accuracyThreshold,
+      measuredAccuracyMeters: gpsRejection.measuredAccuracyMeters,
+      formatMeters: formatNumber,
+      localized,
+    }));
+    document.getElementById("self-request-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    document.getElementById("self-request-details")?.focus({ preventScroll: true });
+  };
+
   const sendMessage = async (event: FormEvent) => {
     event.preventDefault();
     if (!recipientId || !messageBody.trim()) return;
-    setBusy("message"); setError(""); setErrorTitle(""); setNotice("");
+    setBusy("message"); setError(""); setErrorTitle(""); setGpsRejection(null); setNotice("");
     try {
       await post("/messages", { recipient_id: Number(recipientId), body: messageBody.trim(), ...(replyTo ? { reply_to_id: replyTo } : {}) });
       setMessageBody(""); setReplyTo(null);
@@ -286,7 +312,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
   };
 
   const markRead = async (message: Message) => {
-    setBusy(`read-${message.id}`); setError(""); setErrorTitle("");
+    setBusy(`read-${message.id}`); setError(""); setErrorTitle(""); setGpsRejection(null);
     try { await post(`/messages/${message.id}/read`, {}); await load(true); }
     catch (cause) { setError((cause as Error).message); }
     finally { setBusy(""); }
@@ -294,7 +320,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
 
   const submitRequest = async (event: FormEvent) => {
     event.preventDefault();
-    setError(""); setErrorTitle(""); setNotice("");
+    setError(""); setErrorTitle(""); setGpsRejection(null); setNotice("");
     if (requestForm.type === "leave") {
       if (!requestForm.leave_start_date || !requestForm.leave_end_date) {
         setError(translate("أدخل تاريخ بداية ونهاية صحيحين للإجازة."));
@@ -305,7 +331,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
         return;
       }
     }
-    setBusy("request"); setError(""); setErrorTitle(""); setNotice("");
+    setBusy("request"); setError(""); setErrorTitle(""); setGpsRejection(null); setNotice("");
     try {
       await post("/requests", {
         type: requestForm.type,
@@ -324,7 +350,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
   };
 
   const acknowledge = async (violation: Violation) => {
-    setBusy(`violation-${violation.id}`); setError(""); setErrorTitle(""); setNotice("");
+    setBusy(`violation-${violation.id}`); setError(""); setErrorTitle(""); setGpsRejection(null); setNotice("");
     try {
       await post(`/violations/${violation.id}/ack`, {});
       setNotice(translate("تم تأكيد الاطلاع على المخالفة."));
@@ -369,7 +395,34 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
     <div className="self-page" dir={document.documentElement.dir}>
       <PageHero kicker={translate("مساحة الموظف · {{name}}", { name: displayName })} title={translate("لوحة المستخدم")} description="تابع يومك وسجلاتك وتواصل مع فريقك من مكان واحد." onRefresh={() => void load()} refreshing={loading || !!busy} />
 
-      {error && <div className="self-alert self-alert-error" role="alert"><AlertCircle size={18} /><div className="self-alert-copy">{errorTitle ? <strong>{errorTitle}</strong> : null}<span>{error}</span>{needsReconnect && <button type="button" className="btn btn-muted" disabled={loading || !!busy} onClick={() => void load()}>{translate("إعادة المحاولة")}</button>}</div></div>}
+      {error && (
+        <div className="self-alert self-alert-error" role="alert">
+          <AlertCircle size={18} />
+          <div className="self-alert-copy">
+            {errorTitle ? <strong>{errorTitle}</strong> : null}
+            <span>{error}</span>
+            {(needsReconnect || gpsRejection) && (
+              <div className="self-alert-actions">
+                {needsReconnect && (
+                  <button type="button" className="btn btn-muted" disabled={loading || !!busy} onClick={() => void load()}>
+                    {translate("إعادة المحاولة")}
+                  </button>
+                )}
+                {gpsRejection && (
+                  <button
+                    type="button"
+                    className="self-correction-request"
+                    data-testid="gps-low-accuracy-correction-btn"
+                    onClick={openGpsCorrectionRequest}
+                  >
+                    {localized("طلب تصحيح إداري", "Request HR correction")}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       {notice && <div className="self-alert self-alert-success" role="status"><Check size={18} /><span>{notice}</span></div>}
 
       <div className="self-summary" aria-label={translate("إحصاءاتك الشخصية")}>
@@ -494,7 +547,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
       </section>
 
       <div className="self-columns">
-        <section className="self-panel self-request-panel" id="self-request-panel">
+        <section className="self-panel">
           <div className="self-panel-heading"><div><span className="self-section-kicker"><MessageCircle size={15} />{" "}{translate("تواصل الفريق")}</span><h3>{translate("الرسائل الداخلية")}</h3></div><span className="self-count">{messages.length}</span></div>
           <form className="self-form" onSubmit={sendMessage}>
             <div className="self-field">
@@ -524,7 +577,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
           </div>
         </section>
 
-        <section className="self-panel">
+        <section className="self-panel self-request-panel" id="self-request-panel">
           <div className="self-panel-heading"><div><span className="self-section-kicker"><FilePlus2 size={15} />{" "}{translate("خدمات الموظفين")}</span><h3>{translate("طلب إداري")}</h3></div></div>
           <form className="self-form" onSubmit={submitRequest}>
             <div className="self-form-grid">

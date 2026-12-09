@@ -46,12 +46,14 @@ export type LocateMessages = {
 export class AttendanceLocationError extends Error {
   status: number;
   code?: string;
+  measuredAccuracyMeters?: number;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(message: string, status: number, code?: string, measuredAccuracyMeters?: number) {
     super(message);
     this.name = "AttendanceLocationError";
     this.status = status;
     this.code = code;
+    this.measuredAccuracyMeters = measuredAccuracyMeters;
   }
 }
 
@@ -110,13 +112,66 @@ export async function locateAttendancePosition(options: {
     throw new Error(messages.missingAccuracy);
   }
   if (accuracyLimit !== undefined && best.accuracy > accuracyLimit) {
+    const measuredMeters = Math.ceil(best.accuracy);
     throw new AttendanceLocationError(
-      messages.lowAccuracy(Math.ceil(best.accuracy)),
+      messages.lowAccuracy(measuredMeters),
       403,
       "LOW_LOCATION_ACCURACY",
+      measuredMeters,
     );
   }
   return { latitude: best.latitude, longitude: best.longitude, accuracy: best.accuracy };
+}
+
+export type AttendanceCorrectionAction = "check_in" | "break_start" | "break_end" | "check_out";
+
+export type GpsAccuracyCorrectionDraft = {
+  type: "other";
+  title: string;
+  details: string;
+  leave_start_date: "";
+  leave_end_date: "";
+};
+
+const correctionActionLabels: Record<AttendanceCorrectionAction, { ar: string; en: string }> = {
+  check_in: { ar: "تسجيل الحضور", en: "check-in" },
+  break_start: { ar: "بدء الاستراحة", en: "break start" },
+  break_end: { ar: "استكمال العمل", en: "break end" },
+  check_out: { ar: "تسجيل الانصراف", en: "check-out" },
+};
+
+export function buildGpsAccuracyCorrectionRequest(options: {
+  action: AttendanceCorrectionAction;
+  accuracyThresholdMeters: number;
+  measuredAccuracyMeters?: number;
+  formatMeters: (value: number) => string;
+  localized: (arabic: string, english: string) => string;
+}): GpsAccuracyCorrectionDraft {
+  const actionLabel = correctionActionLabels[options.action];
+  const threshold = options.formatMeters(options.accuracyThresholdMeters);
+  const hasMeasured = typeof options.measuredAccuracyMeters === "number"
+    && Number.isFinite(options.measuredAccuracyMeters)
+    && options.measuredAccuracyMeters >= 0;
+  const measured = hasMeasured ? options.formatMeters(Math.ceil(options.measuredAccuracyMeters!)) : null;
+
+  return {
+    type: "other",
+    title: options.localized(
+      `طلب تصحيح إداري — تعذر ${actionLabel.ar} بسبب ضعف دقة GPS`,
+      `HR attendance correction — ${actionLabel.en} rejected due to low GPS accuracy`,
+    ),
+    details: measured
+      ? options.localized(
+        `تعذر ${actionLabel.ar} بسبب ضعف دقة GPS (قراءة الجهاز ${measured} متر، والحد المطلوب ${threshold} متر أو أفضل) رغم محاولة تحسين الإشارة. لم يُسجّل أي وقت للحركة المرفوضة، وأرجو مراجعة الحالة ومعالجة التصحيح الإداري.`,
+        `Unable to record ${actionLabel.en} due to low GPS accuracy (device reported ${measured} m; required ${threshold} m or better) despite retrying. No movement time was recorded; please review and process an administrative correction.`,
+      )
+      : options.localized(
+        `تعذر ${actionLabel.ar} بسبب ضعف دقة GPS (الحد المطلوب ${threshold} متر أو أفضل) رغم محاولة تحسين الإشارة. لم يُسجّل أي وقت للحركة المرفوضة، وأرجو مراجعة الحالة ومعالجة التصحيح الإداري.`,
+        `Unable to record ${actionLabel.en} due to low GPS accuracy (required ${threshold} m or better) despite retrying. No movement time was recorded; please review and process an administrative correction.`,
+      ),
+    leave_start_date: "",
+    leave_end_date: "",
+  };
 }
 
 export function formatSessionGpsAccuracyBadge(
@@ -149,7 +204,10 @@ export async function runAttendancePunch<TAction extends string>(options: {
   onSuccess: () => Promise<void>;
   localized: (arabic: string, english: string) => string;
   outsideGeofenceTitle: string;
-}): Promise<{ ok: true; accuracyThreshold: number } | { ok: false; error: string; errorTitle: string; code?: string; accuracyThreshold: number }> {
+}): Promise<
+  | { ok: true; accuracyThreshold: number }
+  | { ok: false; error: string; errorTitle: string; code?: string; accuracyThreshold: number; measuredAccuracyMeters?: number }
+> {
   const effective = effectiveSessionGpsPolicy(options.currentSession, options.policy);
   try {
     const location = await options.locate(effective.enforceAccuracy ? effective.accuracyThresholdMeters : undefined);
@@ -157,7 +215,7 @@ export async function runAttendancePunch<TAction extends string>(options: {
     await options.onSuccess();
     return { ok: true, accuracyThreshold: effective.accuracyThresholdMeters };
   } catch (cause) {
-    const apiError = cause as { message?: string; code?: string };
+    const apiError = cause as { message?: string; code?: string; measuredAccuracyMeters?: number };
     let errorTitle = "";
     if (apiError.code === "LOW_LOCATION_ACCURACY") {
       errorTitle = formatLowAccuracyErrorTitle(effective.accuracyThresholdMeters, options.localized);
@@ -172,6 +230,9 @@ export async function runAttendancePunch<TAction extends string>(options: {
       errorTitle,
       code: apiError.code,
       accuracyThreshold: effective.accuracyThresholdMeters,
+      ...(typeof apiError.measuredAccuracyMeters === "number"
+        ? { measuredAccuracyMeters: apiError.measuredAccuracyMeters }
+        : {}),
     };
   }
 }
