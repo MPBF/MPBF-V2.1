@@ -230,6 +230,52 @@ describe("Employee dashboard GPS accuracy UX (synthetic readings)", () => {
     expect(posted).toEqual([{ action: "check_out", latitude: 24, longitude: 46, accuracy: 500 }]);
   });
 
+  test("factory policy with gpsAccuracyEnforced=false skips accuracy blocking on new desktop check-ins", async () => {
+    const disabledPolicy = effectiveSessionGpsPolicy(null, {
+      scheduledAttendance: false,
+      geofenceEnabled: true,
+      gpsAccuracyEnforced: false,
+      gpsAccuracyThresholdMeters: 300,
+    });
+    expect(disabledPolicy).toEqual({ enforceAccuracy: false, accuracyThresholdMeters: 300 });
+    expect(formatSessionGpsAccuracyBadge(disabledPolicy, true, String, arLocalized)).toBeNull();
+
+    const geolocation: GeolocationLike = {
+      getCurrentPosition: jest.fn<GeolocationLike["getCurrentPosition"]>((success) => {
+        success(makePosition(makeCoords(24, 46, 20_000)));
+      }),
+      watchPosition: jest.fn<GeolocationLike["watchPosition"]>(() => 1),
+      clearWatch: jest.fn<GeolocationLike["clearWatch"]>(),
+    };
+    const posted: unknown[] = [];
+    const outcome = await runAttendancePunch({
+      action: "check_in",
+      currentSession: null,
+      policy: {
+        scheduledAttendance: false,
+        geofenceEnabled: true,
+        gpsAccuracyEnforced: false,
+        gpsAccuracyThresholdMeters: 300,
+      },
+      locate: (accuracyLimit) => locateAttendancePosition({
+        geolocation,
+        accuracyLimit,
+        improveTimeoutMs: 40,
+        messages: arabicMessages,
+      }),
+      post: async (_path, body) => {
+        posted.push(body);
+      },
+      onSuccess: async () => {},
+      localized: arLocalized,
+      outsideGeofenceTitle: "تعذر تسجيل الحضور من هذا الموقع",
+    });
+
+    expect(outcome).toEqual({ ok: true, accuracyThreshold: 300 });
+    expect(geolocation.watchPosition).not.toHaveBeenCalled();
+    expect(posted).toEqual([{ action: "check_in", latitude: 24, longitude: 46, accuracy: 20_000 }]);
+  });
+
   test("builds bilingual HR administrative correction drafts on low GPS accuracy without inventing any punch time", () => {
     const arDraft = buildGpsAccuracyCorrectionRequest({
       action: "check_out",

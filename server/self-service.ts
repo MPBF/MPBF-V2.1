@@ -296,7 +296,8 @@ router.post("/attendance", handle(async (req, res) => {
         throw httpError("التسجيل خارج نافذة حضور الوردية", 409, "OUTSIDE_CHECKIN_WINDOW");
       const occurrence = scheduled?.canCheckIn ? scheduled : undefined;
       const shiftAllowedSites = occurrence ? await resolveShiftAllowedSites(tx, occurrence.id, policy) : undefined;
-      const gpsAccuracyEnforced = Boolean(occurrence || shiftAllowedSites || policy.scheduledAttendance || policy.geofenceEnabled);
+      const gpsAccuracyEnforced = (policy.gpsAccuracyEnforced ?? true)
+        && Boolean(occurrence || shiftAllowedSites || policy.scheduledAttendance || policy.geofenceEnabled);
       const matchedSite = enforceAttendanceLocation(policy, input, shiftAllowedSites, undefined, gpsAccuracyEnforced);
       const shiftDate = occurrence?.day ?? attendanceDay(now);
       const approvedHolidays = await readApprovedOfficialHolidays(tx);

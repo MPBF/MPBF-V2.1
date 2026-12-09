@@ -13,6 +13,7 @@ type Site = { id?: string; clientKey?: string; name: string; latitude: string; l
 type Settings = {
   scheduledAttendance: boolean;
   sites: Site[];
+  gpsAccuracyEnforced: boolean;
   gpsAccuracyThresholdMeters: string;
   weeklyRestDay: WeeklyRestDay;
   dailyBasicHours: string;
@@ -65,6 +66,7 @@ function fromResponse(value: any): LoadedSettings {
         longitude: String(site.longitude ?? ""),
         radiusMeters: String(site.radiusMeters ?? 300),
       })) : [],
+      gpsAccuracyEnforced: value?.gpsAccuracyEnforced ?? true,
       gpsAccuracyThresholdMeters: String(value?.gpsAccuracyThresholdMeters ?? 300),
       weeklyRestDay: value?.weeklyRestDay ?? "friday",
       dailyBasicHours: String(value?.dailyBasicHours ?? 8),
@@ -304,6 +306,7 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
           longitude: Number(site.longitude),
           radiusMeters: Number(site.radiusMeters),
         })),
+        gpsAccuracyEnforced: snapshot.gpsAccuracyEnforced,
         gpsAccuracyThresholdMeters: Number(snapshot.gpsAccuracyThresholdMeters),
         weeklyRestDay: snapshot.weeklyRestDay,
         dailyBasicHours: Number(snapshot.dailyBasicHours),
@@ -461,6 +464,12 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
           <span><strong>{label("استخدام الورديات المجدولة", "Use scheduled shifts")}</strong>
             <small>{label("عند إيقافه، يعتمد النظام جلسات اليوم المفتوحة بدل الوردية.", "When off, attendance uses open daily sessions instead of a scheduled shift.")}</small></span>
         </label>
+        <label className="settings-toggle">
+          <input type="checkbox" checked={settings.gpsAccuracyEnforced} disabled={loading || saving}
+            onChange={event => updateSettings({ gpsAccuracyEnforced: event.target.checked })} />
+          <span><strong>{label("تفعيل شرط دقة قراءة GPS", "Enforce GPS reading accuracy")}</strong>
+            <small>{label("عند إيقافه، يُقبل التسجيل من الكمبيوتر أو الأجهزة ذات الدقة المنخفضة مع بقاء التحقق من نطاق الموقع إذا كان مفعّلًا. تحتفظ الجلسات المفتوحة بقاعدتها عند البدء.", "When off, check-ins from desktop browsers or low-accuracy readings are allowed while site-radius checks stay active if enabled. Open sessions keep the rule frozen at check-in.")}</small></span>
+        </label>
         {!settings.scheduledAttendance && <p className="settings-policy-note">{label("الجلسة اليومية المفتوحة تعتمد أساسًا ثابتًا قدره 8 ساعات؛ إعداد ساعات الورديات لا يغيّره.", "Open daily sessions use a fixed eight-hour basis; scheduled-shift hours do not change it.")}</p>}
         <details open={advancedOpen} onToggle={event => setAdvancedOpen(event.currentTarget.open)} className="settings-advanced">
           <summary>{label("إعدادات السياسة المتقدمة", "Advanced policy settings")}</summary>
@@ -504,9 +513,11 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
             </label>
             <label className="field">
               {label("دقة قراءة GPS المطلوبة (متر)", "Required GPS reading accuracy (m)")}
-              <input required type="number" min={20} max={1000} step={1} disabled={loading || saving} value={settings.gpsAccuracyThresholdMeters}
+              <input required type="number" min={20} max={1000} step={1} disabled={loading || saving || !settings.gpsAccuracyEnforced} value={settings.gpsAccuracyThresholdMeters}
                 onChange={event => updateSettings({ gpsAccuracyThresholdMeters: event.target.value })} />
-              <small className="cell-sub">{label("يُطبّق على الورديات المجدولة والجلسات اليومية الجديدة عند تفعيل الموقع، وتحتفظ الجلسة المفتوحة بقاعدتها وحدها عند البدء. مستقل عن نطاق كل موقع.", "Applies to scheduled shifts and new geofenced daily sessions; open sessions keep the rule and threshold frozen at check-in. Independent from each site's radius.")}</small>
+              <small className="cell-sub">{settings.gpsAccuracyEnforced
+                ? label("يُطبّق على الورديات المجدولة والجلسات اليومية الجديدة عند تفعيل الموقع، وتحتفظ الجلسة المفتوحة بقاعدتها وحدها عند البدء. مستقل عن نطاق كل موقع.", "Applies to scheduled shifts and new geofenced daily sessions; open sessions keep the rule and threshold frozen at check-in. Independent from each site's radius.")
+                : label("شرط دقة GPS متوقف حاليًا؛ فعّل «تفعيل شرط دقة قراءة GPS» أعلاه لتطبيق هذا الحد.", "GPS accuracy enforcement is currently off; enable \"Enforce GPS reading accuracy\" above to apply this limit.")}</small>
             </label>
             <div className="wide settings-legacy-setting">
               <strong>{label("إعداد قديم: احتساب إضافي في يوم الراحة", "Legacy setting: rest-day overtime")}</strong>

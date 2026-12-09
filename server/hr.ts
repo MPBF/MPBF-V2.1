@@ -151,6 +151,7 @@ router.put("/attendance-policy", handle(async (req, res) => {
       ...input,
       scheduledAttendance: previous.scheduledAttendance,
       sites: previous.sites,
+      gpsAccuracyEnforced: previous.gpsAccuracyEnforced,
       gpsAccuracyThresholdMeters: previous.gpsAccuracyThresholdMeters,
       weeklyRestDay: previous.weeklyRestDay,
       dailyBasicHours: previous.dailyBasicHours,
@@ -253,6 +254,7 @@ router.get("/data", handle(async (_req, res) => {
     factorySites: effectiveFactorySites(factoryPolicy),
     factoryPolicy: {
       scheduledAttendance: factoryPolicy.scheduledAttendance ?? false,
+      gpsAccuracyEnforced: factoryPolicy.gpsAccuracyEnforced,
       gpsAccuracyThresholdMeters: factoryPolicy.gpsAccuracyThresholdMeters,
       weeklyRestDay: factoryPolicy.weeklyRestDay,
       dailyBasicHours: factoryPolicy.dailyBasicHours,
