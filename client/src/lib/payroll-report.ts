@@ -63,11 +63,20 @@ function quantity(value: number | null | undefined, language: Language, maximumF
 }
 
 function overtimeHours(line: PayrollLine) {
+  if ((line.entry.calculationVersion ?? 1) >= 3 && Number.isFinite(line.totals?.overtimeMinutes)) {
+    return Number(line.totals!.overtimeMinutes) / 60;
+  }
   return line.entry.monthlySummary?.overtimeHours ??
     (Number.isFinite(line.totals?.overtimeMinutes) ? Number(line.totals?.overtimeMinutes) / 60 : null);
 }
 
 function absenceDays(line: PayrollLine) {
+  if ((line.entry.calculationVersion ?? 1) >= 3 && Number.isFinite(line.totals?.deductionMinutes)) {
+    const snapshot = (line.entry as typeof line.entry & { ruleSnapshot?: { dailyBasicHours?: number } }).ruleSnapshot;
+    const hoursPerDay = Number.isFinite(snapshot?.dailyBasicHours) && Number(snapshot?.dailyBasicHours) > 0
+      ? Number(snapshot!.dailyBasicHours) : 8;
+    return Number(line.totals!.deductionMinutes) / (hoursPerDay * 60);
+  }
   if (line.entry.monthlySummary) return line.entry.monthlySummary.absenceDays;
   // Include partial-day shortfalls, not only full-day absence records.
   return Number.isFinite(line.totals?.deductionMinutes) ? Number(line.totals?.deductionMinutes) / 480 : null;
@@ -77,6 +86,18 @@ function deductionFormula(entry: PayrollLine["entry"], language: Language) {
   return entry.calculationVersion === 2 || entry.monthlySummary
     ? label(language, "(الأساسي + البدلات) ÷ 30 × الأيام", "(base + allowances) ÷ 30 × days")
     : label(language, "الأساسي ÷ 30 × الأيام (v1)", "base ÷ 30 × days (v1)");
+}
+
+function overtimeFormula(entry: PayrollLine["entry"], language: Language) {
+  if ((entry.calculationVersion ?? 1) < 3) {
+    return label(language, "الأساسي ÷ 30 ÷ 8 × الساعات × 1.5", "Base ÷ 30 ÷ 8 × hours × 1.5");
+  }
+  const snapshot = (entry as typeof entry & { ruleSnapshot?: { dailyBasicHours?: number; overtimeMultiplier?: number } }).ruleSnapshot;
+  const hours = Number.isFinite(snapshot?.dailyBasicHours) ? snapshot!.dailyBasicHours : 8;
+  const multiplier = Number.isFinite(snapshot?.overtimeMultiplier) ? snapshot!.overtimeMultiplier : 1.5;
+  return label(language,
+    `الإضافي: الأجر الأساسي للساعة + (المعامل − 1) × الأجر الأساسي للساعة؛ ساعات الأساس اليومية ${hours}، معامل الإضافي ${multiplier}.`,
+    `Overtime: basic hourly wage + (multiplier − 1) × basic hourly wage; saved daily basic hours ${hours}, overtime multiplier ${multiplier}.`);
 }
 
 function totalMoney(values: unknown[], language: Language) {
@@ -189,9 +210,13 @@ export function payrollReportHtml(report: PayrollMonth, branding: ReportBranding
   ${preliminary ? `<div class="payroll-warning" role="note">${label(language,
      "تنبيه: هذا كشف أولي وغير نهائي؛ توجد إجماليات غير جاهزة أو مفقودة، أو تفاصيل يومية ناقصة/مكررة، أو عناصر معلّقة. راجع القيم قبل استخدامها.",
      "PRELIMINARY — NON-FINAL: totals are missing or not ready, daily details are missing or duplicated, or items remain pending. Review amounts before use.")}</div>` : ""}
-  <p class="payroll-formulas">${label(language,
-    "الإضافي: الأساسي ÷ 30 ÷ 8 × الساعات × 1.5. خصم الإصدار 1: الأساسي ÷ 30 × أيام الغياب. خصم الإصدار 2: (الأساسي + بدل الطعام + البدلات الأخرى) ÷ 30 × أيام الغياب. يعرض التقرير ساعات/أيام الملخص الشهري عند توفره، ولا يحوّلها إلى أيام حضور يومية.",
-    "Overtime: base ÷ 30 ÷ 8 × hours × 1.5. Version 1 deduction: base ÷ 30 × absence days. Version 2 deduction: (base + food + other allowances) ÷ 30 × absence days. Monthly summary hours/days are shown as entered and are not converted into daily attendance records.")}</p>
+  <p class="payroll-formulas">${report.entries.some(entry => (entry.calculationVersion ?? 1) >= 3)
+    ? label(language,
+      "المادة 107: (أجر الساعة الإجمالي + (المعامل − 1) × أجر الأساسي للساعة) × ساعات الإضافي. المقسوم عليه: 30 × ساعات الأساس اليومية من لقطة إعدادات المصنع. الخصم من الأساسي والبدلات مرة واحدة. الكميات تشمل التعديلات الموثقة. الإصدارات السابقة محفوظة.",
+      "Article 107: (total hourly wage + (factor − 1) × basic hourly wage) × overtime hours. Divisor: 30 × daily basic hours from the frozen factory rules. Absence is deducted once from basic and allowances. Quantities include audited adjustments. Historical formulas are preserved.")
+    : label(language,
+      "الإضافي: الأساسي ÷ 30 ÷ 8 × الساعات × 1.5. خصم الإصدار 1: الأساسي ÷ 30 × أيام الغياب. خصم الإصدار 2: (الأساسي + بدل الطعام + البدلات الأخرى) ÷ 30 × أيام الغياب. يعرض التقرير ساعات/أيام الملخص الشهري عند توفره، ولا يحوّلها إلى أيام حضور يومية.",
+      "Overtime: base ÷ 30 ÷ 8 × hours × 1.5. Version 1 deduction: base ÷ 30 × absence days. Version 2 deduction: (base + food + other allowances) ÷ 30 × absence days. Monthly summary hours/days are shown as entered and are not converted into daily attendance records.")}</p>
   <table class="payroll-table"><colgroup>${[26, 14, 10, 12, 12, 12, 14].map(width => `<col style="width:${width}%">`).join("")}</colgroup>
   <thead><tr>${[
     label(language, "الموظف", "Employee"), label(language, "الراتب", "Salary"),
@@ -214,7 +239,7 @@ export async function preparePayrollReport(report: PayrollMonth, branding: Repor
   frame.title = label(language, "مسير الرواتب", "Payroll report");
   frame.dataset.hrPayrollReport = "";
   frame.setAttribute("aria-hidden", "true");
-  frame.style.cssText = "position:fixed;left:-10000px;top:0;width:1123px;height:794px;border:0";
+  frame.style.cssText = "position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0";
   const loaded = new Promise<void>(resolve => { frame.onload = () => resolve(); });
   frame.srcdoc = payrollReportHtml(report, branding, language);
   document.body.appendChild(frame);
@@ -277,7 +302,17 @@ export async function preparePayrollReport(report: PayrollMonth, branding: Repor
   }
 }
 
-export async function printPayrollReport(report: PayrollMonth, language: Language, previewWindow?: Window) {
+export async function printPayrollReport(report: PayrollMonth, language: Language, previewWindow?: Window, directPrint = false) {
+  if (directPrint) {
+    previewWindow?.close();
+    const branding = await loadReportBranding(language);
+    const prepared = await preparePayrollReport(report, branding, language);
+    const target = prepared.frame.contentWindow!;
+    target.addEventListener("afterprint", prepared.dispose, { once: true });
+    window.setTimeout(prepared.dispose, 300000);
+    target.focus(); target.print();
+    return;
+  }
   const target = previewWindow || openPayrollPrintPreview(language);
   try {
   const branding = await loadReportBranding(language);
@@ -323,7 +358,7 @@ export async function downloadPayrollPdf(report: PayrollMonth, language: Languag
       import("jspdf"), import("./payroll-pdf"),
     ]);
     const fonts = await loadPayrollPdfFonts();
-    const pdf = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4", compress: true });
+    const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4", compress: true });
     fonts.forEach(({ name, data }, index) => {
       pdf.addFileToVFS(name, data);
       pdf.addFont(name, "Payroll", index ? "bold" : "normal");
@@ -363,7 +398,7 @@ export function payrollPayslipHtml(slip: PayrollPayslip, branding: ReportBrandin
     [label(language, "بدل الطعام الشهري الثابت", "Fixed monthly food allowance"), money(slip.entry.food, language)],
     [label(language, "بدلات أخرى شهرية", "Other monthly allowances"), money(slip.entry.other ?? "0.00", language)],
     [label(language, "إجمالي ساعات الإضافي", "Total overtime hours"), hoursDisplay],
-    [label(language, "معادلة الإضافي", "Overtime formula"), label(language, "الأساسي ÷ 30 ÷ 8 × الساعات × 1.5", "Base ÷ 30 ÷ 8 × hours × 1.5")],
+     [label(language, "معادلة الإضافي", "Overtime formula"), overtimeFormula(slip.entry, language)],
     [label(language, "قيمة الإضافي", "Overtime pay"), money(slip.totals.overtime, language)],
     [label(language, "أيام الغياب", "Absence days"), absenceValue === null ? "—" : quantity(absenceValue, language)],
     [label(language, "قاعدة خصم الغياب", "Absence deduction basis"), deductionFormula(slip.entry, language)],

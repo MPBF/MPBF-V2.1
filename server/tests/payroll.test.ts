@@ -417,6 +417,21 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       ${readFileSync("migrations/0029_monthly_payroll.sql", "utf8")}
       ${readFileSync("migrations/0030_payroll_approval.sql", "utf8")}
       ${readFileSync("migrations/0031_employee_salaries.sql", "utf8")}`);
+    await pool.query(`
+      CREATE TABLE sections(id text PRIMARY KEY,name text,name_ar text);
+      ALTER TABLE users ADD COLUMN section_id text;
+      ALTER TABLE shift_definitions ADD COLUMN name_ar text DEFAULT 'Synthetic shift', ADD COLUMN name_en text,
+        ADD COLUMN expected_checkout_time text, ADD COLUMN cutoff_time text, ADD COLUMN early_checkin_minutes integer DEFAULT 60,
+        ADD COLUMN break_minutes integer DEFAULT 60;
+      ALTER TABLE user_shift_assignments ADD COLUMN effective_date date;
+      ALTER TABLE attendance_sessions ADD COLUMN shift_id text DEFAULT 'daily-session',
+        ADD COLUMN shift_start_at timestamptz, ADD COLUMN shift_end_at timestamptz, ADD COLUMN expected_minutes integer DEFAULT 420,
+        ADD COLUMN closed_at timestamptz;
+      ALTER TABLE attendance_events ADD COLUMN shift_assignment_id integer, ADD COLUMN updated_at timestamptz DEFAULT now(),
+        ADD COLUMN source text DEFAULT 'self', ADD COLUMN site_id text, ADD COLUMN site_name text, ADD COLUMN site_distance_meters numeric;
+      INSERT INTO system_settings VALUES ('overtime_factor','1.50'), ('attendance_session_policy',
+        '{"maxSessionMinutes":900,"basicWindowMinutes":480,"basicBreakMinutes":60,"dailyBasicHours":8,"geofenceEnabled":false,"centerLat":null,"centerLng":null,"radiusMeters":300}');
+    `);
     const app = express(); app.use(express.json({ limit: "10mb" }));
     app.use((req, _res, next) => {
       if (req.get("X-Actor") === "0") { next(); return; }
@@ -437,31 +452,33 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     expect((await request("/import-preview", "POST", {}, "view_payroll")).status).toBe(403);
     expect((await request("/commit", "POST", {}, "manage_hr")).status).toBe(403);
   });
-  test("attendance imports can be saved as drafts and require policy approval", async () => {
+  test("attendance recalculation freezes Article 107 factory constants and ignores forged multipliers", async () => {
     const month = "2025-11";
     const previous: PayrollEntry = { userId: 1, salary: "3000.00", food: "600.00", days: [] };
     await pool.query("INSERT INTO payroll_months(month,revision,status,entries,updated_by) VALUES($1,1,'draft',$2,1)",
       [month, JSON.stringify([previous])]);
     const post = async (path: string, body: unknown) => {
       const response = await fetch(origin + "/" + month + path, { method: "POST",
-        headers: { "Content-Type": "application/json", "X-Permissions": "manage_payroll", "Accept-Language": "en" }, body: JSON.stringify(body) });
+        headers: { "Content-Type": "application/json", "X-Permissions": "manage_payroll,approve_payroll", "Accept-Language": "en" }, body: JSON.stringify(body) });
       return { status: response.status, data: await response.json() as any };
     };
     await pool.query("INSERT INTO system_settings VALUES ('overtime_factor','1.75') ON CONFLICT (setting_key) DO UPDATE SET setting_value='1.75'");
     const preview = await post("/preview", { revision: 1, kind: "attendance", replaceManual: true });
     expect(preview.status).toBe(200);
-    expect(preview.data.entries[0]).toMatchObject({ attendancePolicyReview: true, overtimeRatePercent: 175 });
+    expect(preview.data.entries[0]).toMatchObject({ calculationVersion: 3, ruleSnapshot: { overtimeMultiplier: 1.75 } });
     await pool.query("UPDATE system_settings SET setting_value='1.50' WHERE setting_key='overtime_factor'");
     const saved = await post("/commit", { previewId: preview.data.id });
     expect(saved.status).toBe(200);
-    expect(saved.data.entries[0].overtimeRatePercent).toBe(175);
+    expect(saved.data.entries[0].ruleSnapshot.overtimeMultiplier).toBe(1.75);
     const changed = { ...saved.data.entries[0], overtimeRatePercent: 125 };
     const manual = await post("/preview", { revision: 2, kind: "manual", entries: [changed] });
     expect(manual.status).toBe(200);
-    expect(manual.data.entries[0].overtimeRatePercent).toBe(175);
+    expect(manual.data.entries[0].overtimeRatePercent).toBeUndefined();
+    expect(manual.data.entries[0].ruleSnapshot.overtimeMultiplier).toBe(1.75);
     const approval = await post("/approve", { revision: 2 });
+    // The second active employee has no salary profile; approval must flag it.
     expect(approval.status).toBe(409);
-    expect(approval.data.message).toMatch(/payroll policy approval/i);
+    expect(approval.data.message).toMatch(/incomplete/);
   });
   test("a note-only preview preserves the financial calculation version and totals", async () => {
     const testMonth = "2024-10";
@@ -579,7 +596,7 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     const value = fullEntry(); value.days[0] = day(`${month}-01`, 600); value.days[1] = day(`${month}-02`, 360);
     const preview = await request("/preview", "POST", { revision: 0, kind: "manual", entries: [value] });
     expect(preview.status).toBe(200);
-    expect(preview.data.totals["1"].net).toBe("2608.33");
+    expect(preview.data.totals["1"].net).toBe("2610.00");
     expect((await request("")).data.entries).toHaveLength(0);
     expect((await request("/excel")).status).toBe(409);
     expect((await request("/commit", "POST", { previewId: preview.data.id }, "manage_payroll", 2)).status).toBe(404);
@@ -587,11 +604,11 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     expect(committed.data.revision).toBe(1);
     const reloaded = await request("");
     expect(reloaded.data.entries[0].days[0].minutes).toBe(600);
-    expect(reloaded.data.totals["1"].net).toBe("2608.33");
+    expect(reloaded.data.totals["1"].net).toBe("2610.00");
     for (const grant of ["view_payroll", "manage_payroll", "admin"]) {
       const report = await request("/report", "GET", undefined, grant);
       expect(report.status).toBe(200);
-      expect(report.data).toEqual({ ...reloaded.data, canReopen: grant === "admin" });
+      expect(report.data).toEqual({ ...reloaded.data, canReopen: grant === "admin", canApprove: grant === "admin" });
     }
     const unsaved = await request("/preview", "POST", { revision: 1, kind: "manual", entries: [{ ...value, salary: "9000.00" }] });
     expect(unsaved.status).toBe(200);
@@ -608,9 +625,9 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
         const book = new ExcelJS.Workbook();
         await book.xlsx.load(Buffer.from(await response.arrayBuffer()));
         const sheet = book.worksheets[0];
-        expect(sheet.getCell("G7").value).toBe(2608.33);
-        expect(sheet.getCell("F7").value).toBe(30);
-        expect(sheet.getCell("G8").value).toBe(2608.33);
+        expect(sheet.getCell("G7").value).toBe(2610);
+        expect(sheet.getCell("F7").value).toBe(31.67);
+        expect(sheet.getCell("G8").value).toBe(2610);
         expect(sheet.getCell("A3").value).not.toContain("99");
         expect(sheet.getImages()).toHaveLength(1);
       }
@@ -621,7 +638,7 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       expect(slip.status).toBe(200);
       expect(Object.keys(slip.data).sort()).toEqual(["month", "revision", "status", "employee", "entry", "totals"].sort());
       expect(slip.data).toMatchObject({ month, revision: 1, status: "draft", employee: { id: 1 },
-        entry: { userId: 1, salary: "2400.00" }, totals: { net: "2608.33" } });
+        entry: { userId: 1, salary: "2400.00" }, totals: { net: "2610.00" } });
       expect(JSON.stringify(slip.data)).not.toContain("synthetic2");
     }
     expect((await request("/payslips/2")).status).toBe(404);
@@ -654,11 +671,11 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     expect((await request("")).data.revision).toBe(3);
   });
   test("real attendance retrieval, template download and Excel commit preserve original attendance", async () => {
-    await pool.query(`INSERT INTO shift_definitions VALUES ('synthetic','08:00','16:00',0);
+    await pool.query(`INSERT INTO shift_definitions(id,start_time,end_time,late_checkout_minutes) VALUES ('synthetic','08:00','16:00',0);
       INSERT INTO user_shift_assignments(user_id,shift_id,assigned_at) VALUES (1,'synthetic','2026-01-01T00:00:00+03:00');
-      INSERT INTO attendance_sessions VALUES(1,1,'2026-11-01','2026-11-01T08:00:00+03:00','2026-11-01T18:00:00+03:00','2026-11-01T23:00:00+03:00',
+      INSERT INTO attendance_sessions(id,user_id,shift_date,check_in_at,check_out_at,window_end_at,policy_snapshot,session_status) VALUES(1,1,'2026-11-01','2026-11-01T08:00:00+03:00','2026-11-01T18:00:00+03:00','2026-11-01T23:00:00+03:00',
         '{"maxSessionMinutes":900,"basicWindowMinutes":480,"basicBreakMinutes":60}','completed');
-      INSERT INTO attendance_events VALUES(1,1,1,'check_in','2026-11-01T08:00:00+03:00'),(2,1,1,'check_out','2026-11-01T18:00:00+03:00');`);
+      INSERT INTO attendance_events(id,user_id,session_id,action,occurred_at) VALUES(1,1,1,'check_in','2026-11-01T08:00:00+03:00'),(2,1,1,'check_out','2026-11-01T18:00:00+03:00');`);
     const before = await pool.query("SELECT * FROM attendance_events ORDER BY id");
     const preview = await request("/preview", "POST", { revision: 3, kind: "attendance", replaceManual: true });
     expect(preview.status).toBe(200);
@@ -680,8 +697,8 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     const candidate = await imported.json() as { id: string };
     expect((await request("")).data.entries[0].food).toBe("500.00");
     const importedMonth = (await request("/commit", "POST", { previewId: candidate.id })).data;
-    expect(importedMonth.entries[0]).toMatchObject({ food: "500.00", monthlySummary: { overtimeHours: 10, absenceDays: 2 }, calculationVersion: 2 });
-    expect(importedMonth.totals["1"]).toMatchObject({ overtime: "150.00", deduction: "193.33", net: "2856.67", ready: true, pending: 0 });
+    expect(importedMonth.entries[0]).toMatchObject({ food: "500.00", monthlySummary: { overtimeHours: 10, absenceDays: 2 }, calculationVersion: 3 });
+    expect(importedMonth.totals["1"]).toMatchObject({ overtime: "170.83", deduction: "193.33", net: "2877.50", ready: true, pending: 0 });
     expect((await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows).toEqual(before.rows);
   });
   const saveEntries = async (entries: PayrollEntry[]) => {
@@ -696,7 +713,7 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     for (const entries of [[], [entry()], [{ ...fullEntry(), salary: "0" }],
       [entry([{ ...day(`${month}-01`, 0, "pending"), minutes: null }])]]) {
       const { saved } = await saveEntries(entries);
-      const approval = await request("/approve", "POST", { revision: saved.revision });
+      const approval = await request("/approve", "POST", { revision: saved.revision }, "manage_payroll,approve_payroll");
       expect(approval.status).toBe(409);
       expect(approval.data.message).toMatch(/incomplete/);
       const current = (await request("")).data;
@@ -712,7 +729,8 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     expect((await request("/approve", "POST", { revision: saved.revision }, "view_payroll")).status).toBe(403);
     expect((await request("/approve", "POST", { revision: saved.revision }, "manage_attendance")).status).toBe(403);
     const stalePreview = await request("/preview", "POST", { revision: saved.revision, kind: "manual", entries: [{ ...fullEntry(), food: "999" }] });
-    const results = await Promise.all([1, 2].map(actor => request("/approve", "POST", { revision: saved.revision }, "manage_payroll", actor)));
+    expect((await request("/approve", "POST", { revision: saved.revision }, "manage_payroll")).status).toBe(403);
+    const results = await Promise.all([1, 2].map(actor => request("/approve", "POST", { revision: saved.revision }, "view_payroll,approve_payroll", actor)));
     expect(results.map(result => result.status).sort()).toEqual([200, 409]);
     const locked = (await request("")).data;
     expect(locked.status).toBe("approved");
@@ -769,7 +787,7 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     const before = (await request("")).data;
     const preview = await request("/preview", "POST", { revision: before.revision, kind: "manual", entries: [{ ...fullEntry(), food: "888" }] });
     const [approval, commit] = await Promise.all([
-      request("/approve", "POST", { revision: before.revision }),
+      request("/approve", "POST", { revision: before.revision }, "manage_payroll,approve_payroll"),
       request("/commit", "POST", { previewId: preview.data.id }),
     ]);
     expect([approval.status, commit.status].sort()).toEqual([200, 409]);
@@ -926,7 +944,7 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     const saved = await call("/commit", { previewId: first.data.id });
     expect(saved.status).toBe(200);
     expect(saved.data.entries).toHaveLength(1);
-    expect(saved.data.totals["1"].net).toBe("3612.19");
+    expect(saved.data.totals["1"].net).toBe("3637.81");
     expect((await call("/commit", { previewId: concurrent.data.id })).status).toBe(409);
     expect((await importFile(1)).status).toBe(409);
     await pool.query("UPDATE payroll_previews SET expires_at=now()-interval '1 hour' WHERE id=$1", [first.data.id]);
@@ -954,7 +972,7 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     const preview = await response.json();
     expect(preview.entries.find((entry: PayrollEntry) => entry.userId === 2).calculationVersion).toBeUndefined();
     expect(preview.totals["2"].net).toBe("3500.00");
-    expect(preview.totals["1"].net).toBe("3618.75");
+    expect(preview.totals["1"].net).toBe("3621.25");
     const missingSalary = await fetch(`${origin}/${target}/preview`, { method: "POST", headers, body: JSON.stringify({
       revision: 1, kind: "manual", entries: [{ ...summary, salary: "0.00" }],
     }) });
@@ -1022,6 +1040,58 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       await pool.query("UPDATE users SET include_in_attendance=true WHERE id=2");
     }
   });
+  test("audited adjustments require reason, bind actor, survive recalculate and freeze on approval", async () => {
+    const target = "2028-04";
+    const call = async (suffix = "", body?: unknown, permissions = "manage_payroll", actor = 1) => {
+      const response = await fetch(`${origin}/${target}${suffix}`, { method: body ? "POST" : "GET",
+        headers: { "Content-Type": "application/json", "Accept-Language": "en", "X-Permissions": permissions, "X-Actor": String(actor) },
+        ...(body ? { body: JSON.stringify(body) } : {}) });
+      return { status: response.status, data: await response.json() };
+    };
+    const initial = await call("/preview", { revision: 0, kind: "manual", entries: [{ ...fullEntry(),
+      days: [], monthlySummary: { overtimeHours: 0, absenceDays: 0 }, salary: "3000", food: "400", other: "200" }] });
+    expect(initial.status).toBe(200);
+    let saved = (await call("/commit", { previewId: initial.data.id })).data;
+    const reward = { revision: saved.revision, userId: 1, type: "reward_overtime", unit: "hours", amount: 2, reason: "Synthetic reward" };
+    expect((await call("/adjustment-preview", { ...reward, reason: "" })).status).toBe(400);
+    expect((await call("/adjustment-preview", { ...reward, actorId: 999 })).status).toBe(400);
+    expect((await call("/adjustment-preview", reward, "view_payroll")).status).toBe(403);
+    const preview = await call("/adjustment-preview", reward);
+    expect(preview.status).toBe(200);
+    expect(preview.data.entries[0].adjustments[0]).toMatchObject({ actorId: 1, amount: 2, reason: reward.reason });
+    expect(preview.data.totals["1"]).toMatchObject({ overtime: "42.50", net: "3642.50" });
+    saved = (await call("/commit", { previewId: preview.data.id })).data;
+    // Server ignores attempts to edit or remove an existing audit event through generic inputs.
+    const forged = await call("/preview", { revision: saved.revision, kind: "manual",
+      entries: [{ ...saved.entries[0], adjustments: [] }] });
+    expect(forged.data.entries[0].adjustments).toEqual(saved.entries[0].adjustments);
+    const deduction = await call("/adjustment-preview", { ...reward, revision: saved.revision,
+      type: "deduction_absence", amount: 0.5, unit: "days", reason: "Synthetic deduction" }, "manage_payroll", 2);
+    expect(deduction.data.totals["1"]).toMatchObject({ overtime: "42.50", deduction: "60.00", net: "3582.50" });
+    saved = (await call("/commit", { previewId: deduction.data.id }, "manage_payroll", 2)).data;
+    const recalculated = await call("/preview", { revision: saved.revision, kind: "attendance", replaceManual: true });
+    expect(recalculated.status).toBe(200);
+    expect(recalculated.data.entries.find((entry: PayrollEntry) => entry.userId === 1).adjustments).toEqual(saved.entries[0].adjustments);
+    expect((await call("/approve", { revision: saved.revision }, "manage_payroll")).status).toBe(403);
+    const locked = await call("/approve", { revision: saved.revision }, "view_payroll,approve_payroll");
+    expect(locked.status).toBe(200);
+    const frozen = structuredClone(locked.data);
+    await pool.query("UPDATE system_settings SET setting_value='2.00' WHERE setting_key='overtime_factor'");
+    expect((await call()).data.totals).toEqual(frozen.totals);
+    expect((await call("/adjustment-preview", { ...reward, revision: frozen.revision })).status).toBe(409);
+    expect((await call("/reopen", { revision: frozen.revision, reason: "Audited reopening" }, "view_payroll,approve_payroll")).status).toBe(403);
+    const reopened = await call("/reopen", { revision: frozen.revision, reason: "Audited reopening" }, "view_payroll,reopen_payroll");
+    expect(reopened.status).toBe(200);
+    expect(reopened.data.entries).toEqual(frozen.entries);
+    expect(reopened.data.reviews.at(-1)).toMatchObject({ action: "reopen", actorId: 1, reason: "Audited reopening", entries: frozen.entries });
+    await pool.query("UPDATE system_settings SET setting_value='1.50' WHERE setting_key='overtime_factor'");
+    await pool.query("DELETE FROM system_settings WHERE setting_key='attendance_session_policy'");
+    const missing = await call("/approve", { revision: reopened.data.revision }, "admin");
+    expect(missing.status).toBe(409);
+    expect(missing.data.message).toMatch(/configuration/);
+    await pool.query(`INSERT INTO system_settings VALUES ('attendance_session_policy',
+      '{"maxSessionMinutes":900,"basicWindowMinutes":480,"basicBreakMinutes":60,"dailyBasicHours":8,"geofenceEnabled":false,"centerLat":null,"centerLng":null,"radiusMeters":300}')`);
+  });
   test("historical financial snapshots stay unchanged; new summaries save, replay and approve without daily attendance", async () => {
     const target = "2027-02";
     const legacy: PayrollEntry = { userId: 1, salary: "3000.00", food: "400.00", other: "200.00",
@@ -1035,7 +1105,12 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       expect(response.status).toBe(200); return response.json();
     };
     expect((await call()).totals["1"].net).toBe("3500.00");
-    const approved = await call("/approve", { revision: 5 });
+    const approvalResponse = await fetch(`${origin}/${target}/approve`, { method: "POST",
+      headers: { "Content-Type": "application/json", "X-Permissions": "admin" }, body: JSON.stringify({ revision: 5 }) });
+    expect(approvalResponse.status).toBe(409);
+    // An existing approved historical snapshot remains readable without recomputing.
+    await pool.query("UPDATE payroll_months SET status='approved' WHERE month=$1", [target]);
+    const approved = await call();
     expect(approved.entries[0]).toEqual(legacy);
     expect(approved.totals["1"].net).toBe("3500.00");
     const opened = await call("/reopen", { revision: approved.revision, reason: "Explicit import review" });
@@ -1049,13 +1124,13 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     const response = await fetch(`${origin}/${target}/import-preview`, { method: "POST", headers: { "X-Permissions": "admin", "X-Actor": "1" }, body: form });
     expect(response.status).toBe(200);
     const preview = await response.json();
-    expect(preview.totals["1"].net).toBe("3547.50");
+    expect(preview.totals["1"].net).toBe("3572.50");
     expect((await call()).totals["1"].net).toBe("3500.00");
     const saved = await call("/commit", { previewId: preview.id });
     await pool.query("UPDATE payroll_previews SET expires_at=now()-interval '1 hour' WHERE id=$1", [preview.id]);
     expect((await call("/commit", { previewId: preview.id })).revision).toBe(saved.revision);
     const locked = await call("/approve", { revision: saved.revision });
-    expect(locked.totals["1"]).toMatchObject({ net: "3547.50", ready: true, pending: 0 });
+    expect(locked.totals["1"]).toMatchObject({ net: "3572.50", ready: true, pending: 0 });
     expect(locked.entries[0].days).toEqual(legacy.days);
     expect((await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows).toEqual(events);
   });

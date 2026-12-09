@@ -59,8 +59,9 @@ export async function createSavedPayrollWorkbook(snapshot: PayrollSavedReport, l
   snapshot.entries.forEach((entry, index) => {
     const totals = snapshot.totals[String(entry.userId)];
     if (!totals) payrollError("Missing saved payroll totals.");
-    const absence = entry.monthlySummary?.absenceDays ?? totals.deductionMinutes / 480;
-    const overtime = entry.monthlySummary?.overtimeHours ?? totals.overtimeMinutes / 60;
+    const absence = entry.calculationVersion === 3 ? totals.deductionMinutes / ((entry.ruleSnapshot?.dailyBasicHours ?? 8) * 60)
+      : entry.monthlySummary?.absenceDays ?? totals.deductionMinutes / 480;
+    const overtime = entry.calculationVersion === 3 ? totals.overtimeMinutes / 60 : entry.monthlySummary?.overtimeHours ?? totals.overtimeMinutes / 60;
     const attendance = 30 - absence;
     if (![absence, overtime, attendance].every(Number.isFinite)) payrollError("Invalid saved payroll quantities.");
     const person = people.get(entry.userId);
@@ -165,9 +166,9 @@ export async function createPayrollTemplate(month: string, employees: PayrollEmp
     ["User contains ID | name. Identity is matched by ID, never guessed from names."],
     ["أدخل أرقامًا عشرية حتى منزلتين، وليس ساعة:دقيقة. الغياب 0–30 يومًا؛ الإضافي 0–744 ساعة."],
     ["Use decimal numbers, up to two decimal places. Absence 0–30 days; overtime 0–744 hours."],
-    ["الإضافي = الأساسي ÷ 30 ÷ 8 × ساعات الإضافي × 1.5."],
+    ["المادة 107: الإضافي = (الأجر الإجمالي للساعة + علاوة الأساسي للساعة) × ساعات الإضافي؛ علاوة الأساسي لا تقل عن 50%، والثوابت من إعدادات المصنع."],
     ["خصم الغياب = (الأساسي + بدل الطعام + البدلات الأخرى) ÷ 30 × أيام الغياب."],
-    ["Overtime = basic / 30 / 8 × overtime hours × 1.5. Absence = (basic + all allowances) / 30 × absence days."],
+    ["Article 107 overtime = (total hourly wage + basic hourly premium of at least 50%) × overtime hours, using Factory Settings. Absence = (basic + allowances) / 30 × absence days."],
     ["المبالغ من المسير المحفوظ، أو رواتب المستخدمين للبند الجديد. لا تتغير سجلات الحضور."],
     ["كلا الحقلين فارغان: لا يُدرج الموظف. أدخل صفرًا صراحةً لعدم وجود إضافي أو غياب."],
     ["After preview and confirmation, this file REPLACES the selected month's payroll roster. Only populated rows remain."],

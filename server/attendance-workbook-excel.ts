@@ -164,6 +164,7 @@ export function parseAttendanceRows(rows: unknown[][], month: string, allowed: S
       if (actions.some(action => snapshot.events.filter(event => event.action === action).length > 1)) workbookError("السجل يحتوي حركات مكررة؛ راجعه يدويًا دون حذف الحركات.");
       const input = correctionInput.parse({
         user_id: snapshot.user_id, session_id: snapshot.session_id, shift_date: snapshot.shift_date,
+        reason: "استيراد تصحيحات كشف الحضور (Excel)",
         expected_events: snapshot.events.map(({ id, updated_at }) => ({ id, updated_at })),
         events: actions.flatMap((action, index) => {
           const value = row.after[index];

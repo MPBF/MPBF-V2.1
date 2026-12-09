@@ -1,4 +1,5 @@
-import type { PayrollEntry } from "@shared/payroll";
+import type { PayrollEntry, PayrollRuleSnapshot, SalaryProfile } from "@shared/payroll";
+import type { DailyAttendanceEmployee, DailyAttendanceRow } from "./hr-daily-attendance";
 import { emptyDay, monthDays } from "./payroll-engine";
 import { legacyShiftOccurrence } from "./legacy-attendance-shift";
 import { calculateAttendanceSession, isAttendanceRestDay, overlappingAttendanceDays, type AttendancePolicy } from "../shared/attendance-calculation";
@@ -10,6 +11,34 @@ export type PaySession = { id: number; userId: number; date: string; checkIn: Da
 export type PayEvent = { id: number; userId: number; sessionId: number | null; action: string; at: Date };
 export type PayLeave = { userId: number; start: string | null; end: string | null; exception?: boolean };
 const localDay = (at: Date) => new Date(at.getTime() + 10800000).toISOString().slice(0, 10);
+
+/** Consume the exact same reconciled rows as Daily Attendance and Period Summary. */
+export function reconciledPayrollEntries(month: string, employees: DailyAttendanceEmployee[], rows: DailyAttendanceRow[],
+  previous: PayrollEntry[], salaries: Record<string, SalaryProfile>, rules: PayrollRuleSnapshot): PayrollEntry[] {
+  return employees.map(employee => {
+    const old = previous.find(entry => entry.userId === employee.id), salary = old ?? salaries[employee.id];
+    const own = rows.filter(row => row.userId === employee.id);
+    return { userId: employee.id, salary: salary?.salary ?? "0.00", food: salary?.food ?? "0.00",
+      other: salary?.other ?? "0.00", calculationVersion: 3, ruleSnapshot: rules,
+      adjustments: old?.adjustments ?? [],
+      days: monthDays(month).map(date => {
+        const row = own.find(row => row.date === date);
+        if (!row) return emptyDay(date, "rest", "Outside employment period");
+        if (["present", "late", "early_departure"].includes(row.status)) {
+          // Late and early departure describe one shortfall, not two extra deductions.
+          return { ...emptyDay(date, "worked", "Reconciled daily attendance"), minutes: row.actualMinutes,
+            scheduled: row.isScheduledWorkday,
+            attendanceTotals: { basicMinutes: row.regularMinutes, overtimeMinutes: row.overtimeMinutes,
+              shortfallMinutes: row.isScheduledWorkday ? row.payrollShortfallMinutes ?? 0 : 0,
+              basicTargetMinutes: row.payrollTargetMinutes ?? rules.dailyBasicHours * 60 } };
+        }
+        if (row.status === "absent") return emptyDay(date, "absent", "Reconciled absence");
+        if (["leave", "incomplete", "on_duty", "scheduled"].includes(row.status))
+          return emptyDay(date, "pending", row.status === "leave" ? "Approved leave: choose paid or unpaid" : "Attendance requires review");
+        return emptyDay(date, "rest", "Weekly rest or approved attendance exception");
+      }) };
+  });
+}
 
 /** Strict timeline validation: never turn an unverified interval into payable hours. */
 export function verifiedMinutes(events: PayEvent[], now: Date) {

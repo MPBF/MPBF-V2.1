@@ -1,6 +1,8 @@
 export const monthlyReportCss = String.raw`
+@font-face { font-family: Payroll; src: url("/fonts/payroll/DejaVuSans.ttf") format("truetype"); font-weight: 400; font-display: block; }
+@font-face { font-family: Payroll; src: url("/fonts/payroll/DejaVuSans-Bold.ttf") format("truetype"); font-weight: 600 900; font-display: block; }
 @page {
-  size: A4 landscape;
+  size: A4 portrait;
   margin: 10mm;
 }
 
@@ -25,7 +27,7 @@ body {
   padding: 0;
   color: var(--report-ink);
   background: var(--report-paper);
-  font-family: Tahoma, "Noto Sans Arabic", Arial, sans-serif;
+  font-family: Payroll, Tahoma, Arial, sans-serif;
   font-size: 11px;
   line-height: 1.4;
   -webkit-print-color-adjust: exact;
@@ -43,7 +45,7 @@ body[dir="ltr"] {
 }
 
 .report-document {
-  width: 277mm;
+  width: 190mm;
   margin: 0 auto;
 }
 
@@ -51,8 +53,8 @@ body[dir="ltr"] {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: 277mm;
-  height: 177mm;
+  width: 190mm;
+  height: 277mm;
   margin: 0 auto;
   padding: 0;
   break-after: page;
@@ -138,7 +140,7 @@ body[dir="ltr"] {
   display: block;
   margin-top: 1.5mm;
   color: var(--report-muted);
-  font-size: 11px;
+  font-size: 9px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -192,41 +194,6 @@ body[dir="ltr"] {
   font-size: 10px;
   font-weight: 700;
   text-align: center;
-}
-
-.report-table th:first-child,
-.report-table td:first-child {
-  width: 25%;
-}
-
-.report-table th:nth-child(2),
-.report-table td:nth-child(2) {
-  width: 18%;
-}
-
-.report-table th:nth-child(3),
-.report-table td:nth-child(3) {
-  width: 16%;
-}
-
-.report-table th:nth-child(4),
-.report-table td:nth-child(4) {
-  width: 8%;
-}
-
-.report-table th:nth-child(5),
-.report-table td:nth-child(5) {
-  width: 10%;
-}
-
-.report-table th:nth-child(6),
-.report-table td:nth-child(6) {
-  width: 12%;
-}
-
-.report-table th:nth-child(7),
-.report-table td:nth-child(7) {
-  width: 11%;
 }
 
 .report-table td {
@@ -319,16 +286,16 @@ body[dir="ltr"] {
 @media print {
   html,
   body {
-    width: 277mm;
-    min-height: 177mm;
+    width: 190mm;
+    min-height: 277mm;
     margin: 0;
     background: var(--report-paper);
   }
 
   .report-document,
   .report-page {
-    width: 277mm;
-    height: 177mm;
+    width: 190mm;
+    height: 277mm;
     margin: 0;
   }
 

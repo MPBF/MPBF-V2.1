@@ -318,7 +318,7 @@ router.get("/attendance-events", handle(async (req, res) => {
   res.json(rows);
 }));
 
-router.post("/attendance-events", handle(async (req, res) => {
+router.post("/attendance-events", requireAnyPermission("manage_attendance", "admin"), handle(async (req, res) => {
   const input = attendanceEventInput.parse(req.body);
   if (input.action !== "break_end") {
     return res.status(409).json({ message: "يُسمح يدويًا بإضافة نهاية الاستراحة فقط لجلسة مفتوحة. استخدم تسجيل الانصراف المخصص لإغلاق الجلسة." });
@@ -385,7 +385,7 @@ router.post("/attendance-events", handle(async (req, res) => {
   res.status(201).json(result.event);
 }));
 
-router.put("/attendance-events/:id", handle(async (req, res) => {
+router.put("/attendance-events/:id", requireAnyPermission("manage_attendance", "admin"), handle(async (req, res) => {
   const id = positiveId(req.params.id, "السجل");
   const input = attendanceEventInput.parse(req.body);
   const occurredAt = new Date(input.occurred_at);
@@ -498,11 +498,11 @@ router.get("/attendance-sessions/open", handle(async (req, res) => {
   res.json(rows.map((row) => ({ ...row, last_action: latest.get(row.id) ?? null })));
 }));
 
-router.post("/attendance-corrections", handle(async (req, res) => {
+router.post("/attendance-corrections", requireAnyPermission("manage_attendance", "admin"), handle(async (req, res) => {
   res.json(await correctAttendance(correctionInput.parse(req.body), req.user!.id));
 }));
 
-router.post("/attendance-corrections/bulk", handle(async (req, res) => {
+router.post("/attendance-corrections/bulk", requireAnyPermission("manage_attendance", "admin"), handle(async (req, res) => {
   res.json(await correctAttendanceBulk(bulkCorrectionInput.parse(req.body), req.user!.id));
 }));
 

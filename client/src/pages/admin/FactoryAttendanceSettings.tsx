@@ -222,6 +222,38 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
     setLocationStatus(message("أُضيف الموقع إلى المسودة فقط. احفظ الإعدادات لاعتماده.", "Site added to the draft only. Save settings to apply it."));
   };
 
+  const requestRemove = (index: number) => {
+    if (!settings || saving || editor) return;
+    setConfirmRemove(index);
+  };
+
+  const removeSite = () => {
+    if (!settings || confirmRemove === null || editor) return;
+    const removed = settings.sites[confirmRemove];
+    if (removed) removedSites.current = [...removedSites.current, removed];
+    applyFieldEdit({ ...settings, sites: settings.sites.filter((_, index) => index !== confirmRemove) });
+    setConfirmRemove(null);
+  };
+
+  const updateSettings = (patch: Partial<Settings>) => {
+    if (!settings) return;
+    applyFieldEdit({ ...settings, ...patch });
+  };
+
+  const editorSite = editor?.site;
+  const center = settings?.sites.map(sitePoint).find((point): point is SitePoint => Boolean(point));
+
+  const isSiteApproved = (site: Site) => {
+    const approved = site.id
+      ? approvedSites.find(candidate => candidate.id === site.id)
+      : approvedSites.find(candidate => candidate.clientKey === site.clientKey);
+    return Boolean(approved
+      && approved.name === site.name.trim()
+      && Number(approved.latitude) === Number(site.latitude)
+      && Number(approved.longitude) === Number(site.longitude)
+      && Number(approved.radiusMeters) === Number(site.radiusMeters));
+  };
+
   const useCurrentLocation = () => {
     if (locating || saving || !activeEditor.current) return;
     setError("");
@@ -246,19 +278,6 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
           : message("لم يسمح المتصفح بالوصول إلى موقع الجهاز. اختر النقطة من الخريطة.", "Location permission was denied. Choose a point on the map."))
         : message("تعذر تحديد موقع الجهاز. اختر النقطة من الخريطة.", "Could not find the device location. Choose a point on the map."));
     }, { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 });
-  };
-
-  const requestRemove = (index: number) => {
-    if (!settings || saving || editor) return;
-    setConfirmRemove(index);
-  };
-
-  const removeSite = () => {
-    if (!settings || confirmRemove === null || editor) return;
-    const removed = settings.sites[confirmRemove];
-    if (removed) removedSites.current = [...removedSites.current, removed];
-    applyFieldEdit({ ...settings, sites: settings.sites.filter((_, index) => index !== confirmRemove) });
-    setConfirmRemove(null);
   };
 
   async function save(event: FormEvent) {
@@ -327,25 +346,6 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
       setSaving(false);
     }
   }
-
-  const updateSettings = (patch: Partial<Settings>) => {
-    if (!settings) return;
-    applyFieldEdit({ ...settings, ...patch });
-  };
-
-  const editorSite = editor?.site;
-  const center = settings?.sites.map(sitePoint).find((point): point is SitePoint => Boolean(point));
-
-  const isSiteApproved = (site: Site) => {
-    const approved = site.id
-      ? approvedSites.find(candidate => candidate.id === site.id)
-      : approvedSites.find(candidate => candidate.clientKey === site.clientKey);
-    return Boolean(approved
-      && approved.name === site.name.trim()
-      && Number(approved.latitude) === Number(site.latitude)
-      && Number(approved.longitude) === Number(site.longitude)
-      && Number(approved.radiusMeters) === Number(site.radiusMeters));
-  };
 
   return <section className="panel settings-section">
     <div className="panel-head">
@@ -479,13 +479,13 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
               <small className="cell-sub">{label("للوِرديات المجدولة فقط؛ لا يغيّر أساس الجلسة اليومية الثابت.", "Scheduled shifts only; does not change the fixed daily-session basis.")}</small>
             </label>
             <label className="field">
-              {label("معامل الإضافي الافتراضي", "Default overtime multiplier")}
+              {label("معامل علاوة الأساسي للمادة 107", "Basic wage premium factor for Article 107")}
               <select disabled={loading || saving} value={settings.overtimeMultiplier}
                 onChange={event => updateSettings({ overtimeMultiplier: event.target.value })}>
                 {[...new Set(["1.25", "1.5", "1.75", "2", settings.overtimeMultiplier])].map(factor =>
                   <option key={factor} value={factor}>{factor}×</option>)}
               </select>
-              <small className="cell-sub">{label("لقطات الورديات المجدولة وعند استيراد الحضور صراحةً إلى الرواتب. الحفظ لا يعيد احتساب مسير محفوظ.", "Used for scheduled-shift snapshots and explicit payroll attendance import. Saving does not recalculate saved payroll.")}</small>
+              <small className="cell-sub">{label("أجر الإضافي = أجر الساعة الإجمالي + (المعامل − 1) × أجر الأساسي للساعة. الحد النظامي لعلاوة الأساسي 50%؛ المعامل الأقل من 1.50 يمنع اعتماد المسير. الحفظ لا يعيد احتساب مسير محفوظ.", "Overtime = total hourly wage + (factor − 1) × basic hourly wage. The basic premium must be at least 50%; a factor below 1.50 blocks approval. Saving does not recalculate saved payroll.")}</small>
             </label>
             <label className="field">
               {label("الحد الأقصى للإضافي اليومي (ساعات)", "Maximum daily overtime (hours)")}
