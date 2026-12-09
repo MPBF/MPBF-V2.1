@@ -5,6 +5,7 @@ import { ATTENDANCE_LOCATION_MAX_ACCURACY } from "@shared/attendance-calculation
 import PageHero from "../components/PageHero";
 import i18n, { intlLocale, translate, translateError } from "../i18n";
 import { NetworkRequestError, resilientFetch } from "../lib/resilient-fetch";
+import { formatNumber } from "../lib/format-number";
 import { attendanceCalendarDate, groupAttendanceEventsByDay, type AttendanceDayStatus } from "../lib/self-attendance-days";
 import "./user-dashboard.css";
 
@@ -28,7 +29,7 @@ type ActiveShift = {
   centerLat?: number | null;
   centerLng?: number | null;
 };
-type SessionPolicy = { scheduledAttendance?: boolean; gpsAccuracyThresholdMeters?: number; maxSessionMinutes: number; basicWindowMinutes: number; basicBreakMinutes: number; geofenceEnabled: boolean; centerLat: number | null; centerLng: number | null; radiusMeters: number | null; configured: boolean };
+type SessionPolicy = { scheduledAttendance?: boolean; sites?: { radiusMeters: number }[]; gpsAccuracyThresholdMeters?: number; maxSessionMinutes: number; basicWindowMinutes: number; basicBreakMinutes: number; geofenceEnabled: boolean; centerLat: number | null; centerLng: number | null; radiusMeters: number | null; configured: boolean };
 type CurrentSession = { id: number; shiftDate?: string; accountingDay?: string; accountingday?: string; incomplete?: boolean; sessionStatus?: "open" | "completed" | "missing_checkout"; startedAt?: string | null; startAt?: string | null; start?: string | null; checkInAt?: string | null; windowEndAt?: string | null; endedAt?: string | null; end?: string | null };
 type AttendanceData = { events: AttendanceEvent[]; dayStatuses?: AttendanceDayStatus[]; absenceAssessmentBlocked?: boolean; status: "out" | "working" | "break"; month: string; daysPresent: number; currentSession?: CurrentSession | null; unresolvedIncompleteSession?: { id: number; shiftDate: string } | null; activeShift: ActiveShift | null; withinShiftWindow: boolean; allowedActions?: string[]; policy?: SessionPolicy; serverNow: string; workedSeconds: number; sessionStartedAt: string | null; actionTimes: Partial<Record<AttendanceAction, string>> };
 
@@ -224,6 +225,11 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
     return () => { loadController.current?.abort(); };
   }, [load]);
   useEffect(() => {
+    const update = () => { void load(true); };
+    window.addEventListener("attendance:updated", update);
+    return () => window.removeEventListener("attendance:updated", update);
+  }, [load]);
+  useEffect(() => {
     if (!needsReconnect) return;
     const recover = () => {
       if (document.visibilityState !== "hidden" && !loadController.current) void load();
@@ -359,6 +365,9 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
     (attendance?.activeShift?.geofenceStatus === "enabled");
   const geofenceEnabled = attendance?.policy?.geofenceEnabled ?? attendance?.activeShift?.geofenceEnabled ??
     (attendance?.activeShift?.geofenceStatus !== "disabled");
+  const factorySites = attendance?.policy?.sites ?? [];
+  const locationRadius = factorySites.length === 1 ? factorySites[0].radiusMeters
+    : factorySites.length > 1 ? null : attendance?.policy?.radiusMeters ?? attendance?.activeShift?.radiusMeters;
   const canRecord = Boolean(attendance?.withinShiftWindow &&
     (attendance?.allowedActions !== undefined || geofenceConfigured));
   const missingDay = currentMissingCheckout
@@ -394,8 +403,10 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
                     <strong>{geofenceConfigured
                       ? geofenceEnabled ? localized("التحقق من الموقع مفعّل", "Location verification is on") : localized("التحقق من الموقع غير مفعّل", "Location verification is off")
                       : localized("إعداد الموقع مطلوب", "Location setup required")}</strong>
-                    {!attendance?.policy?.scheduledAttendance && geofenceConfigured && geofenceEnabled && (attendance?.policy?.radiusMeters ?? attendance?.activeShift?.radiusMeters) != null &&
-                      <span>{localized("نطاق", "Radius")} {attendance?.policy?.radiusMeters ?? attendance?.activeShift?.radiusMeters} {localized("م", "m")}</span>}
+                    {!attendance?.policy?.scheduledAttendance && geofenceConfigured && geofenceEnabled && locationRadius != null &&
+                      <span>{localized("نطاق", "Radius")} {formatNumber(locationRadius)} {localized("م", "m")}</span>}
+                    {!attendance?.policy?.scheduledAttendance && geofenceConfigured && geofenceEnabled && factorySites.length > 1 &&
+                      <span>{formatNumber(factorySites.length)} {localized("مواقع معتمدة", "approved sites")}</span>}
                   </div>
                   <div className="self-shift-geofence">
                     <span className="self-shift-badge">
@@ -414,7 +425,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
                         : localized("تبدأ الجلسة من وقت حضورك؛ لا تعتمد صلاحية التسجيل على وردية أو وقت ثابت.", "Your session starts at check-in; recording is not tied to a shift or fixed time window.")}
                     </small>
                     {!geofenceConfigured && <small className="self-policy-actionable">
-                      {localized("اطلب من مسؤول الموارد البشرية إعداد مركز الموقع ونطاقه المعتمد قبل التسجيل.", "Ask an authorized HR administrator to configure the approved site center and radius before recording attendance.")}
+                      {localized("اطلب من مسؤول إعدادات المصنع اعتماد موقع الحضور قبل التسجيل.", "Ask a factory settings administrator to approve an attendance site before recording attendance.")}
                     </small>}
                   </div>
                 </>

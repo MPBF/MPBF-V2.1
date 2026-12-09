@@ -78,3 +78,25 @@ Validation/eligibility failures remain explicit HTTP errors. Clients must not
 silently retry a rejected punch as a new action or substitute a checkout for
 an expired session. Financial refresh remains explicit: attendance corrections
 never automatically rewrite saved or approved payroll.
+
+## Factory attendance settings compatibility
+
+`GET /api/factory-attendance` and `PUT /api/factory-attendance` retain their
+existing field names/types and require `manage_settings` or `admin`, not ordinary
+employee or HR-only permission. Responses add:
+
+- `configured: boolean`: whether a valid policy has been saved; defaults alone
+  must not be presented as an approved factory location.
+- `revision: string`: opaque policy revision token.
+
+Clients may include `revision` in a factory-settings PUT to reject stale edits.
+`409 SETTINGS_CONFLICT` retains the client's draft and requires explicit review
+of the latest server version. An identical replay of a previously applied save
+returns its current result without another write. The token remains optional
+for compatibility with existing clients. New factory editors should send it.
+`409 SITE_IN_USE` means a shift still references a removed site; update that
+shift's allowed sites in HR before attempting removal. The server does not
+silently clear the reference or expand the shift's permitted locations.
+
+These additions do not change employee attendance-punch payloads, location
+requirements or saved session/payroll snapshots.

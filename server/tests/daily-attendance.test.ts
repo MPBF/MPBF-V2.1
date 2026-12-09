@@ -24,7 +24,7 @@ import self from "../self-service";
 import hr from "../hr";
 import factory from "../factory-attendance";
 import { assertAttendanceReleaseReady } from "../attendance-release-readiness";
-import { readAttendanceEffectiveDate } from "../attendance-policy";
+import { readAttendanceEffectiveDate, readAttendancePolicy } from "../attendance-policy";
 import { auditConflictingDays } from "../../client/src/lib/hr-audit-hours";
 import { groupAttendanceEvents } from "../../client/src/lib/hr-audit-grouping";
 import { reconcileAttendanceSessions } from "../attendance-session-expiry";
@@ -92,7 +92,7 @@ beforeAll(async () => {
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => {
     const id = Number(req.header("x-user"));
-    if (id) req.user = { id, permissions: req.header("x-admin") === "yes" ? ["admin"] : [] } as never;
+    if (id) req.user = { id, permissions: req.header("x-admin") === "yes" ? ["admin"] : (req.header("x-permissions") ?? "").split(",").filter(Boolean) } as never;
     next();
   });
   app.use("/self", self); app.use("/hr", hr); app.use("/factory-attendance", factory);
@@ -104,6 +104,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await pool.query("TRUNCATE attendance_events,attendance_sessions,attendance_day_exceptions,attendance_correction_logs,administrative_requests RESTART IDENTITY CASCADE");
+  await pool.query("DELETE FROM system_settings WHERE setting_key IN ('weekly_holiday_day','overtime_factor','enable_holiday_overtime')");
   await pool.query("UPDATE users SET status='active',include_in_attendance=true,is_system_user=false,service_start_date=NULL");
   await pool.query(`INSERT INTO system_settings(setting_key,setting_value) VALUES('attendance_session_policy',$1)
     ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value`, [JSON.stringify(policy)]);
@@ -115,6 +116,152 @@ afterAll(async () => {
 
 test("configured attendance passes the read-only release gate", async () => {
   await expect(assertAttendanceReleaseReady()).resolves.toBeUndefined();
+});
+
+test("factory policy keeps minimum permissions, revision conflicts, compatibility keys and financial snapshots intact", async () => {
+  const settingsHeaders = { ...headers, "x-permissions": "manage_settings" };
+  const hrHeaders = { ...headers, "x-permissions": "manage_hr" };
+  expect((await fetch(`${base}/factory-attendance`, { headers: hrHeaders })).status).toBe(403);
+  expect((await fetch(`${base}/factory-attendance`, { headers })).status).toBe(403);
+  const initial = await (await fetch(`${base}/factory-attendance`, { headers: settingsHeaders })).json() as any;
+  expect(initial.configured).toBe(true);
+  expect(initial.revision).toMatch(/^[a-f0-9]{64}$/);
+  const sessionId = await createSession(1, new Date("2026-01-01T08:00:00+03:00"), new Date("2026-01-01T16:00:00+03:00"));
+  const sessionBefore = (await pool.query("SELECT policy_snapshot FROM attendance_sessions WHERE id=$1", [sessionId])).rows[0];
+  const payrollBefore = (await pool.query("SELECT * FROM payroll_months")).rows;
+  const { configured: _configured, revision, ...editable } = initial;
+  const save = (body: any) => fetch(`${base}/factory-attendance`, {
+    method: "PUT", headers: settingsHeaders, body: JSON.stringify(body),
+  });
+  const responses = await Promise.all([
+    save({ ...editable, revision, weeklyRestDay: "saturday", overtimeMultiplier: 1.75, restDayOvertimeEnabled: false }),
+    save({ ...editable, revision, weeklyRestDay: "sunday", overtimeMultiplier: 2 }),
+  ]);
+  expect(responses.map(r => r.status).sort()).toEqual([200, 409]);
+  const winner = await responses.find(r => r.status === 200)!.json() as any;
+  const conflict = await responses.find(r => r.status === 409)!.json() as any;
+  expect(conflict.code).toBe("SETTINGS_CONFLICT");
+  expect(winner.revision).not.toBe(revision);
+  // Replay exactly the winning request after a simulated lost response.
+  const winningIndex = responses.findIndex(r => r.status === 200);
+  const replay = await save(winningIndex === 0
+    ? { ...editable, revision, weeklyRestDay: "saturday", overtimeMultiplier: 1.75, restDayOvertimeEnabled: false }
+    : { ...editable, revision, weeklyRestDay: "sunday", overtimeMultiplier: 2 });
+  expect(replay.status).toBe(200);
+  expect((await replay.json() as any).revision).toBe(winner.revision);
+  const legacy = Object.fromEntries((await pool.query(
+    "SELECT setting_key,setting_value FROM system_settings WHERE setting_key IN ('weekly_holiday_day','overtime_factor','enable_holiday_overtime')",
+  )).rows.map(row => [row.setting_key, row.setting_value]));
+  expect(legacy).toEqual({ weekly_holiday_day: winner.weeklyRestDay, overtime_factor: winner.overtimeMultiplier.toFixed(2),
+    enable_holiday_overtime: String(winner.restDayOvertimeEnabled) });
+  const hrView = await (await fetch(`${base}/hr/data`, { headers: hrHeaders })).json() as any;
+  expect(hrView.factoryPolicy.weeklyRestDay).toBe(winner.weeklyRestDay);
+  expect(hrView.factoryPolicy.overtimeMultiplier).toBe(winner.overtimeMultiplier);
+  // The legacy HR editor must preserve the latest centrally owned settings,
+  // even when its request contains the older complete policy.
+  const hrSave = await fetch(`${base}/hr/attendance-policy`, { method: "PUT", headers: hrHeaders,
+    body: JSON.stringify({ ...policy, weeklyRestDay: "monday", overtimeMultiplier: 3 }) });
+  expect(hrSave.status).toBe(200);
+  expect((await hrSave.json() as any).weeklyRestDay).toBe(winner.weeklyRestDay);
+  expect((await pool.query("SELECT policy_snapshot FROM attendance_sessions WHERE id=$1", [sessionId])).rows[0]).toEqual(sessionBefore);
+  expect((await pool.query("SELECT * FROM payroll_months")).rows).toEqual(payrollBefore);
+});
+
+test("linked-site removal fails atomically until HR unlinks it; no legacy point reappears", async () => {
+  const sites = [
+    { id: "safe-main", name: "Main fixture", latitude: 24, longitude: 46, radiusMeters: 300 },
+    { id: "safe-other", name: "Other fixture", latitude: 25, longitude: 47, radiusMeters: 300 },
+  ];
+  const save = (body: any) => fetch(`${base}/factory-attendance`, {
+    method: "PUT", headers: adminHeaders, body: JSON.stringify(body),
+  });
+  expect((await save({ sites, scheduledAttendance: true })).status).toBe(200);
+  await pool.query(`INSERT INTO shift_definitions(id,name_ar,start_time,end_time,allowed_site_ids)
+    VALUES('safe-site-shift','Fixture','07:00','15:00','["safe-other"]'::jsonb)`);
+  try {
+    const before = await readAttendancePolicy();
+    const removal = await save({ sites: [sites[0]], scheduledAttendance: true, weeklyRestDay: "monday" });
+    expect(removal.status).toBe(409);
+    expect(await removal.json()).toMatchObject({ code: "SITE_IN_USE" });
+    expect(await readAttendancePolicy()).toEqual(before);
+    await pool.query("UPDATE shift_definitions SET allowed_site_ids=NULL WHERE id='safe-site-shift'");
+    expect((await save({ sites: [sites[0]], scheduledAttendance: true })).status).toBe(200);
+    const after = await (await fetch(`${base}/factory-attendance`, { headers: adminHeaders })).json() as any;
+    expect(after.sites).toEqual([sites[0]]);
+    expect((await readAttendancePolicy()).centerLat).toBeNull();
+    // Open-session geofencing also requires a real approved site. Removing
+    // the last point cannot fall back to the legacy center or disable checks.
+    expect((await save({ sites: [], scheduledAttendance: false })).status).toBe(400);
+    expect((await readAttendancePolicy()).sites).toEqual([sites[0]]);
+    const invalid = await save({ sites: [{ ...sites[0], latitude: 100 }], scheduledAttendance: true });
+    expect(invalid.status).toBe(400);
+  } finally {
+    await pool.query("DELETE FROM shift_definitions WHERE id='safe-site-shift'");
+  }
+});
+
+test("factory response distinguishes unconfigured defaults from server-approved sites", async () => {
+  await pool.query("DELETE FROM system_settings WHERE setting_key='attendance_session_policy'");
+  const response = await fetch(`${base}/factory-attendance`, { headers: adminHeaders });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ configured: false, sites: [], scheduledAttendance: false });
+});
+
+test("removing a linked site and adding a replacement in the same draft cannot reuse its identity", async () => {
+  const sites = [
+    { id: "site-1", name: "First fixture", latitude: 24, longitude: 46, radiusMeters: 300 },
+    { id: "site-2", name: "Linked fixture", latitude: 25, longitude: 47, radiusMeters: 300 },
+  ];
+  const save = (sites: unknown[]) => fetch(`${base}/factory-attendance`, {
+    method: "PUT", headers: adminHeaders, body: JSON.stringify({ sites, scheduledAttendance: true }),
+  });
+  expect((await save(sites)).status).toBe(200);
+  await pool.query(`INSERT INTO shift_definitions(id,name_ar,start_time,end_time,allowed_site_ids)
+    VALUES('replace-linked-shift','Fixture','07:00','15:00','["site-2"]'::jsonb)`);
+  try {
+    const before = await readAttendancePolicy();
+    const replacement = { name: "Different location", latitude: 26, longitude: 48, radiusMeters: 300 };
+    // The current editor sends a stable independent ID; older clients may
+    // omit it. Neither may inherit the removed site's positional identity.
+    for (const next of [{ ...replacement, id: "site-independent-fixture" }, replacement]) {
+      const response = await save([sites[0], next]);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "SITE_IN_USE" });
+      expect(await readAttendancePolicy()).toEqual(before);
+      expect((await pool.query("SELECT allowed_site_ids FROM shift_definitions WHERE id='replace-linked-shift'"))
+        .rows[0].allowed_site_ids).toEqual(["site-2"]);
+    }
+    // Duplicate explicit IDs must not get silently renamed into another site.
+    expect((await save([sites[0], { ...replacement, id: sites[0].id }])).status).toBe(400);
+    expect(await readAttendancePolicy()).toEqual(before);
+  } finally {
+    await pool.query("DELETE FROM shift_definitions WHERE id='replace-linked-shift'");
+  }
+});
+
+test("concurrent shift linking and site removal cannot commit a dangling site reference", async () => {
+  const sites = [
+    { id: "race-kept", name: "Kept fixture", latitude: 24, longitude: 46, radiusMeters: 300 },
+    { id: "race-removed", name: "Removed fixture", latitude: 25, longitude: 47, radiusMeters: 300 },
+  ];
+  expect((await fetch(`${base}/factory-attendance`, { method: "PUT", headers: adminHeaders,
+    body: JSON.stringify({ sites, scheduledAttendance: true }) })).status).toBe(200);
+  try {
+    const [shift, removal] = await Promise.all([
+      fetch(`${base}/hr/shifts`, { method: "POST", headers: adminHeaders, body: JSON.stringify({
+        id: "race-shift", name_ar: "Fixture", start_time: "07:00", end_time: "15:00",
+        allowed_site_ids: ["race-removed"],
+      }) }),
+      fetch(`${base}/factory-attendance`, { method: "PUT", headers: adminHeaders,
+        body: JSON.stringify({ sites: [sites[0]], scheduledAttendance: true }) }),
+    ]);
+    expect([[201, 409], [400, 200]]).toContainEqual([shift.status, removal.status]);
+    const { rows } = await pool.query("SELECT allowed_site_ids FROM shift_definitions WHERE id='race-shift'");
+    const allowed = new Set((await readAttendancePolicy()).sites.map(site => site.id));
+    expect(rows.every(row => row.allowed_site_ids.every((id: string) => allowed.has(id)))).toBe(true);
+  } finally {
+    await pool.query("DELETE FROM shift_definitions WHERE id='race-shift'");
+  }
 });
 
 test("historical Friday retains its shift accounting and the audit flags overlapping sessions", () => {

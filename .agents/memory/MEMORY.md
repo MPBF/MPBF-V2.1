@@ -133,3 +133,4 @@
 - [ExcelJS tail rows](exceljs-tail-rows.md) — end-of-sheet spliceRows may silently retain rows; verify fixture contents or explicitly clear row values.
 - [Error logging privacy](error-logging-privacy.md) — project errors require fixed-field diagnostic projection, not message scrubbing; only recognized codes and server-generated traces.
 - [SQL console batches](replit-sql-console-batches.md) — manual console wraps selected statements in a transaction; omit explicit BEGIN/COMMIT and run the whole batch.
+- [Factory settings boundaries](factory-settings-boundaries.md) — reject linked-site removal rather than widening shift access; inactive legacy options must not appear effective.

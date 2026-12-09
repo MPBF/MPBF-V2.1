@@ -175,6 +175,11 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
+    const update = () => { void load(); setRefreshToken(token => token + 1); };
+    window.addEventListener("attendance:updated", update);
+    return () => window.removeEventListener("attendance:updated", update);
+  }, [load]);
+  useEffect(() => {
     if (!canManageHr && tab !== "payroll") setTab("payroll");
     else if (!canViewPayroll && tab === "payroll") setTab("shifts");
   }, [canManageHr, canViewPayroll, tab]);

@@ -1,0 +1,224 @@
+.settings-site-list {
+  display: grid;
+  gap: 8px;
+  margin-block: 14px 4px;
+}
+
+.settings-site-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel, #fff) 82%, var(--orange, #d97736) 4%);
+}
+
+.settings-site-mark {
+  display: grid;
+  place-items: center;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  color: var(--orange, #a45b2c);
+  background: color-mix(in srgb, var(--orange, #d97736) 13%, transparent);
+}
+
+.settings-site-summary {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-site-summary strong {
+  overflow-wrap: anywhere;
+}
+
+.settings-site-summary small,
+.settings-policy-note,
+.settings-toggle small {
+  color: var(--muted, #6e7774);
+  font-size: 0.84rem;
+  line-height: 1.55;
+}
+
+.settings-site-status {
+  width: fit-content;
+  margin-top: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.settings-site-status.is-approved {
+  color: var(--success, #236b50);
+  background: color-mix(in srgb, var(--success, #236b50) 12%, transparent);
+}
+
+.settings-site-status.is-draft {
+  color: var(--orange, #9a552a);
+  background: color-mix(in srgb, var(--orange, #d97736) 14%, transparent);
+}
+
+.settings-site-actions,
+.settings-save-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-block: 14px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--orange, #d97736) 45%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--orange, #d97736) 7%, var(--panel, #fff));
+}
+
+.settings-confirm p,
+.settings-policy-note {
+  margin-block: 6px 0;
+}
+
+.settings-legacy-setting {
+  display: grid;
+  gap: 5px;
+  padding: 12px 14px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  color: var(--muted, #6e7774);
+}
+
+.settings-legacy-setting strong {
+  color: inherit;
+}
+
+.settings-legacy-setting small {
+  line-height: 1.5;
+}
+
+.settings-site-editor {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.settings-site-editor legend {
+  padding-inline: 7px;
+  font-weight: 700;
+}
+
+.settings-site-fields {
+  margin-top: 16px;
+}
+
+.settings-policy {
+  padding-block: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.settings-policy h4,
+.settings-site-editor h4 {
+  margin-block: 5px 8px;
+}
+
+.settings-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-block: 14px;
+  cursor: pointer;
+}
+
+.settings-toggle input {
+  margin-top: 4px;
+  accent-color: var(--orange, #a45b2c);
+}
+
+.settings-toggle span {
+  display: grid;
+  gap: 3px;
+}
+
+.settings-advanced {
+  margin-top: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel, #fff) 95%, var(--orange, #d97736) 5%);
+}
+
+.settings-advanced summary {
+  padding: 14px 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.settings-advanced > p,
+.settings-advanced > .form-grid {
+  margin: 0 16px 16px;
+}
+
+.settings-advanced > .form-grid {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.empty-state {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  color: var(--muted, #6e7774);
+}
+
+.empty-state p {
+  margin: 0;
+}
+
+.settings-save-row {
+  padding-top: 8px;
+}
+
+.settings-site-row button,
+.settings-save-row button,
+.settings-site-actions button {
+  min-height: 40px;
+}
+
+@media (max-width: 640px) {
+  .settings-site-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    padding: 12px;
+  }
+
+  .settings-site-summary {
+    padding-top: 5px;
+  }
+
+  .settings-site-actions {
+    width: 100%;
+  }
+
+  .settings-site-actions button {
+    flex: 1 1 auto;
+  }
+
+  .settings-confirm {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 12px;
+  }
+}

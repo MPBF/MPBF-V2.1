@@ -1,4 +1,5 @@
 import { eq, inArray } from "drizzle-orm";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { shift_definitions, system_settings } from "../shared/schema";
 import {
@@ -99,6 +100,13 @@ export const attendancePolicyInput = z.object({
 
 export type AttendanceConfiguration = z.infer<typeof attendancePolicyInput>;
 export const ATTENDANCE_POLICY_KEY = "attendance_session_policy";
+// Shared by factory, HR policy and shift-site writers. Always acquire before
+// reading configuration, including when the settings row does not exist yet.
+export const ATTENDANCE_SETTINGS_LOCK = 74221;
+
+export function attendancePolicyRevision(policy: Awaited<ReturnType<typeof readAttendancePolicy>>) {
+  return createHash("sha256").update(JSON.stringify(policy)).digest("hex");
+}
 
 export function effectiveFactorySites(
   policy: Pick<Awaited<ReturnType<typeof readAttendancePolicy>>, "sites" | "centerLat" | "centerLng" | "radiusMeters">,

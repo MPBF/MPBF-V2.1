@@ -8,7 +8,7 @@ import { db } from "./db";
 import { dayRange, monthRange } from "./hr-report";
 import { correctAttendance, correctionInput, correctAttendanceBulk, bulkCorrectionInput } from "./hr-correction";
 import attendanceWorkbookRouter from "./attendance-workbook";
-import { ATTENDANCE_POLICY_KEY, attendancePolicyInput, effectiveFactorySites, readAttendanceEffectiveDate, readAttendancePolicy, WEEKLY_REST_DAYS } from "./attendance-policy";
+import { ATTENDANCE_POLICY_KEY, ATTENDANCE_SETTINGS_LOCK, attendancePolicyInput, effectiveFactorySites, readAttendanceEffectiveDate, readAttendancePolicy, WEEKLY_REST_DAYS } from "./attendance-policy";
 import { reconcileAttendanceSessions } from "./attendance-session-expiry";
 import { aggregatePeriodSummary, computeDailyAttendanceRange, filterDailyAttendanceRows, summarizeDailyCounts } from "./hr-daily-attendance";
 import { parseTimeMinutes } from "./shift-geofence";
@@ -142,26 +142,30 @@ router.get("/attendance-policy", handle(async (_req, res) => {
 }));
 router.put("/attendance-policy", handle(async (req, res) => {
   const input = attendancePolicyInput.parse(req.body);
-  const { configured: _configured, ...previous } = await readAttendancePolicy();
-  const value = {
-    ...previous,
-    ...input,
-    scheduledAttendance: previous.scheduledAttendance,
-    sites: previous.sites,
-    gpsAccuracyThresholdMeters: previous.gpsAccuracyThresholdMeters,
-    weeklyRestDay: previous.weeklyRestDay,
-    dailyBasicHours: previous.dailyBasicHours,
-    overtimeMultiplier: previous.overtimeMultiplier,
-    restDayOvertimeEnabled: previous.restDayOvertimeEnabled,
-    maxDailyOvertimeHours: previous.maxDailyOvertimeHours,
-    shiftOverridePriority: previous.shiftOverridePriority,
-    geofenceEnabled: previous.scheduledAttendance || input.geofenceEnabled,
-  };
-  await db.insert(system_settings).values({
-    setting_key: ATTENDANCE_POLICY_KEY, setting_value: JSON.stringify(value), updated_by: req.user!.id, updated_at: new Date(),
-  }).onConflictDoUpdate({ target: system_settings.setting_key, set: {
-    setting_value: JSON.stringify(value), updated_by: req.user!.id, updated_at: new Date(),
-  } });
+  const value = await db.transaction(async tx => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${ATTENDANCE_SETTINGS_LOCK})`);
+    const { configured: _configured, ...previous } = await readAttendancePolicy(tx);
+    const value = {
+      ...previous,
+      ...input,
+      scheduledAttendance: previous.scheduledAttendance,
+      sites: previous.sites,
+      gpsAccuracyThresholdMeters: previous.gpsAccuracyThresholdMeters,
+      weeklyRestDay: previous.weeklyRestDay,
+      dailyBasicHours: previous.dailyBasicHours,
+      overtimeMultiplier: previous.overtimeMultiplier,
+      restDayOvertimeEnabled: previous.restDayOvertimeEnabled,
+      maxDailyOvertimeHours: previous.maxDailyOvertimeHours,
+      shiftOverridePriority: previous.shiftOverridePriority,
+      geofenceEnabled: previous.scheduledAttendance || input.geofenceEnabled,
+    };
+    await tx.insert(system_settings).values({
+      setting_key: ATTENDANCE_POLICY_KEY, setting_value: JSON.stringify(value), updated_by: req.user!.id, updated_at: new Date(),
+    }).onConflictDoUpdate({ target: system_settings.setting_key, set: {
+      setting_value: JSON.stringify(value), updated_by: req.user!.id, updated_at: new Date(),
+    } });
+    return value;
+  });
   res.json({ ...value, configured: true });
 }));
 
@@ -941,10 +945,10 @@ router.post("/violations", handle(async (req, res) => {
   res.status(201).json(created);
 }));
 
-async function validateAllowedSiteIds(siteIds: string[] | null | undefined) {
+async function validateAllowedSiteIds(siteIds: string[] | null | undefined, reader: Pick<typeof db, "select"> = db) {
   if (!siteIds || siteIds.length === 0) return null;
   const unique = Array.from(new Set(siteIds));
-  const factorySites = effectiveFactorySites(await readAttendancePolicy());
+  const factorySites = effectiveFactorySites(await readAttendancePolicy(reader));
   const validIds = new Set(factorySites.map((site) => site.id));
   const unknown = unique.filter((siteId) => !validIds.has(siteId));
   if (unknown.length > 0) {
@@ -955,18 +959,22 @@ async function validateAllowedSiteIds(siteIds: string[] | null | undefined) {
 
 router.post("/shifts", handle(async (req, res) => {
   const input = shiftInput.parse(req.body);
-  const allowedSiteIds = await validateAllowedSiteIds(input.allowed_site_ids);
-  const [created] = await db.insert(shift_definitions).values({
-    ...input,
-    name_en: input.name_en || null,
-    allowed_site_ids: allowedSiteIds,
-    cutoff_time: input.cutoff_time || null,
-    expected_checkout_time: input.expected_checkout_time || null,
-    overtime_max_minutes: input.overtime_max_minutes ?? null,
-    overtime_multiplier: input.overtime_multiplier == null ? null : input.overtime_multiplier.toFixed(2),
-    geofence_center_lat: input.geofence_center_lat == null ? null : String(input.geofence_center_lat),
-    geofence_center_lng: input.geofence_center_lng == null ? null : String(input.geofence_center_lng),
-  }).returning();
+  const created = await db.transaction(async tx => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${ATTENDANCE_SETTINGS_LOCK})`);
+    const allowedSiteIds = await validateAllowedSiteIds(input.allowed_site_ids, tx);
+    const [row] = await tx.insert(shift_definitions).values({
+      ...input,
+      name_en: input.name_en || null,
+      allowed_site_ids: allowedSiteIds,
+      cutoff_time: input.cutoff_time || null,
+      expected_checkout_time: input.expected_checkout_time || null,
+      overtime_max_minutes: input.overtime_max_minutes ?? null,
+      overtime_multiplier: input.overtime_multiplier == null ? null : input.overtime_multiplier.toFixed(2),
+      geofence_center_lat: input.geofence_center_lat == null ? null : String(input.geofence_center_lat),
+      geofence_center_lng: input.geofence_center_lng == null ? null : String(input.geofence_center_lng),
+    }).returning();
+    return row;
+  });
   res.status(201).json(created);
 }));
 
@@ -974,8 +982,9 @@ router.put("/shifts/:id", handle(async (req, res) => {
   const id = String(req.params.id);
   const { id: _bodyId, assigned_users: _assignedUsers, created_at: _createdAt, updated_at: _updatedAt, ...editable } = req.body ?? {};
   const input = shiftUpdateInput.parse(editable);
-  const allowedSiteIds = await validateAllowedSiteIds(input.allowed_site_ids);
   const result = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${ATTENDANCE_SETTINGS_LOCK})`);
+    const allowedSiteIds = await validateAllowedSiteIds(input.allowed_site_ids, tx);
     const assignedUsers = await tx.select({ userId: user_shift_assignments.user_id }).from(user_shift_assignments)
       .where(and(eq(user_shift_assignments.shift_id, id), isNull(user_shift_assignments.unassigned_at)))
       .orderBy(user_shift_assignments.user_id);
