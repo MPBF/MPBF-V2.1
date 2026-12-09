@@ -7,6 +7,12 @@ import {
   type AttendancePolicy,
   type SessionMovement,
 } from "../shared/attendance-calculation";
+import {
+  expandOfficialHolidayDates,
+  type OfficialHolidayEntry,
+  type OfficialHolidayType,
+  type OvertimeSource,
+} from "../shared/official-holidays";
 import { factoryDayShift } from "./scheduled-attendance";
 import { parseTimeMinutes } from "./shift-geofence";
 
@@ -23,6 +29,7 @@ export type DailyAttendanceStatus =
   | "leave"
   | "incomplete"
   | "excused"
+  | "official_holiday"
   | "rest_day"
   | "scheduled";
 
@@ -154,12 +161,17 @@ export type DailyAttendanceRow = {
   /** Verified entitlement, separate from display-only late/early clock metrics. */
   payrollShortfallMinutes?: number;
   payrollTargetMinutes?: number;
+  overtimeSource?: OvertimeSource | null;
   lateMinutes: number;
   earlyDepartureMinutes: number;
   status: DailyAttendanceStatus;
   flags: DailyAttendanceFlag[];
   isScheduledWorkday: boolean;
   isRestDay: boolean;
+  isOfficialHoliday: boolean;
+  officialHolidayNameAr: string | null;
+  officialHolidayNameEn: string | null;
+  officialHolidayType: OfficialHolidayType | null;
   correctionCount: number;
   expectedEvents: DailyExpectedEvent[];
 };
@@ -177,6 +189,7 @@ export type PeriodAttendanceSummaryRow = {
   absentDays: number;
   leaveDays: number;
   excusedDays: number;
+  officialHolidayDays: number;
   restDays: number;
   incompleteDays: number;
   onDutyDays: number;
@@ -184,6 +197,9 @@ export type PeriodAttendanceSummaryRow = {
   workedMinutes: number;
   regularMinutes: number;
   overtimeMinutes: number;
+  regularOvertimeMinutes: number;
+  restDayOvertimeMinutes: number;
+  holidayOvertimeMinutes: number;
   lateMinutes: number;
   lateCount: number;
   earlyDepartureMinutes: number;
@@ -206,6 +222,7 @@ export type DailyAttendanceInput = {
   effectiveDate?: string;
   weeklyRestDay?: number;
   scheduledAttendance?: boolean;
+  officialHolidays?: readonly OfficialHolidayEntry[];
 };
 
 export type DailyAttendanceFilter = {
@@ -408,6 +425,7 @@ export function computeDailyAttendanceRange(input: DailyAttendanceInput): DailyA
     effectiveDate,
     weeklyRestDay = 5,
     scheduledAttendance = false,
+    officialHolidays = [],
   } = input;
 
   const days = enumerateCalendarDays(from, to);
@@ -415,6 +433,7 @@ export function computeDailyAttendanceRange(input: DailyAttendanceInput): DailyA
 
   const today = attendanceDay(now);
   const shiftMap = new Map(shifts.map((shift) => [shift.id, shift]));
+  const holidayMap = expandOfficialHolidayDates(officialHolidays);
 
   const assignmentsByUser = new Map<number, DailyShiftAssignment[]>();
   for (const assignment of assignments) {
@@ -527,6 +546,21 @@ export function computeDailyAttendanceRange(input: DailyAttendanceInput): DailyA
       const restDay = historicalDay
         ? (weekday === 5 || weekday === 6)
         : isAttendanceRestDay(day, weeklyRestDay);
+      const sessionFrozenHoliday = Boolean(primarySession?.policy?.officialHoliday);
+      const calendarHoliday = !historicalDay ? (holidayMap.get(day) ?? null) : null;
+      // Existing recorded sessions always trust their own frozen policy_snapshot (never retroactively rewritten).
+      const isOfficialHoliday = primarySession
+        ? sessionFrozenHoliday
+        : (dayEntries.length > 0 ? false : calendarHoliday !== null);
+      const officialHolidayNameAr = primarySession
+        ? (sessionFrozenHoliday ? (primarySession.policy?.officialHolidayNameAr ?? null) : null)
+        : (isOfficialHoliday ? (calendarHoliday?.nameAr ?? null) : null);
+      const officialHolidayNameEn = primarySession
+        ? (sessionFrozenHoliday ? (primarySession.policy?.officialHolidayNameEn ?? null) : null)
+        : (isOfficialHoliday ? (calendarHoliday?.nameEn ?? null) : null);
+      const officialHolidayType = primarySession
+        ? (sessionFrozenHoliday ? (primarySession.policy?.officialHolidayType ?? null) : null)
+        : (isOfficialHoliday ? (calendarHoliday?.type ?? null) : null);
       const beforeService = Boolean(hiredDay && day < hiredDay);
       const hasApprovedLeave = ownLeaves.some(
         (leave) => Boolean(leave.start && leave.end && leave.start <= leave.end && leave.start <= day && leave.end >= day),
@@ -551,8 +585,12 @@ export function computeDailyAttendanceRange(input: DailyAttendanceInput): DailyA
         shiftNameEn: resolvedShift?.nameEn ?? null,
         shiftStartTime: resolvedShift?.startTime ?? null,
         shiftEndTime: resolvedShift?.endTime ?? null,
-        isScheduledWorkday: !beforeService && !restDay && !hasException,
+        isScheduledWorkday: !beforeService && !restDay && !isOfficialHoliday && !hasException,
         isRestDay: restDay,
+        isOfficialHoliday,
+        officialHolidayNameAr,
+        officialHolidayNameEn,
+        officialHolidayType,
         correctionCount,
       };
 
@@ -595,11 +633,11 @@ export function computeDailyAttendanceRange(input: DailyAttendanceInput): DailyA
           (resolvedShift && shiftOccurrence ? shiftOccurrence.expectedCheckoutAt : null);
 
         const computeLateMinutes = () => {
-          if (restDay || !firstCheckIn || !scheduledStartAt) return 0;
+          if (restDay || isOfficialHoliday || !firstCheckIn || !scheduledStartAt) return 0;
           return Math.max(0, Math.floor((+firstCheckIn.occurredAt - +scheduledStartAt) / MINUTE_MS));
         };
         const computeEarlyDepartureMinutes = () => {
-          if (restDay || !lastCheckOut || !scheduledExpectedCheckoutAt) return 0;
+          if (restDay || isOfficialHoliday || !lastCheckOut || !scheduledExpectedCheckoutAt) return 0;
           return Math.max(0, Math.floor((+scheduledExpectedCheckoutAt - +lastCheckOut.occurredAt) / MINUTE_MS));
         };
 
@@ -659,6 +697,7 @@ export function computeDailyAttendanceRange(input: DailyAttendanceInput): DailyA
           payrollShortfallMinutes: status === "present" || status === "late" || status === "early_departure"
             ? primaryCalc.shortfallMinutes ?? 0 : undefined,
           payrollTargetMinutes: primaryCalc.basicTargetMinutes,
+          overtimeSource: overtimeMinutes > 0 ? primaryCalc.overtimeSource : null,
           lateMinutes,
           earlyDepartureMinutes,
           status,
@@ -684,6 +723,8 @@ export function computeDailyAttendanceRange(input: DailyAttendanceInput): DailyA
         status = "leave";
       } else if (hasException) {
         status = "excused";
+      } else if (isOfficialHoliday) {
+        status = "official_holiday";
       } else if (restDay) {
         status = "rest_day";
       } else if (hasUndatedLeave) {
@@ -719,6 +760,7 @@ export function computeDailyAttendanceRange(input: DailyAttendanceInput): DailyA
         regularMinutes: 0,
         overtimeMinutes: 0,
         actualMinutes: 0,
+        overtimeSource: null,
         lateMinutes: 0,
         earlyDepartureMinutes: 0,
         status,
@@ -771,6 +813,7 @@ export function summarizeDailyCounts(rows: DailyAttendanceRow[]) {
     leave: 0,
     incomplete: 0,
     excused: 0,
+    official_holiday: 0,
     rest_day: 0,
     scheduled: 0,
   };
@@ -798,11 +841,15 @@ export function aggregatePeriodSummary(
     let absentDays = 0;
     let leaveDays = 0;
     let excusedDays = 0;
+    let officialHolidayDays = 0;
     let restDays = 0;
     let incompleteDays = 0;
     let onDutyDays = 0;
     let regularMinutes = 0;
     let overtimeMinutes = 0;
+    let regularOvertimeMinutes = 0;
+    let restDayOvertimeMinutes = 0;
+    let holidayOvertimeMinutes = 0;
     let actualMinutes = 0;
     let lateMinutes = 0;
     let lateCount = 0;
@@ -819,6 +866,8 @@ export function aggregatePeriodSummary(
         leaveDays += 1;
       } else if (row.status === "excused") {
         excusedDays += 1;
+      } else if (row.status === "official_holiday") {
+        officialHolidayDays += 1;
       } else if (row.status === "rest_day") {
         restDays += 1;
       } else if (row.status === "incomplete") {
@@ -828,6 +877,15 @@ export function aggregatePeriodSummary(
       }
       regularMinutes += row.regularMinutes;
       overtimeMinutes += row.overtimeMinutes;
+      if (row.overtimeMinutes > 0) {
+        if (row.overtimeSource === "official_holiday" || row.overtimeSource === "weekly_rest_and_holiday") {
+          holidayOvertimeMinutes += row.overtimeMinutes;
+        } else if (row.overtimeSource === "weekly_rest") {
+          restDayOvertimeMinutes += row.overtimeMinutes;
+        } else {
+          regularOvertimeMinutes += row.overtimeMinutes;
+        }
+      }
       actualMinutes += row.actualMinutes;
       lateMinutes += row.lateMinutes;
       if (row.lateMinutes > 0) lateCount += 1;
@@ -853,6 +911,7 @@ export function aggregatePeriodSummary(
       absentDays,
       leaveDays,
       excusedDays,
+      officialHolidayDays,
       restDays,
       incompleteDays,
       onDutyDays,
@@ -860,6 +919,9 @@ export function aggregatePeriodSummary(
       workedMinutes: actualMinutes,
       regularMinutes,
       overtimeMinutes,
+      regularOvertimeMinutes,
+      restDayOvertimeMinutes,
+      holidayOvertimeMinutes,
       lateMinutes,
       lateCount,
       earlyDepartureMinutes,

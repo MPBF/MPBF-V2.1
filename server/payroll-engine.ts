@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
-import type { PayrollChange, PayrollDay, PayrollEntry, PayrollTotals } from "@shared/payroll";
+import type { PayrollChange, PayrollDay, PayrollEntry, PayrollOvertimeBySource, PayrollTotals } from "@shared/payroll";
+import { OFFICIAL_HOLIDAY_TYPES } from "../shared/official-holidays";
 import { calculateMonthlySummary, calculatePayrollQuantities } from "../shared/payroll-summary";
 
 export function payrollError(message: string, status = 400): never {
@@ -29,6 +30,9 @@ const daySchema = z.object({
     overtimeMinutes: z.number().finite().min(0).max(1440),
     shortfallMinutes: z.number().finite().min(0).max(1440),
     basicTargetMinutes: z.number().finite().min(0).max(1440),
+    overtimeSource: z.enum(["regular", "weekly_rest", "official_holiday", "weekly_rest_and_holiday"]).optional(),
+    holidayNameAr: z.string().max(120).optional(),
+    holidayNameEn: z.string().max(120).optional(),
   }).strict().optional(),
 }).strict().superRefine((day, ctx) => {
   if ((day.status === "pending" && day.minutes !== null) ||
@@ -37,6 +41,15 @@ const daySchema = z.object({
     ctx.addIssue({ code: "custom", message: "Minutes do not match the day status." });
   }
 });
+const officialHolidaySnapshotSchema = z.object({
+  id: z.string().min(1).max(80),
+  type: z.enum(OFFICIAL_HOLIDAY_TYPES),
+  nameAr: z.string().min(1).max(120),
+  nameEn: z.string().min(1).max(120),
+  startDate: z.string().regex(/^(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/),
+  endDate: z.string().regex(/^(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/),
+  note: z.string().max(300).optional(),
+}).strict();
 export const entriesSchema = z.array(z.object({
   userId: z.number().int().positive(),
   salary: money,
@@ -49,6 +62,13 @@ export const entriesSchema = z.array(z.object({
      monthlyDays: z.literal(30), dailyBasicHours: z.number().int().min(4).max(12),
      overtimeMultiplier: z.number().finite().min(1).max(3),
      weeklyRestDay: z.string().optional(), restDayOvertimeEnabled: z.boolean().optional(),
+     officialHolidayPolicy: z.object({
+       holidayScope: z.literal("official_only"),
+       workedRule: z.literal("all_hours_overtime"),
+       approvedRevision: z.number().int().min(0),
+       approvedAt: z.string().nullable(),
+       holidays: z.array(officialHolidaySnapshotSchema).max(100),
+     }).strict().optional(),
      configured: z.boolean().optional(),
    }).strict().optional(),
    adjustments: z.array(z.object({
@@ -108,6 +128,13 @@ export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTot
     return totals;
   }
    let overtimeMinutes = 0, deductionMinutes = 0;
+   const overtimeBySource: PayrollOvertimeBySource = {
+     regularMinutes: 0,
+     weeklyRestMinutes: 0,
+     officialHolidayMinutes: 0,
+     weeklyRestAndHolidayMinutes: 0,
+   };
+   let hasSourcedOvertime = false;
    const dayMinutes = entry.calculationVersion === 3 ? (entry.ruleSnapshot?.dailyBasicHours ?? 8) * 60 : 480;
   const days = new Map(entry.days.map(day => [day.date, day]));
   let pending = 0;
@@ -116,7 +143,15 @@ export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTot
     if (!day || day.status === "pending") { pending++; continue; }
     if (day.status === "worked") {
       if (day.attendanceTotals) {
-        overtimeMinutes += day.attendanceTotals.overtimeMinutes;
+        const dayOt = day.attendanceTotals.overtimeMinutes;
+        overtimeMinutes += dayOt;
+        if (dayOt > 0 && day.attendanceTotals.overtimeSource) {
+          hasSourcedOvertime = true;
+          if (day.attendanceTotals.overtimeSource === "official_holiday") overtimeBySource.officialHolidayMinutes += dayOt;
+          else if (day.attendanceTotals.overtimeSource === "weekly_rest_and_holiday") overtimeBySource.weeklyRestAndHolidayMinutes += dayOt;
+          else if (day.attendanceTotals.overtimeSource === "weekly_rest") overtimeBySource.weeklyRestMinutes += dayOt;
+          else overtimeBySource.regularMinutes += dayOt;
+        }
         if (day.scheduled !== false && day.attendanceTotals.basicTargetMinutes > 0)
            deductionMinutes += dayMinutes * day.attendanceTotals.shortfallMinutes / day.attendanceTotals.basicTargetMinutes;
       } else {
@@ -126,7 +161,10 @@ export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTot
     }
      if (day.status === "absent" || day.status === "unpaid_leave") deductionMinutes += dayMinutes;
   }
-   if (entry.calculationVersion === 3) return calculatePayrollQuantities(entry, overtimeMinutes, deductionMinutes, pending);
+   if (entry.calculationVersion === 3) {
+     const computed = calculatePayrollQuantities(entry, overtimeMinutes, deductionMinutes, pending);
+     return hasSourcedOvertime ? { ...computed, overtimeBySource } : computed;
+   }
    // Exact integer cents × rational rate. Round only monthly components, not hours.
   const basic = cents(entry.salary), food = cents(entry.food), other = cents(entry.other ?? "0");
   const deductionBase = entry.calculationVersion === 2 ? basic + food + other : basic;

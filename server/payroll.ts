@@ -275,7 +275,7 @@ router.post("/:month/approve", permission("approve_payroll", "admin"), route(asy
     assertPayrollReady(entries, month);
     if (entries.some(entry => entry.calculationVersion !== 3 || !validPayrollRules(entry.ruleSnapshot)))
       payrollError("Recalculate payroll using Article 107 before approval.", 409);
-    const rules = await readPayrollRules();
+    const rules = await readPayrollRules(month);
     if (payrollConfigIssues(entries, rules.configured).length)
       payrollError("Factory payroll configuration is missing or invalid.", 409);
     const nextRevision = current!.revision + 1;

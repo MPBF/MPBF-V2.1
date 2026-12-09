@@ -878,8 +878,10 @@
 .hr-daily-badge.tone-leave { background: #e7f3f6; border-color: #9ac2cc; color: #1e5964; }
 .hr-daily-badge.tone-incomplete { background: #fde7e4; border-color: #cf7d74; color: #7f251e; }
 .hr-daily-badge.tone-excused { background: #f2eef9; border-color: #c2b2de; color: #4d3774; }
+.hr-daily-badge.tone-holiday { background: #eef6ff; border-color: #93c0f0; color: #164b84; }
 .hr-daily-badge.tone-rest { background: #f1f4f2; border-color: #cfd8d3; color: #54645d; }
 .hr-daily-badge.tone-scheduled { background: #f6f8f7; border-color: #d2dcd7; color: #52645c; }
+.hr-ot-source { display: block; font-size: 0.72rem; color: var(--muted, #5c6a64); margin-top: 2px; direction: rtl; }
 
 .hr-adherence-pill {
   display: inline-flex;

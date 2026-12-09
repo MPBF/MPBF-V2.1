@@ -9,6 +9,7 @@ import { dayRange, monthRange } from "./hr-report";
 import { correctAttendance, correctionInput, correctAttendanceBulk, bulkCorrectionInput } from "./hr-correction";
 import attendanceWorkbookRouter from "./attendance-workbook";
 import { ATTENDANCE_POLICY_KEY, ATTENDANCE_SETTINGS_LOCK, attendancePolicyInput, effectiveFactorySites, readAttendanceEffectiveDate, readAttendancePolicy, WEEKLY_REST_DAYS } from "./attendance-policy";
+import { readApprovedOfficialHolidays } from "./official-holidays";
 import { reconcileAttendanceSessions } from "./attendance-session-expiry";
 import { aggregatePeriodSummary, computeDailyAttendanceRange, filterDailyAttendanceRows, summarizeDailyCounts } from "./hr-daily-attendance";
 import { parseTimeMinutes } from "./shift-geofence";
@@ -694,7 +695,7 @@ async function loadDailyAttendanceScope(options: {
   const sessionFrom = addCalendarDays(from, -2);
   const sessionTo = addCalendarDays(to, 2);
 
-  const [employeeRows, shiftRows, sessionRows, assignmentRows, leaves, exceptions, correctionRows, effectiveDate, policy] = await Promise.all([
+  const [employeeRows, shiftRows, sessionRows, assignmentRows, leaves, exceptions, correctionRows, effectiveDate, policy, approvedHolidays] = await Promise.all([
     db.select({
       id: users.id,
       username: users.username,
@@ -791,6 +792,7 @@ async function loadDailyAttendanceScope(options: {
       .groupBy(attendance_correction_logs.user_id, attendance_correction_logs.shift_date),
     readAttendanceEffectiveDate(),
     readAttendancePolicy(),
+    readApprovedOfficialHolidays(),
   ]);
 
   const eventRows = await db.select({
@@ -837,6 +839,7 @@ async function loadDailyAttendanceScope(options: {
     effectiveDate,
     weeklyRestDay,
     scheduledAttendance: Boolean(policy.scheduledAttendance),
+    officialHolidays: approvedHolidays.holidays,
   });
 
   return { employees: employeeRows, dailyRows, policy };

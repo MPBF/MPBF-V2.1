@@ -1,8 +1,10 @@
 import { shift_definitions, user_shift_assignments } from "@shared/schema";
 import { and, desc, eq, gt, isNull, lte, or } from "drizzle-orm";
 import { attendanceDay, type AttendanceBreakMode, type AttendancePolicy } from "../shared/attendance-calculation";
+import { findOfficialHolidayForDay, type OfficialHolidayDayInfo } from "../shared/official-holidays";
 import { readAttendancePolicy, WEEKLY_REST_DAYS, type ShiftOverridePriority } from "./attendance-policy";
 import type { db } from "./db";
+import { readApprovedOfficialHolidays } from "./official-holidays";
 import { currentShiftOccurrence, parseTimeMinutes, type ShiftDefinition } from "./shift-geofence";
 
 const MINUTE = 60_000;
@@ -57,6 +59,7 @@ export function scheduledShift(
   now: Date,
   restDay: number,
   factoryDefaults?: FactoryShiftDefaults,
+  officialHoliday?: OfficialHolidayDayInfo | null,
 ) {
   const occurrence = currentShiftOccurrence({ ...shift, lateCheckoutMinutes: 0 }, now);
   // A check-in closes two hours after the occurrence starts even when checkout is later.
@@ -102,6 +105,13 @@ export function scheduledShift(
     creditRule: "eight_hours",
     creditStartAt: start.toISOString(),
     weeklyRest: fri,
+    ...(officialHoliday ? {
+      officialHoliday: true,
+      officialHolidayNameAr: officialHoliday.nameAr,
+      officialHolidayNameEn: officialHoliday.nameEn,
+      officialHolidayType: officialHoliday.type,
+      officialHolidayWorkedRule: "all_hours_overtime" as const,
+    } : {}),
     maxSessionMinutes,
     basicWindowMinutes,
     basicBreakMinutes: Math.min(60, shift.breakMinutes ?? 60),
@@ -144,7 +154,7 @@ export async function readScheduledShift(
   accountingDay?: string,
 ) {
   const lookupAt = accountingDay ? new Date(`${accountingDay}T23:59:59+03:00`) : now;
-  const [[assigned], factoryPolicy] = await Promise.all([
+  const [[assigned], factoryPolicy, approvedHolidays] = await Promise.all([
     reader.select({ shift: shift_definitions, assignmentId: user_shift_assignments.id })
       .from(user_shift_assignments)
       .innerJoin(shift_definitions, eq(shift_definitions.id, user_shift_assignments.shift_id))
@@ -157,6 +167,7 @@ export async function readScheduledShift(
       .orderBy(desc(user_shift_assignments.assigned_at), desc(user_shift_assignments.id))
       .limit(1),
     readAttendancePolicy(reader),
+    readApprovedOfficialHolidays(reader),
   ]);
 
   const restDayIndex = (WEEKLY_REST_DAYS as readonly string[]).indexOf(factoryPolicy.weeklyRestDay);
@@ -185,12 +196,16 @@ export async function readScheduledShift(
   } : factoryDayShift;
 
   const shiftClock = accountingDay ? new Date(`${accountingDay}T${shift.startTime}:00+03:00`) : now;
+  const provisionalOccurrence = currentShiftOccurrence({ ...shift, lateCheckoutMinutes: 0 }, shiftClock);
+  const matchedHoliday = provisionalOccurrence
+    ? findOfficialHolidayForDay(provisionalOccurrence.shiftDate, approvedHolidays.holidays)
+    : null;
   const matched = scheduledShift(shift, shiftClock, restDay, {
     dailyBasicHours: factoryPolicy.dailyBasicHours,
     overtimeMultiplier: factoryPolicy.overtimeMultiplier,
     maxDailyOvertimeHours: factoryPolicy.maxDailyOvertimeHours,
     shiftOverridePriority: factoryPolicy.shiftOverridePriority,
-  });
+  }, matchedHoliday);
 
   return matched ? { ...matched, assignmentId: assigned?.assignmentId } : {
     id: shift.id,

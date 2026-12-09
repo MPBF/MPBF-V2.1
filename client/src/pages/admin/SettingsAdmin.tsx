@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Building2, Check, RotateCw } from "lucide-react";
 import FactoryAttendanceSettings from "./FactoryAttendanceSettings";
-import { api, list, type Row } from "../../lib/app-api";
+import OfficialHolidaysSettings from "./OfficialHolidaysSettings";
+import { api, can, list, type Row } from "../../lib/app-api";
 import { useTranslation } from "react-i18next";
 import { settingsMessage as message, renderSettingsMessage, settingsRequestError, type SettingsMessage } from "./settings-messages";
 
-export default function SettingsAdmin({ refreshToken = 0 }: { refreshToken?: number }) {
+export default function SettingsAdmin({ user, refreshToken = 0 }: { user?: Row; refreshToken?: number }) {
   const { i18n } = useTranslation();
   const isEn = i18n.language.startsWith("en");
   const label = (ar: string, en: string) => isEn ? en : ar;
+  const canManageSettings = !user || can(user, ["manage_settings", "admin"]);
   const [profile, setProfile] = useState<Row>({
     name: "",
     name_ar: "",
@@ -78,8 +80,12 @@ export default function SettingsAdmin({ refreshToken = 0 }: { refreshToken?: num
   };
 
   useEffect(() => {
+    if (!canManageSettings) {
+      setLoading(false);
+      return;
+    }
     void load();
-  }, [refreshToken]);
+  }, [refreshToken, canManageSettings]);
   // Keep async responses from a previous refresh from replacing this screen.
   useEffect(() => () => { requestId.current++; }, []);
 
@@ -181,6 +187,14 @@ export default function SettingsAdmin({ refreshToken = 0 }: { refreshToken?: num
     reader.readAsDataURL(file);
   };
 
+  if (!canManageSettings) {
+    return (
+      <div className="settings-layout">
+        <OfficialHolidaysSettings refreshToken={refreshToken} />
+      </div>
+    );
+  }
+
   return (
     <div className="settings-layout">
       <div aria-live="polite">
@@ -242,6 +256,7 @@ export default function SettingsAdmin({ refreshToken = 0 }: { refreshToken?: num
         </form>
       </section>
       <FactoryAttendanceSettings refreshToken={refreshToken} />
+      <OfficialHolidaysSettings refreshToken={refreshToken} />
     </div>
   );
 }

@@ -40,7 +40,7 @@ export async function readPayrollMonth(month: string): Promise<PayrollMonth> {
   const [[snapshot], salaryDefaults, ruleDefaults] = await Promise.all([
     db.select().from(payroll_months).where(eq(payroll_months.month, month)),
     readSalaryDefaults(),
-    readPayrollRules(),
+    readPayrollRules(month),
   ]);
   const storedEntries = snapshot?.entries ?? [];
   const roster = await db.select({

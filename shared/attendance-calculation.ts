@@ -1,4 +1,10 @@
 /** Central session accounting. All durations are minutes, timestamps are instants. */
+import type {
+  OfficialHolidayType,
+  OfficialHolidayWorkedRule,
+  OvertimeSource,
+} from "./official-holidays";
+
 export type AttendanceBreakMode = "paid_within_limit" | "unpaid_deducted" | "fixed_deducted";
 
 export type AttendanceSiteSnapshot = {
@@ -25,6 +31,11 @@ export type AttendancePolicy = {
   shiftLocation?: { latitude: number; longitude: number; radiusMeters: number };
   creditStartAt?: string;
   weeklyRest?: boolean;
+  officialHoliday?: boolean;
+  officialHolidayNameAr?: string;
+  officialHolidayNameEn?: string;
+  officialHolidayType?: OfficialHolidayType;
+  officialHolidayWorkedRule?: OfficialHolidayWorkedRule;
   breakStartAt?: string;
   breakEndAt?: string;
   checkoutStartAt?: string;
@@ -44,6 +55,8 @@ export type SessionMovement = { action: string; at: Date | string; id?: number }
 export type SessionCalculation = {
   accountingDay: string;
   friday: boolean;
+  officialHoliday: boolean;
+  overtimeSource: OvertimeSource | null;
   state: "open" | "missing_checkout" | "completed" | "invalid";
   elapsedMinutes: number;
   actualBreakMinutes: number;
@@ -84,16 +97,18 @@ export function sessionEntitlement(
   friday: boolean,
   policy: AttendancePolicy = DEFAULT_ATTENDANCE_POLICY,
   basicBreakCreditLimit = policy.basicBreakMinutes,
+  officialHoliday = policy.officialHoliday === true,
 ) {
   if (!validAttendancePolicy(policy) || !Number.isFinite(elapsedMinutes) ||
       !Number.isFinite(actualBreakMinutes) || elapsedMinutes < 0 || actualBreakMinutes < 0 ||
       actualBreakMinutes > elapsedMinutes || elapsedMinutes > policy.maxSessionMinutes)
     throw new Error("Invalid attendance duration");
+  const isOffDay = friday || officialHoliday;
   if (policy.creditRule === "eight_hours") {
-    const basicTargetMinutes = friday ? 0 : policy.basicWindowMinutes || 480;
+    const basicTargetMinutes = isOffDay ? 0 : policy.basicWindowMinutes || 480;
     const mode = policy.breakMode ?? "paid_within_limit";
     let breakDeduction: number;
-    if (friday || mode === "unpaid_deducted") {
+    if (isOffDay || mode === "unpaid_deducted") {
       breakDeduction = actualBreakMinutes;
     } else if (mode === "fixed_deducted") {
       breakDeduction = elapsedMinutes < basicTargetMinutes
@@ -106,7 +121,7 @@ export function sessionEntitlement(
     const basicMinutes = Math.min(basicTargetMinutes, rawPayable);
     let overtimeMinutes = Math.max(0, rawPayable - basicMinutes);
     if (policy.overtimeEnabled === false) overtimeMinutes = 0;
-    else if (policy.overtimeMaxMinutes !== undefined && policy.overtimeMaxMinutes >= 0) {
+    else if (!officialHoliday && policy.overtimeMaxMinutes !== undefined && policy.overtimeMaxMinutes >= 0) {
       overtimeMinutes = Math.min(overtimeMinutes, policy.overtimeMaxMinutes);
     }
     return {
@@ -117,13 +132,13 @@ export function sessionEntitlement(
       shortfallMinutes: Math.max(0, basicTargetMinutes - basicMinutes),
     };
   }
-  const basicTargetMinutes = friday ? 0 : policy.basicWindowMinutes - policy.basicBreakMinutes;
+  const basicTargetMinutes = isOffDay ? 0 : policy.basicWindowMinutes - policy.basicBreakMinutes;
   const payableMinutes = Math.max(0, elapsedMinutes - (
-    friday || elapsedMinutes < policy.basicWindowMinutes
+    isOffDay || elapsedMinutes < policy.basicWindowMinutes
       ? actualBreakMinutes : Math.max(policy.basicBreakMinutes, actualBreakMinutes)
   ));
-  const basicMinutes = friday ? 0 : Math.min(basicTargetMinutes, payableMinutes);
-  const overtimeMinutes = friday ? payableMinutes : Math.min(
+  const basicMinutes = isOffDay ? 0 : Math.min(basicTargetMinutes, payableMinutes);
+  const overtimeMinutes = isOffDay ? payableMinutes : Math.min(
     Math.max(0, elapsedMinutes - policy.basicWindowMinutes),
     Math.max(0, payableMinutes - basicTargetMinutes),
   );
@@ -131,6 +146,18 @@ export function sessionEntitlement(
     basicMinutes, overtimeMinutes, payableMinutes: basicMinutes + overtimeMinutes,
     basicTargetMinutes, shortfallMinutes: Math.max(0, basicTargetMinutes - basicMinutes),
   };
+}
+
+function resolveOvertimeSource(
+  overtimeMinutes: number,
+  friday: boolean,
+  officialHoliday: boolean,
+): OvertimeSource | null {
+  if (overtimeMinutes <= 0) return null;
+  if (friday && officialHoliday) return "weekly_rest_and_holiday";
+  if (officialHoliday) return "official_holiday";
+  if (friday) return "weekly_rest";
+  return "regular";
 }
 
 /** Validate one complete movement chain. Unverified sessions never earn final hours. */
@@ -163,11 +190,13 @@ function calculateTimeline(
   const validStart = Number.isFinite(start);
   const accountingDay = validStart ? attendanceDay(new Date(start)) : "";
   const friday = policy.weeklyRest ?? (validStart && isAttendanceRestDay(accountingDay));
+  const officialHoliday = !legacy && policy.officialHoliday === true;
+  const isOffDay = friday || officialHoliday;
   const maxMinutes = legacy?.maxSessionMinutes ?? policy.maxSessionMinutes;
-  const basicTarget = legacy?.expectedMinutes ?? (friday ? 0 : policy.creditRule === "eight_hours" ? (policy.basicWindowMinutes || 480) : policy.basicWindowMinutes - policy.basicBreakMinutes);
+  const basicTarget = legacy?.expectedMinutes ?? (isOffDay ? 0 : policy.creditRule === "eight_hours" ? (policy.basicWindowMinutes || 480) : policy.basicWindowMinutes - policy.basicBreakMinutes);
   const cutoffMs = !legacy && policy.cutoffAt ? Date.parse(policy.cutoffAt) : NaN;
   const result: SessionCalculation = {
-    accountingDay, friday, state: "invalid", elapsedMinutes: 0, actualBreakMinutes: 0,
+    accountingDay, friday, officialHoliday, overtimeSource: null, state: "invalid", elapsedMinutes: 0, actualBreakMinutes: 0,
     basicMinutes: null, overtimeMinutes: null, payableMinutes: null,
     basicTargetMinutes: basicTarget,
     shortfallMinutes: null,
@@ -206,14 +235,17 @@ function calculateTimeline(
     const overtimeMinutes = basicTarget > 0 ? Math.max(0, payableMinutes - basicTarget) : 0;
     return { ...result, state: "completed", elapsedMinutes, actualBreakMinutes, payableMinutes,
       basicMinutes: payableMinutes - overtimeMinutes, overtimeMinutes,
+      overtimeSource: resolveOvertimeSource(overtimeMinutes, false, false),
       shortfallMinutes: Math.max(0, basicTarget - payableMinutes) };
   }
   const breakCreditLimit = breakCount > 0
     ? Math.min(policy.basicBreakMinutes, Math.max(0, 480 - (breakStart - creditStart) / 60_000))
     : policy.basicBreakMinutes;
   const creditedElapsed = Math.max(0, end - creditStart) / 60_000;
+  const entitlement = sessionEntitlement(creditedElapsed, actualBreakMinutes, friday, policy, breakCreditLimit, officialHoliday);
   return { ...result, state: "completed", elapsedMinutes, actualBreakMinutes,
-    ...sessionEntitlement(creditedElapsed, actualBreakMinutes, friday, policy, breakCreditLimit) };
+    ...entitlement,
+    overtimeSource: resolveOvertimeSource(entitlement.overtimeMinutes, friday, officialHoliday) };
 }
 
 /** Returns both accounting days when completed sessions overlap. Touching boundaries are allowed. */

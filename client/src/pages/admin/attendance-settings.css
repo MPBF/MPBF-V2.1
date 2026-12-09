@@ -197,6 +197,73 @@
   min-height: 40px;
 }
 
+.settings-holidays-stack {
+  display: grid;
+  gap: 16px;
+}
+
+.settings-holidays-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel, #fff) 92%, var(--orange, #d97736) 8%);
+}
+
+.settings-holidays-status strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-holidays-status small {
+  display: block;
+  margin-top: 4px;
+}
+
+.settings-holiday-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  align-items: end;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel, #fff);
+}
+
+.settings-holiday-preview {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--orange, #d97736) 40%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel, #fff) 94%, var(--orange, #d97736) 6%);
+}
+
+.settings-holiday-preview-list {
+  display: grid;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.settings-holiday-preview-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel, #fff);
+  font-size: 0.88rem;
+}
+
 @media (max-width: 640px) {
   .settings-site-row {
     align-items: flex-start;

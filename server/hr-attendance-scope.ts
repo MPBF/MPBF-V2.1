@@ -2,6 +2,7 @@ import { and, eq, gt, gte, inArray, isNull, lt, lte, or, sql, type SQL } from "d
 import { administrative_requests, attendance_day_exceptions, attendance_events, attendance_sessions, sections, shift_definitions, user_shift_assignments, users } from "../shared/schema";
 import { db } from "./db";
 import { readAttendanceEffectiveDate, readAttendancePolicy, WEEKLY_REST_DAYS } from "./attendance-policy";
+import { readApprovedOfficialHolidays } from "./official-holidays";
 import { reconcileAttendanceSessions } from "./attendance-session-expiry";
 import { computeDailyAttendanceRange } from "./hr-daily-attendance";
 import { dayRange } from "./hr-report";
@@ -19,7 +20,7 @@ export async function loadReconciledAttendance(options: {
   if (userId) conditions.push(eq(users.id, userId));
   if (sectionId) conditions.push(eq(users.section_id, sectionId));
   const shiftDay = (day: string, delta: number) => new Date(+new Date(`${day}T00:00:00Z`) + delta * 86400000).toISOString().slice(0, 10);
-  const [employees, shifts, sessions, assignments, leaves, exceptions, effectiveDate, policy] = await Promise.all([
+  const [employees, shifts, sessions, assignments, leaves, exceptions, effectiveDate, policy, approvedHolidays] = await Promise.all([
     db.select({ id: users.id, username: users.username, displayName: users.display_name, displayNameAr: users.display_name_ar,
       sectionId: users.section_id, sectionName: sql<string | null>`COALESCE(${sections.name_ar}, ${sections.name})`,
       serviceStart: users.service_start_date, createdAt: users.created_at }).from(users)
@@ -47,7 +48,7 @@ export async function loadReconciledAttendance(options: {
           and(lte(administrative_requests.leave_start_date, to), gte(administrative_requests.leave_end_date, from))))),
     db.select({ userId: attendance_day_exceptions.user_id, accountingDate: attendance_day_exceptions.accounting_date })
       .from(attendance_day_exceptions).where(and(gte(attendance_day_exceptions.accounting_date, from), lte(attendance_day_exceptions.accounting_date, to))),
-    readAttendanceEffectiveDate(), readAttendancePolicy(),
+    readAttendanceEffectiveDate(), readAttendancePolicy(), readApprovedOfficialHolidays(),
   ]);
   const events = await db.select({ id: attendance_events.id, userId: attendance_events.user_id,
     assignmentId: attendance_events.shift_assignment_id, sessionId: attendance_events.session_id, action: attendance_events.action,
@@ -59,6 +60,7 @@ export async function loadReconciledAttendance(options: {
     .orderBy(attendance_events.occurred_at, attendance_events.id);
   const weeklyRestDay = WEEKLY_REST_DAYS.indexOf(policy.weeklyRestDay);
   const dailyRows = computeDailyAttendanceRange({ from, to, employees, shifts, sessions, assignments, events, leaves, exceptions,
-    now, effectiveDate, weeklyRestDay, scheduledAttendance: Boolean(policy.scheduledAttendance) });
-  return { employees, dailyRows, policy };
+    now, effectiveDate, weeklyRestDay, scheduledAttendance: Boolean(policy.scheduledAttendance),
+    officialHolidays: approvedHolidays.holidays });
+  return { employees, dailyRows, policy, approvedHolidays };
 }

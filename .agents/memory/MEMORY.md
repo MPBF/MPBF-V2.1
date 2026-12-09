@@ -135,3 +135,4 @@
 - [SQL console batches](replit-sql-console-batches.md) — manual console wraps selected statements in a transaction; omit explicit BEGIN/COMMIT and run the whole batch.
 - [Factory settings boundaries](factory-settings-boundaries.md) — reject linked-site removal rather than widening shift access; inactive legacy options must not appear effective.
 - [Daily GPS accuracy policy](daily-gps-accuracy-policy.md) — user approved unifying GPS accuracy on new geofenced daily sessions in a separate task; keep distance separate and grandfather open sessions.
+- [Official holidays policy](official-holidays-policy.md) — official Eid and national holidays only, separate approval permission, all worked hours count as standard Article 107 overtime once, prospective-only snapshots.
