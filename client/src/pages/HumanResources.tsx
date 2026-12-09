@@ -150,7 +150,6 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
   const [effectiveDate, setEffectiveDate] = useState(riyadhToday);
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState<Shift | null>(null);
-  const [siteScope, setSiteScope] = useState<"all" | "selected">("all");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -192,30 +191,16 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
   }, [data.users, search]);
 
   const shiftById = useMemo(() => new Map(data.shifts.map((shift) => [shift.id, shift])), [data.shifts]);
-  const factorySiteById = useMemo(() => new Map(data.factorySites.map((site) => [site.id, site])), [data.factorySites]);
 
   const openShiftEditor = (shift: Shift | null) => {
     setError("");
     if (shift) {
       setEditingId(shift.id);
       setDraft({ ...shift, break_mode: shift.break_mode ?? "paid_within_limit", overtime_enabled: shift.overtime_enabled ?? true });
-      setSiteScope(shift.allowed_site_ids?.length ? "selected" : "all");
     } else {
       setEditingId(null);
       setDraft({ ...emptyShift, id: `shift-${Date.now()}` });
-      setSiteScope("all");
     }
-  };
-
-  const toggleDraftSite = (siteId: string) => {
-    setDraft(current => {
-      if (!current) return current;
-      const existing = current.allowed_site_ids ?? [];
-      const next = existing.includes(siteId)
-        ? existing.filter(id => id !== siteId)
-        : [...existing, siteId];
-      return { ...current, allowed_site_ids: next };
-    });
   };
 
   const saveShift = async (event: FormEvent) => {
@@ -225,17 +210,13 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
       setError(translate("وقت بداية الوردية ونهايتها لا يمكن أن يتساويا."));
       return;
     }
-    if (siteScope === "selected" && !(draft.allowed_site_ids?.length)) {
-      setError(tx("اختر موقعًا واحدًا على الأقل من مواقع المصنع أو اختر جميع مواقع المصنع.", "Select at least one factory site or choose all approved factory sites."));
-      return;
-    }
     setBusy("shift"); setError(""); setNotice("");
     try {
       const { assigned_users: _assignedUsers, created_at: _createdAt, updated_at: _updatedAt, next_day_checkin_time: _legacyBoundary, ...editable } = draft;
       const payload = {
         ...editable,
         name_en: draft.name_en || null,
-        allowed_site_ids: siteScope === "selected" ? (draft.allowed_site_ids ?? []) : null,
+        allowed_site_ids: null,
         cutoff_time: draft.cutoff_time || null,
         expected_checkout_time: draft.expected_checkout_time || null,
         break_mode: draft.break_mode ?? "paid_within_limit",
@@ -311,13 +292,7 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
     finally { setBusy(""); }
   };
 
-  const shiftSitesSummary = (shift: Shift) => {
-    if (shift.allowed_site_ids?.length) {
-      const names = shift.allowed_site_ids.map(id => factorySiteById.get(id)?.name || id);
-      return names.join(" · ");
-    }
-    return tx("جميع مواقع المصنع المعتمدة", "All approved factory sites");
-  };
+  const shiftSitesSummary = () => tx("مواقع المصنع المعتمدة (من إعدادات المصنع)", "Approved factory sites (from Factory Settings)");
 
   const breakModeLabel = (mode?: BreakMode) => {
     if (mode === "unpaid_deducted") return tx("استراحة غير مدفوعة (تُخصم فعليًا)", "Unpaid break (actual deducted)");
@@ -342,7 +317,7 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
           cells: [
             `${shift.id}\n${shift.is_active ? tx("نشطة", "Active") : tx("متوقفة", "Inactive")}\n${tx("المكلفون", "Assigned")}: ${shift.assigned_users}`,
             `${shift.start_time}–${shift.end_time}\n${tx("إغلاق الدورة", "Cutoff")}: ${shift.cutoff_time || "—"}\n${tx("الانصراف المتوقع", "Expected out")}: ${shift.expected_checkout_time || "—"}\n${tx("السماح المبكر", "Early allowance")}: ${shift.early_checkin_minutes} ${tx("د", "m")} · ${tx("المتأخر", "Late")}: ${shift.late_checkout_minutes} ${tx("د", "m")}`,
-            `${shiftSitesSummary(shift)}\n${tx("مواقع مرتبطة", "Sites")}: ${shift.allowed_site_ids?.length || tx("كل المواقع", "All sites")}`,
+            `${shiftSitesSummary()}`,
             `${breakModeLabel(shift.break_mode)}\n${tx("الاستراحة", "Break")}: ${shift.break_minutes} ${tx("د", "m")} (${shift.break_window_start || "—"}–${shift.break_window_end || "—"})\n${shift.overtime_enabled === false ? tx("الإضافي: معطل", "Overtime: off") : `${tx("الإضافي حتى", "Overtime up to")} ${shift.overtime_max_minutes ?? 240} ${tx("د", "m")} · ${shift.overtime_multiplier ?? data.factoryPolicy?.overtimeMultiplier ?? 1.5}×`}`,
           ],
         })),
@@ -408,7 +383,7 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
         </div>
         <div className="hr-shift-time"><b>{shift.start_time}</b><i /><b>{shift.end_time}</b></div>
         <div className="hr-shift-meta">
-          <span><MapPin size={13} />{shiftSitesSummary(shift)}</span>
+          <span><MapPin size={13} />{shiftSitesSummary()}</span>
           {shift.cutoff_time && <span>{tx(`إغلاق الدورة: ${shift.cutoff_time}`, `Cutoff: ${shift.cutoff_time}`)}</span>}
           <span>{breakModeLabel(shift.break_mode)}</span>
           <span>{shift.overtime_enabled === false
@@ -526,35 +501,15 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
             </select>
           </label>
 
-          <label style={{ gridColumn: "1 / -1" }}>
-            <span>{tx("مواقع المصنع المسموح بها (تُعرَّف في إدارة المصنع)", "Allowed factory sites (managed in Factory Administration)")}</span>
-            <select value={siteScope} onChange={(event) => {
-              const mode = event.target.value as "all" | "selected";
-              setSiteScope(mode);
-              setDraft(current => current ? { ...current, allowed_site_ids: mode === "all" ? null : (current.allowed_site_ids ?? []) } : current);
-            }}>
-              <option value="all">{tx("جميع مواقع المصنع المعتمدة", "All approved factory sites")}</option>
-              <option value="selected">{tx("تحديد مواقع معينة من مواقع المصنع", "Select specific factory sites")}</option>
-            </select>
-          </label>
-
-          {siteScope === "selected" && <div className="hr-site-picker" style={{ gridColumn: "1 / -1" }}>
-            {data.factorySites.length === 0 ? (
-              <p className="muted-text">{tx("لا توجد مواقع مصنع معرّفة بعد. أضف المواقع من إدارة المصنع أولًا.", "No factory sites configured yet. Add sites in Factory Administration first.")}</p>
-            ) : (
-              <div style={{ display: "grid", gap: 8, width: "100%" }}>
-                {data.factorySites.map(site => {
-                  const checked = (draft.allowed_site_ids ?? []).includes(site.id);
-                  return <label key={site.id} style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-                    <input type="checkbox" checked={checked} onChange={() => toggleDraftSite(site.id)} />
-                    <MapPin size={14} aria-hidden="true" />
-                    <strong>{site.name}</strong>
-                    <small className="muted-text">({site.radiusMeters} {tx("م", "m")})</small>
-                  </label>;
-                })}
-              </div>
-            )}
-          </div>}
+          <div className="hr-site-picker" style={{ gridColumn: "1 / -1" }}>
+            <p className="muted-text" style={{ margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+              <MapPin size={15} aria-hidden="true" />
+              <span>{tx(
+                "مواقع الحضور تُحدد مركزيًا من إدارة المصنع (إعدادات المصنع) وتنطبق على جميع الورديات.",
+                "Attendance locations are managed centrally in Factory Settings and apply to all shifts.",
+              )}</span>
+            </p>
+          </div>
         </div>
         <footer>
           <button className="hr-primary" disabled={busy === "shift"}>{busy === "shift" ? translate("جارٍ الحفظ…") : translate("حفظ الوردية")}</button>

@@ -1,16 +1,31 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Building2, Check, RotateCw } from "lucide-react";
-import FactoryAttendanceSettings from "./FactoryAttendanceSettings";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Building2, CalendarDays, Check, MapPin, RotateCw, SlidersHorizontal } from "lucide-react";
+import FactoryAttendanceSettings, { type FactoryAttendanceSummary, type WeeklyRestDay } from "./FactoryAttendanceSettings";
 import OfficialHolidaysSettings from "./OfficialHolidaysSettings";
 import { api, can, list, type Row } from "../../lib/app-api";
 import { useTranslation } from "react-i18next";
 import { settingsMessage as message, renderSettingsMessage, settingsRequestError, type SettingsMessage } from "./settings-messages";
+
+type SettingsTab = "identity" | "locations" | "holidays" | "policies";
+
+const REST_DAY_LABELS: Record<WeeklyRestDay, { ar: string; en: string }> = {
+  sunday: { ar: "الأحد", en: "Sunday" },
+  monday: { ar: "الاثنين", en: "Monday" },
+  tuesday: { ar: "الثلاثاء", en: "Tuesday" },
+  wednesday: { ar: "الأربعاء", en: "Wednesday" },
+  thursday: { ar: "الخميس", en: "Thursday" },
+  friday: { ar: "الجمعة", en: "Friday" },
+  saturday: { ar: "السبت", en: "Saturday" },
+};
 
 export default function SettingsAdmin({ user, refreshToken = 0 }: { user?: Row; refreshToken?: number }) {
   const { i18n } = useTranslation();
   const isEn = i18n.language.startsWith("en");
   const label = (ar: string, en: string) => isEn ? en : ar;
   const canManageSettings = !user || can(user, ["manage_settings", "admin"]);
+  const [activeTab, setActiveTab] = useState<SettingsTab>("locations");
+  const [attendanceSummary, setAttendanceSummary] = useState<FactoryAttendanceSummary | null>(null);
+  const [identityDirty, setIdentityDirty] = useState(false);
   const [profile, setProfile] = useState<Row>({
     name: "",
     name_ar: "",
@@ -70,6 +85,7 @@ export default function SettingsAdmin({ user, refreshToken = 0 }: { user?: Row; 
         setLogoDataUrl(String(byKey.company_logo_data_url?.setting_value ?? ""));
         setLogoFileName(String(byKey.company_logo_file_name?.setting_value ?? ""));
         edited.current = false;
+        setIdentityDirty(false);
         initialized.current = true;
       }
     } catch (cause) {
@@ -120,9 +136,14 @@ export default function SettingsAdmin({ user, refreshToken = 0 }: { user?: Row; 
   const markEdited = () => {
     editVersion.current++;
     edited.current = true;
+    setIdentityDirty(true);
     setSaved("");
     setError("");
   };
+
+  const handleSummaryChange = useCallback((summary: FactoryAttendanceSummary) => {
+    setAttendanceSummary(summary);
+  }, []);
 
   const saveCompanyAndOperations = async (event: FormEvent) => {
     event.preventDefault();
@@ -155,6 +176,7 @@ export default function SettingsAdmin({ user, refreshToken = 0 }: { user?: Row; 
       if (versionAtSave === editVersion.current) {
         setSaved(label("تم حفظ هوية المصنع", "Factory identity saved"));
         edited.current = false;
+        setIdentityDirty(false);
       }
       window.dispatchEvent(new Event("branding:updated"));
     } catch (e) {
@@ -195,68 +217,161 @@ export default function SettingsAdmin({ user, refreshToken = 0 }: { user?: Row; 
     );
   }
 
+  const restDayLabel = attendanceSummary
+    ? (isEn ? REST_DAY_LABELS[attendanceSummary.weeklyRestDay].en : REST_DAY_LABELS[attendanceSummary.weeklyRestDay].ar)
+    : "—";
+
+  const tabs: { id: SettingsTab; label: string; icon: typeof Building2; dirty?: boolean }[] = [
+    { id: "locations", label: label("مواقع الحضور والنطاق", "Locations & Geofence"), icon: MapPin, dirty: attendanceSummary?.dirty },
+    { id: "holidays", label: label("عطلة الأسبوع والعطل الرسمية", "Weekly Rest & Holidays"), icon: CalendarDays, dirty: attendanceSummary?.dirty },
+    { id: "policies", label: label("سياسات الدوام والغياب والإضافي", "Attendance, Absence & Overtime"), icon: SlidersHorizontal, dirty: attendanceSummary?.dirty },
+    { id: "identity", label: label("هوية المصنع والتواصل", "Factory Identity"), icon: Building2, dirty: identityDirty },
+  ];
+
+  const attendanceSection = activeTab === "locations"
+    ? "locations"
+    : activeTab === "holidays"
+      ? "weekly-rest"
+      : activeTab === "policies"
+        ? "policies"
+        : "hidden";
+
   return (
-    <div className="settings-layout">
-      <div aria-live="polite">
-        {error && <div className="error" role="alert">{renderSettingsMessage(error, isEn)}</div>}
-        {saved && <div className="success"><Check size={16} />{label("تم حفظ هوية المصنع", "Factory identity saved")}</div>}
-      </div>
-      <section className="panel settings-section">
-        <div className="panel-head">
+    <div className="settings-layout settings-hub">
+      <header className="settings-hub-header">
+        <div className="settings-hub-top">
           <div>
-            <div className="eyebrow">{label("هوية المصنع", "Factory identity")}</div>
-            <h3>{label("بيانات المصنع والتواصل", "Factory details & contact")}</h3>
+            <div className="eyebrow">{label("الإدارة المركزية", "Central Administration")}</div>
+            <h2>{label("إعدادات المصنع الشاملة", "Factory Settings")}</h2>
+            <p>{label(
+              "تحكم مركزي في مواقع الحضور المعتمدة، العطلة الأسبوعية، العطل الرسمية خلال العام، سياسات الدوام والغياب والإضافي، وهوية المصنع.",
+              "Central control for approved attendance sites, weekly rest day, annual official holidays, attendance/absence/overtime policies, and factory identity.",
+            )}</p>
           </div>
-          <Building2 size={21} color="var(--orange)" />
+          {attendanceSummary && (
+            <div className="settings-hub-metrics" aria-label={label("ملخص الإعدادات الحالية", "Current settings summary")}>
+              <div className="settings-hub-metric">
+                <MapPin size={15} color="var(--orange)" aria-hidden="true" />
+                <span>{label("المواقع المعتمدة:", "Approved sites:")}</span>
+                <strong>{attendanceSummary.sitesCount}</strong>
+              </div>
+              <div className="settings-hub-metric">
+                <CalendarDays size={15} color="var(--orange)" aria-hidden="true" />
+                <span>{label("عطلة الأسبوع:", "Weekly rest:")}</span>
+                <strong>{restDayLabel}</strong>
+              </div>
+              <div className="settings-hub-metric">
+                <SlidersHorizontal size={15} color="var(--orange)" aria-hidden="true" />
+                <span>{label("معامل الإضافي:", "Overtime:")}</span>
+                <strong>{attendanceSummary.overtimeMultiplier}×</strong>
+              </div>
+              {(attendanceSummary.dirty || identityDirty) && (
+                <div className="settings-hub-metric is-dirty" role="status">
+                  <span>{label("توجد تعديلات غير محفوظة", "Unsaved changes")}</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
-        {loading && !initialized.current && <p role="status">{label("جارٍ تحميل بيانات الهوية…", "Loading factory identity…")}</p>}
-        {error && !initialized.current && <button type="button" className="btn" onClick={() => void load()}><RotateCw size={15} /> {label("إعادة المحاولة", "Retry")}</button>}
-        {error && initialized.current && <button type="button" className="btn" disabled={saving || loading}
-          onClick={() => formRef.current?.requestSubmit()}><RotateCw size={15} /> {label("إعادة محاولة الحفظ", "Retry save")}</button>}
-        <form ref={formRef} className="form-grid" onSubmit={saveCompanyAndOperations} aria-busy={loading || saving}>
-          <div className="field">
-            <label htmlFor="profile-name-ar">{label("اسم المصنع بالعربية", "Factory name in Arabic")}</label>
-            <input id="profile-name-ar" disabled={formDisabled} value={profile.name_ar ?? ""} onChange={(e) => { markEdited(); setProfile({ ...profile, name_ar: e.target.value }); }} />
+        <nav className="settings-hub-tabs" role="tablist" aria-label={label("أقسام إعدادات المصنع", "Factory settings sections")}>
+          {tabs.map((item) => {
+            const Icon = item.icon;
+            const selected = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                id={`factory-settings-tab-${item.id}`}
+                aria-selected={selected}
+                aria-controls={`factory-settings-panel-${item.id}`}
+                className={`settings-hub-tab${selected ? " is-active" : ""}`}
+                onClick={() => setActiveTab(item.id)}
+              >
+                <Icon size={16} aria-hidden="true" />
+                <span>{item.label}</span>
+                {item.dirty && <span className="settings-hub-tab-dot" aria-label={label("تعديلات غير محفوظة", "Unsaved changes")} />}
+              </button>
+            );
+          })}
+        </nav>
+      </header>
+
+      <div id="factory-settings-panel-identity" role="tabpanel" aria-labelledby="factory-settings-tab-identity" hidden={activeTab !== "identity"}>
+        <div aria-live="polite">
+          {error && <div className="error" role="alert">{renderSettingsMessage(error, isEn)}</div>}
+          {saved && <div className="success"><Check size={16} />{label("تم حفظ هوية المصنع", "Factory identity saved")}</div>}
+        </div>
+        <section className="panel settings-section">
+          <div className="panel-head">
+            <div>
+              <div className="eyebrow">{label("هوية المصنع", "Factory identity")}</div>
+              <h3>{label("بيانات المصنع والتواصل", "Factory details & contact")}</h3>
+            </div>
+            <Building2 size={21} color="var(--orange)" />
           </div>
-          <div className="field">
-            <label htmlFor="profile-name">{label("اسم المصنع بالإنجليزية", "Factory name in English")}</label>
-            <input id="profile-name" required disabled={formDisabled} value={profile.name ?? ""} onChange={(e) => { markEdited(); setProfile({ ...profile, name: e.target.value }); }} />
-          </div>
-          <div className="field">
-            <label htmlFor="profile-tax">{label("الرقم الضريبي", "Tax number")}</label>
-            <input id="profile-tax" disabled={formDisabled} value={profile.tax_number ?? ""} onChange={(e) => { markEdited(); setProfile({ ...profile, tax_number: e.target.value }); }} />
-          </div>
-          <div className="field">
-            <label htmlFor="profile-phone">{label("الهاتف", "Phone")}</label>
-            <input id="profile-phone" type="tel" disabled={formDisabled} value={profile.phone ?? ""} onChange={(e) => { markEdited(); setProfile({ ...profile, phone: e.target.value }); }} />
-          </div>
-          <div className="field">
-            <label htmlFor="profile-email">{label("البريد الإلكتروني", "Email")}</label>
-            <input id="profile-email" type="email" disabled={formDisabled} value={profile.email ?? ""} onChange={(e) => { markEdited(); setProfile({ ...profile, email: e.target.value }); }} />
-          </div>
-          <div className="field wide">
-            <label htmlFor="profile-address">{label("العنوان", "Address")}</label>
-            <textarea id="profile-address" disabled={formDisabled} value={profile.address ?? ""} onChange={(e) => { markEdited(); setProfile({ ...profile, address: e.target.value }); }} />
-          </div>
-          <div className="field wide">
-            <label htmlFor="profile-logo-file">{label("شعار المصنع", "Factory logo")}</label>
-            <input id="profile-logo-file" disabled={formDisabled} type="file" accept="image/*" onChange={onLogoFileChange} />
-            {logoFileName && <small className="cell-sub">{label("الملف الحالي:", "Current file:")} {logoFileName}</small>}
-            {logoDataUrl && <img src={logoDataUrl} alt={label("شعار المصنع", "Factory logo")} style={{ marginTop: 8, maxHeight: 72, borderRadius: 8, border: "1px solid var(--line)" }} />}
-          </div>
-          <div className="field">
-            <label htmlFor="default-language">{label("لغة المصنع الافتراضية", "Default factory language")}</label>
-            <select id="default-language" disabled={formDisabled} value={profile.default_language ?? "ar"} onChange={(e) => { markEdited(); setProfile({ ...profile, default_language: e.target.value }); }}>
-              {languageOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
-          </div>
-          <div className="wide">
-            <button className="btn btn-primary" disabled={formDisabled}>{saving ? label("جارٍ الحفظ…", "Saving…") : label("حفظ الهوية", "Save identity")}</button>
-          </div>
-        </form>
-      </section>
-      <FactoryAttendanceSettings refreshToken={refreshToken} />
-      <OfficialHolidaysSettings refreshToken={refreshToken} />
+          {loading && !initialized.current && <p role="status">{label("جارٍ تحميل بيانات الهوية…", "Loading factory identity…")}</p>}
+          {error && !initialized.current && <button type="button" className="btn" onClick={() => void load()}><RotateCw size={15} /> {label("إعادة المحاولة", "Retry")}</button>}
+          {error && initialized.current && <button type="button" className="btn" disabled={saving || loading}
+            onClick={() => formRef.current?.requestSubmit()}><RotateCw size={15} /> {label("إعادة محاولة الحفظ", "Retry save")}</button>}
+          <form ref={formRef} className="form-grid" onSubmit={saveCompanyAndOperations} aria-busy={loading || saving}>
+            <div className="field">
+              <label htmlFor="profile-name-ar">{label("اسم المصنع بالعربية", "Factory name in Arabic")}</label>
+              <input id="profile-name-ar" disabled={formDisabled} value={profile.name_ar ?? ""} onChange={(e) => { markEdited(); setProfile({ ...profile, name_ar: e.target.value }); }} />
+            </div>
+            <div className="field">
+              <label htmlFor="profile-name">{label("اسم المصنع بالإنجليزية", "Factory name in English")}</label>
+              <input id="profile-name" required disabled={formDisabled} value={profile.name ?? ""} onChange={(e) => { markEdited(); setProfile({ ...profile, name: e.target.value }); }} />
+            </div>
+            <div className="field">
+              <label htmlFor="profile-tax">{label("الرقم الضريبي", "Tax number")}</label>
+              <input id="profile-tax" disabled={formDisabled} value={profile.tax_number ?? ""} onChange={(e) => { markEdited(); setProfile({ ...profile, tax_number: e.target.value }); }} />
+            </div>
+            <div className="field">
+              <label htmlFor="profile-phone">{label("الهاتف", "Phone")}</label>
+              <input id="profile-phone" type="tel" disabled={formDisabled} value={profile.phone ?? ""} onChange={(e) => { markEdited(); setProfile({ ...profile, phone: e.target.value }); }} />
+            </div>
+            <div className="field">
+              <label htmlFor="profile-email">{label("البريد الإلكتروني", "Email")}</label>
+              <input id="profile-email" type="email" disabled={formDisabled} value={profile.email ?? ""} onChange={(e) => { markEdited(); setProfile({ ...profile, email: e.target.value }); }} />
+            </div>
+            <div className="field wide">
+              <label htmlFor="profile-address">{label("العنوان", "Address")}</label>
+              <textarea id="profile-address" disabled={formDisabled} value={profile.address ?? ""} onChange={(e) => { markEdited(); setProfile({ ...profile, address: e.target.value }); }} />
+            </div>
+            <div className="field wide">
+              <label htmlFor="profile-logo-file">{label("شعار المصنع", "Factory logo")}</label>
+              <input id="profile-logo-file" disabled={formDisabled} type="file" accept="image/*" onChange={onLogoFileChange} />
+              {logoFileName && <small className="cell-sub">{label("الملف الحالي:", "Current file:")} {logoFileName}</small>}
+              {logoDataUrl && <img src={logoDataUrl} alt={label("شعار المصنع", "Factory logo")} style={{ marginTop: 8, maxHeight: 72, borderRadius: 8, border: "1px solid var(--line)" }} />}
+            </div>
+            <div className="field">
+              <label htmlFor="default-language">{label("لغة المصنع الافتراضية", "Default factory language")}</label>
+              <select id="default-language" disabled={formDisabled} value={profile.default_language ?? "ar"} onChange={(e) => { markEdited(); setProfile({ ...profile, default_language: e.target.value }); }}>
+                {languageOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            </div>
+            <div className="wide">
+              <button className="btn btn-primary" disabled={formDisabled}>{saving ? label("جارٍ الحفظ…", "Saving…") : label("حفظ الهوية", "Save identity")}</button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <div
+        className="settings-panel-stack"
+        id={`factory-settings-panel-${activeTab}`}
+        role="tabpanel"
+        aria-labelledby={`factory-settings-tab-${activeTab}`}
+        hidden={activeTab === "identity"}
+      >
+        <FactoryAttendanceSettings
+          refreshToken={refreshToken}
+          activeSection={attendanceSection}
+          onSummaryChange={handleSummaryChange}
+        />
+        {activeTab === "holidays" && <OfficialHolidaysSettings refreshToken={refreshToken} />}
+      </div>
     </div>
   );
 }

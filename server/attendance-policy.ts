@@ -212,59 +212,12 @@ export async function readShiftAttendanceLocation(reader: Pick<typeof db, "selec
 }
 
 export async function resolveShiftAllowedSites(
-  reader: Pick<typeof db, "select">,
-  shiftId: string,
-  policy: Awaited<ReturnType<typeof readAttendancePolicy>>,
+  _reader: Pick<typeof db, "select">,
+  _shiftId: string,
+  _policy: Awaited<ReturnType<typeof readAttendancePolicy>>,
 ): Promise<AttendanceSiteSnapshot[] | undefined> {
-  const [shift] = await reader.select({
-    id: shift_definitions.id,
-    nameAr: shift_definitions.name_ar,
-    allowedSiteIds: shift_definitions.allowed_site_ids,
-    geofenceEnabled: shift_definitions.geofence_enabled,
-    latitude: shift_definitions.geofence_center_lat,
-    longitude: shift_definitions.geofence_center_lng,
-    radiusMeters: shift_definitions.geofence_radius_meters,
-  }).from(shift_definitions).where(eq(shift_definitions.id, shiftId)).limit(1);
-
-  if (!shift) return undefined;
-  const factorySites = effectiveFactorySites(policy);
-
-  if (policy.shiftOverridePriority !== "factory_only" && Array.isArray(shift.allowedSiteIds) && shift.allowedSiteIds.length > 0) {
-    const allowedSet = new Set(shift.allowedSiteIds);
-    const matched = factorySites.filter((site) => allowedSet.has(site.id));
-    if (!matched.length) {
-      throw Object.assign(
-        new Error("المواقع المعتمدة المرتبطة بهذه الوردية لم تعد موجودة في إعدادات المصنع"),
-        { status: 409, code: "INVALID_GEOFENCE" },
-      );
-    }
-    return matched;
-  }
-
-  // Legacy shift-specific coordinate override (preserved for backwards compatibility only).
-  if (
-    policy.shiftOverridePriority !== "factory_only" &&
-    shift.geofenceEnabled &&
-    shift.latitude !== null &&
-    shift.longitude !== null
-  ) {
-    const location = shiftLocationInput.safeParse({
-      latitude: Number(shift.latitude),
-      longitude: Number(shift.longitude),
-      radiusMeters: shift.radiusMeters,
-    });
-    if (!location.success) {
-      throw Object.assign(new Error("حدد موقعًا صالحًا لهذه الوردية من الموارد البشرية"), {
-        status: 409, code: "INVALID_GEOFENCE",
-      });
-    }
-    return [{
-      id: `shift:${shift.id}`,
-      name: shift.nameAr || shift.id,
-      ...location.data,
-    }];
-  }
-
+  // Attendance locations are managed centrally in Factory Settings and apply
+  // uniformly to all shifts. Existing open sessions retain their frozen snapshot.
   return undefined;
 }
 

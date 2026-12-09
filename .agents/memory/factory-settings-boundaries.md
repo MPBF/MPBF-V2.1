@@ -1,32 +1,23 @@
 ---
 name: Factory settings boundaries
-description: Safety decisions for site removal and legacy factory policy options.
+description: Safety decisions for central factory locations and legacy factory policy options.
 ---
 
-Reject removal of a factory site that a shift still explicitly allows; require
-an intentional HR reassignment rather than automatically deleting references.
+Attendance locations are managed exclusively in Factory Settings (Administration) and apply uniformly to all shifts and daily sessions; shifts never define or override allowed sites.
 
-**Why:** An empty allowed-sites list inherits the factory defaults. Cleaning up
-the last reference could silently expand where employees may record attendance.
+**Why:** The user explicitly requested removing per-shift location assignment and restricting location management to Factory Settings.
 
-**How to apply:** Preserve the draft on rejection. Do not turn site removal into
-permission expansion or a rewrite of historical attendance snapshots.
+**How to apply:** Ignore/clear per-shift site fields on shift writes, clear legacy `allowed_site_ids` when factory sites are removed, and keep existing open sessions on their frozen `policy_snapshot`.
 
-New sites must have independent, stable identities, never IDs derived from their
-position in an editable list.
+New sites must have independent, stable identities, never IDs derived from their position in an editable list.
 
-**Why:** Removing a linked site and adding an unrelated replacement at the same
-position could reuse the old identity and silently redirect the shift's location
-constraint even when the removal check runs inside a transaction.
+**Why:** Positional identities can collide across edits or retries.
 
-**How to apply:** Preserve a new site's identity across retries, and treat an
-omitted identity at a write boundary as new rather than a positional replacement.
+**How to apply:** Preserve a new site's identity across retries, and treat an omitted identity at a write boundary as new rather than a positional replacement.
 
 Preserve inactive legacy options without presenting them as effective controls.
 Keep factory policy saves independent of identity saves and saved payroll.
 
-**Why:** The requested simplification must not imply inactive options affect
-calculations or make an unrelated identity edit change attendance defaults.
+**Why:** The requested simplification must not imply inactive options affect calculations or make an unrelated identity edit change attendance defaults.
 
-**How to apply:** Trace actual consumers before exposing a setting. Compatibility
-storage is not evidence that a setting affects current behavior.
+**How to apply:** Trace actual consumers before exposing a setting. Compatibility storage is not evidence that a setting affects current behavior.

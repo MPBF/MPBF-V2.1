@@ -84,12 +84,6 @@ const validateGeofence = (value: {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ["expected_checkout_time"], message: "يجب أن يكون وقت الانصراف المتوقع بعد البداية وقبل وقت إغلاق الدورة" });
     }
   }
-  if ((value.geofence_center_lat == null) !== (value.geofence_center_lng == null)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["geofence_center_lng"], message: "يجب تحديد إحداثيي مركز النطاق الجغرافي معًا" });
-  }
-  if (value.geofence_enabled && (value.geofence_center_lat == null || value.geofence_center_lng == null)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["geofence_center_lat"], message: "حدد مركز النطاق الجغرافي للوردية" });
-  }
 };
 const shiftInput = shiftFields.superRefine(validateGeofence);
 const shiftUpdateInput = shiftFields.omit({ id: true }).superRefine(validateGeofence);
@@ -950,33 +944,22 @@ router.post("/violations", handle(async (req, res) => {
   res.status(201).json(created);
 }));
 
-async function validateAllowedSiteIds(siteIds: string[] | null | undefined, reader: Pick<typeof db, "select"> = db) {
-  if (!siteIds || siteIds.length === 0) return null;
-  const unique = Array.from(new Set(siteIds));
-  const factorySites = effectiveFactorySites(await readAttendancePolicy(reader));
-  const validIds = new Set(factorySites.map((site) => site.id));
-  const unknown = unique.filter((siteId) => !validIds.has(siteId));
-  if (unknown.length > 0) {
-    throw Object.assign(new Error("أحد مواقع المصنع المختارة غير موجود في إعدادات المصنع"), { status: 400 });
-  }
-  return unique;
-}
-
 router.post("/shifts", handle(async (req, res) => {
   const input = shiftInput.parse(req.body);
   const created = await db.transaction(async tx => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${ATTENDANCE_SETTINGS_LOCK})`);
-    const allowedSiteIds = await validateAllowedSiteIds(input.allowed_site_ids, tx);
     const [row] = await tx.insert(shift_definitions).values({
       ...input,
       name_en: input.name_en || null,
-      allowed_site_ids: allowedSiteIds,
+      allowed_site_ids: null,
       cutoff_time: input.cutoff_time || null,
       expected_checkout_time: input.expected_checkout_time || null,
       overtime_max_minutes: input.overtime_max_minutes ?? null,
       overtime_multiplier: input.overtime_multiplier == null ? null : input.overtime_multiplier.toFixed(2),
-      geofence_center_lat: input.geofence_center_lat == null ? null : String(input.geofence_center_lat),
-      geofence_center_lng: input.geofence_center_lng == null ? null : String(input.geofence_center_lng),
+      geofence_enabled: false,
+      geofence_center_lat: null,
+      geofence_center_lng: null,
+      geofence_radius_meters: 300,
     }).returning();
     return row;
   });
@@ -989,7 +972,6 @@ router.put("/shifts/:id", handle(async (req, res) => {
   const input = shiftUpdateInput.parse(editable);
   const result = await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${ATTENDANCE_SETTINGS_LOCK})`);
-    const allowedSiteIds = await validateAllowedSiteIds(input.allowed_site_ids, tx);
     const assignedUsers = await tx.select({ userId: user_shift_assignments.user_id }).from(user_shift_assignments)
       .where(and(eq(user_shift_assignments.shift_id, id), isNull(user_shift_assignments.unassigned_at)))
       .orderBy(user_shift_assignments.user_id);
@@ -1005,13 +987,15 @@ router.put("/shifts/:id", handle(async (req, res) => {
     const [updated] = await tx.update(shift_definitions).set({
       ...input,
       name_en: input.name_en || null,
-      allowed_site_ids: allowedSiteIds,
+      allowed_site_ids: null,
       cutoff_time: input.cutoff_time || null,
       expected_checkout_time: input.expected_checkout_time || null,
       overtime_max_minutes: input.overtime_max_minutes ?? null,
       overtime_multiplier: input.overtime_multiplier == null ? null : input.overtime_multiplier.toFixed(2),
-      geofence_center_lat: input.geofence_center_lat == null ? null : String(input.geofence_center_lat),
-      geofence_center_lng: input.geofence_center_lng == null ? null : String(input.geofence_center_lng),
+      geofence_enabled: false,
+      geofence_center_lat: null,
+      geofence_center_lng: null,
+      geofence_radius_meters: 300,
       updated_at: new Date(),
     }).where(eq(shift_definitions.id, id)).returning();
     return { updated };

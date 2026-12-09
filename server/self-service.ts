@@ -17,7 +17,7 @@ import { requireAuth, requirePermission } from "./auth";
 import { db } from "./db";
 import { readScheduledShift, readWeeklyRestDay, shiftAllowsAction } from "./scheduled-attendance";
 import { dailyBreakScope } from "./hr-single-break";
-import { readAttendanceEffectiveDate, readAttendancePolicy, enforceAttendanceLocation, resolveShiftAllowedSites, sessionGpsAccuracyPolicy } from "./attendance-policy";
+import { effectiveFactorySites, readAttendanceEffectiveDate, readAttendancePolicy, enforceAttendanceLocation, resolveShiftAllowedSites, sessionGpsAccuracyPolicy } from "./attendance-policy";
 import { readApprovedOfficialHolidays } from "./official-holidays";
 import { findOfficialHolidayForDay } from "../shared/official-holidays";
 import { expireAttendanceForUser, reconcileAttendanceSessions } from "./attendance-session-expiry";
@@ -315,6 +315,8 @@ router.post("/attendance", handle(async (req, res) => {
         .limit(1);
       if (existing[0]) throw httpError("توجد جلسة نشطة أو تم تسجيل حضور هذا اليوم مسبقًا", 409, "SESSION_ALREADY_EXISTS");
 
+      const frozenSites = shiftAllowedSites
+        ?? ((policy.scheduledAttendance || policy.geofenceEnabled) ? effectiveFactorySites(policy) : []);
       const [created] = await tx.insert(attendance_sessions).values({
         user_id: userId,
         shift_assignment_id: occurrence?.assignmentId ?? null,
@@ -333,13 +335,14 @@ router.post("/attendance", handle(async (req, res) => {
           ...occurrence.policy,
           gpsAccuracyThresholdMeters: policy.gpsAccuracyThresholdMeters,
           gpsAccuracyEnforced,
-          ...(shiftAllowedSites ? { allowedSites: shiftAllowedSites } : {}),
+          ...(frozenSites.length ? { allowedSites: frozenSites } : {}),
         } : {
           maxSessionMinutes: policy.maxSessionMinutes,
           basicWindowMinutes: policy.basicWindowMinutes,
           basicBreakMinutes: policy.basicBreakMinutes,
           gpsAccuracyThresholdMeters: policy.gpsAccuracyThresholdMeters,
           gpsAccuracyEnforced,
+          ...(frozenSites.length ? { allowedSites: frozenSites } : {}),
           ...(matchedHoliday ? {
             officialHoliday: true,
             officialHolidayNameAr: matchedHoliday.nameAr,

@@ -1,3 +1,185 @@
+.settings-hub {
+  display: grid;
+  gap: 18px;
+}
+
+.settings-hub-header {
+  display: grid;
+  gap: 16px;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--panel, #fff) 92%, var(--orange, #d97736) 8%),
+    var(--panel, #fff) 65%
+  );
+}
+
+.settings-hub-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.settings-hub-top h2 {
+  margin: 4px 0 6px;
+  font-size: 1.35rem;
+}
+
+.settings-hub-top p {
+  margin: 0;
+  color: var(--muted, #6e7774);
+  font-size: 0.9rem;
+  max-width: 68ch;
+  line-height: 1.55;
+}
+
+.settings-hub-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.settings-hub-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel, #fff);
+  font-size: 0.84rem;
+}
+
+.settings-hub-metric span {
+  color: var(--muted, #6e7774);
+}
+
+.settings-hub-metric strong {
+  color: var(--ink, #1d2421);
+}
+
+.settings-hub-metric.is-dirty {
+  border-color: color-mix(in srgb, var(--orange, #d97736) 55%, var(--line));
+  background: color-mix(in srgb, var(--orange, #d97736) 10%, var(--panel, #fff));
+  color: var(--orange, #9a552a);
+}
+
+.settings-hub-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.settings-hub-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel, #fff);
+  color: var(--ink, #1d2421);
+  font-weight: 700;
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.settings-hub-tab:hover {
+  border-color: color-mix(in srgb, var(--orange, #d97736) 50%, var(--line));
+}
+
+.settings-hub-tab.is-active {
+  border-color: var(--orange, #d97736);
+  background: color-mix(in srgb, var(--orange, #d97736) 12%, var(--panel, #fff));
+  color: var(--orange, #9a552a);
+}
+
+.settings-hub-tab-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--orange, #d97736);
+}
+
+.settings-panel-stack {
+  display: grid;
+  gap: 18px;
+}
+
+.settings-policy-card {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--panel, #fff) 96%, var(--orange, #d97736) 4%);
+}
+
+.settings-policy-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-policy-card-head h4 {
+  margin: 2px 0 4px;
+}
+
+.settings-policy-card-head p {
+  margin: 0;
+  color: var(--muted, #6e7774);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.settings-central-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border: 1px solid color-mix(in srgb, var(--orange, #d97736) 35%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--orange, #d97736) 8%, var(--panel, #fff));
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.settings-rules-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-rules-list li {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel, #fff);
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+
+.settings-rules-list li strong {
+  color: var(--ink, #1d2421);
+}
+
+.settings-rules-list li span {
+  color: var(--muted, #6e7774);
+}
+
 .settings-site-list {
   display: grid;
   gap: 8px;
@@ -265,6 +447,25 @@
 }
 
 @media (max-width: 640px) {
+  .settings-hub-header {
+    padding: 14px;
+  }
+
+  .settings-hub-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .settings-hub-tab {
+    justify-content: center;
+    padding: 8px 10px;
+    font-size: 0.82rem;
+  }
+
+  .settings-policy-card {
+    padding: 14px;
+  }
+
   .settings-site-row {
     align-items: flex-start;
     flex-wrap: wrap;
