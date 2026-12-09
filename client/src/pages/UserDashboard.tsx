@@ -451,7 +451,17 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
                     {!attendance?.policy?.scheduledAttendance && geofenceConfigured && geofenceEnabled && factorySites.length > 1 &&
                       <span>{formatNumber(factorySites.length)} {localized("مواقع معتمدة", "approved sites")}</span>}
                     {sessionGpsAccuracyBadge && (
-                      <span data-testid="session-gps-accuracy-limit">{sessionGpsAccuracyBadge}</span>
+                      <span data-testid="session-gps-accuracy-limit">
+                        {i18n.language === "en" || !sessionGpsAccuracyBadge.includes("GPS")
+                          ? sessionGpsAccuracyBadge
+                          : (
+                            <>
+                              {sessionGpsAccuracyBadge.slice(0, sessionGpsAccuracyBadge.indexOf("GPS"))}
+                              <bdi>GPS</bdi>
+                              {sessionGpsAccuracyBadge.slice(sessionGpsAccuracyBadge.indexOf("GPS") + 3)}
+                            </>
+                          )}
+                      </span>
                     )}
                   </div>
                   <div className="self-shift-geofence">

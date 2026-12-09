@@ -111,7 +111,7 @@
 .self-shift-label { color: var(--self-muted); font-size: 10px; font-weight: 800; letter-spacing: .45px; }
 .self-shift-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 10px; }
 .self-shift-title strong, .self-shift-copy > strong { font-size: 13px; }
-.self-shift-title span { color: var(--self-muted); font-size: 11px; direction: ltr; }
+.self-shift-title span { color: var(--self-muted); font-size: 11px; }
 .self-shift-geofence { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; }
 .self-shift-geofence small { color: var(--self-muted); font-size: 10px; }
 .self-shift-badge {
@@ -387,6 +387,7 @@
 }
 .self-alert-error { background: var(--theme-user-dashboard-self-attendance-day-status-status-absent-surface); color: var(--theme-user-dashboard-self-attendance-day-status-status-absent-text); border-color: var(--theme-user-dashboard-self-attendance-day-status-status-absent-border); }
 .self-alert-success { background: var(--theme-user-dashboard-self-attendance-day-status-status-leave-surface); color: var(--theme-user-dashboard-self-shift-badge-text); border-color: var(--theme-user-dashboard-self-attendance-day-status-status-leave-border); }
+.self-alert > svg { flex: 0 0 auto; margin-top: 2px; }
 .self-alert-copy { display: grid; gap: 1px; flex: 1; min-width: 0; }
 .self-alert-copy strong { font-size: 12px; }
 .self-alert-copy span { display: block; }
