@@ -9,7 +9,7 @@ import { PayrollAdjustmentForm } from "../components/payroll/PayrollAdjustmentFo
 import { PayrollSalaryMismatchAlert, salaryFieldLabel } from "../components/payroll/PayrollSalaryMismatchAlert";
 import { calculateMonthlySummary } from "../../../shared/payroll-summary";
 import { openPayrollPrintPreview } from "../lib/payroll-print-preview";
-import { findPayrollSalaryMismatches, type PayrollDay, type PayrollDayStatus, type PayrollEmployee, type PayrollEntry, type PayrollMonth, type PayrollPayslip, type PayrollPreview as PayrollPreviewData, type PayrollTotals } from "../../../shared/payroll";
+import { findPayrollSalaryMismatches, type PayrollDay, type PayrollDayStatus, type PayrollEmployee, type PayrollEntry, type PayrollMonth, type PayrollPayslip, type PayrollPayslipsBatch, type PayrollPreview as PayrollPreviewData, type PayrollTotals } from "../../../shared/payroll";
 import "./monthly-payroll.css";
 
 type DayRow = PayrollDay & { input: string; virtual: boolean };
@@ -67,6 +67,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const [supportOpen, setSupportOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
+  const [zipProgress, setZipProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [reopenReason, setReopenReason] = useState("");
@@ -100,7 +101,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
 
   const languageHeaders = () => ({ "Content-Type": "application/json", "Accept-Language": language || "en" });
   const fetchPayroll = useCallback(async (targetMonth: string, id: number) => {
-    setLoading(true); setBusy(""); setError(""); setNotice(""); setData(null);
+    setLoading(true); setBusy(""); setZipProgress(null); setError(""); setNotice(""); setData(null);
     try {
       const result = await hrApi<PayrollMonth>(`/payroll/${encodeURIComponent(targetMonth)}`, { headers: { "Content-Type": "application/json", "Accept-Language": i18n.language || "en" } });
       if (requestId.current !== id || currentMonth.current !== targetMonth) return;
@@ -208,7 +209,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   };
   const changeMonth = (next: string) => {
     if (!next || next === month) return;
-    if (busy === "commit" || busy === "approve" || busy === "reopen") return;
+    if (busy === "commit" || busy === "approve" || busy === "reopen" || busy === "payslips-zip") return;
     if (protectedDraft && !window.confirm(tx("لديك تعديلات غير محفوظة. هل تريد تجاهلها والانتقال إلى شهر آخر؟", "You have unsaved changes. Discard them and switch months?"))) return;
     requestId.current++; currentMonth.current = next;
     setDraft(null); setPreview(null); setPreviewSource(null); setSelectedId(null); setDetailsOpen(false); setError(""); setNotice(""); clearTransient(); setMonth(next);
@@ -431,6 +432,63 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       if (requestId.current === request && currentMonth.current === targetMonth) setError((cause as Error).message || tx("تعذر تجهيز قسيمة الراتب.", "Could not prepare the payslip."));
     } finally { if (requestId.current === request && currentMonth.current === targetMonth) setBusy(""); }
   };
+  const exportPayslipsZip = async () => {
+    if (busy || loading || protectedDraft || !data || data.revision < 1 || !data.entries.length) return;
+    const targetMonth = month;
+    const targetRevision = data.revision;
+    const targetCount = data.entries.length;
+    const statusText = data.status === "approved"
+      ? tx("معتمد / مقفل", "Approved / locked")
+      : tx("مسودة محفوظة / غير معتمد", "Saved draft / unapproved");
+    if (!window.confirm(tx(
+      `تنزيل جميع قسائم الشهر ${targetMonth} في ملف ZIP واحد؟\nالنطاق: المسير المحفوظ فقط (المراجعة ${number.format(targetRevision)} · ${statusText})، دون إرسال للموظفين أو تحويلات بنكية.\nالعدد: ${number.format(targetCount)} قسيمة PDF فردية.`,
+      `Download all payslips for ${targetMonth} in one ZIP archive?\nScope: saved payroll only (Revision ${number.format(targetRevision)} · ${statusText}), with no employee delivery or bank transfers.\nCount: ${number.format(targetCount)} individual PDF payslips.`,
+    ))) return;
+    const request = requestId.current;
+    const languageCode = ar ? "ar" : "en";
+    setBusy("payslips-zip");
+    setZipProgress({ done: 0, total: targetCount });
+    setError("");
+    setNotice("");
+    try {
+      const [batch, report] = await Promise.all([
+        hrApi<PayrollPayslipsBatch>(
+          `/payroll/${encodeURIComponent(targetMonth)}/payslips?revision=${encodeURIComponent(String(targetRevision))}`,
+          { headers: languageHeaders() },
+        ),
+        import("../lib/payroll-report"),
+      ]);
+      if (requestId.current !== request || currentMonth.current !== targetMonth) return;
+      if (batch.month !== targetMonth || batch.revision !== targetRevision || batch.payslips.length !== targetCount) {
+        throw new Error(tx(
+          "تغير المسير المحفوظ أو عدد الموظفين منذ التأكيد. حدّث الشهر ثم أعد المحاولة.",
+          "Saved payroll or employee count changed since confirmation. Reload the month and try again.",
+        ));
+      }
+      const result = await report.downloadPayrollPayslipsZip(batch, languageCode, {
+        isCancelled: () => requestId.current !== request || currentMonth.current !== targetMonth,
+        onProgress: (done, total) => {
+          if (requestId.current === request && currentMonth.current === targetMonth) {
+            setZipProgress({ done, total });
+          }
+        },
+      });
+      if (!result.downloaded || requestId.current !== request || currentMonth.current !== targetMonth) return;
+      setNotice(tx(
+        `تم تنزيل ${number.format(result.count)} قسيمة راتب في ملف ZIP للشهر ${targetMonth} (المراجعة ${number.format(targetRevision)}).`,
+        `Downloaded ${number.format(result.count)} payslips in a ZIP archive for ${targetMonth} (Revision ${number.format(targetRevision)}).`,
+      ));
+    } catch (cause) {
+      if (requestId.current === request && currentMonth.current === targetMonth) {
+        setError((cause as Error).message || tx("تعذر إنشاء ملف ZIP لقسائم الرواتب.", "Could not create the payslips ZIP archive."));
+      }
+    } finally {
+      if (requestId.current === request && currentMonth.current === targetMonth) {
+        setBusy("");
+        setZipProgress(null);
+      }
+    }
+  };
 
   const updateAddRow = (key: string, field: keyof Omit<PayrollAddDraft, "key">, value: string | number | null | boolean) => {
     setAddRows((current) => normalizeAddRows(
@@ -591,7 +649,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
         </div>
         <div className="mp-toolbar-actions">
           <label className="mp-field">{tx("الشهر", "Payroll month")}
-            <input aria-label={tx("شهر مسير الرواتب", "Payroll month")} className="mp-month" type="month" value={month} disabled={busy === "commit" || busy === "approve" || busy === "reopen"} onChange={(event) => changeMonth(event.target.value)} />
+            <input aria-label={tx("شهر مسير الرواتب", "Payroll month")} className="mp-month" type="month" value={month} disabled={busy === "commit" || busy === "approve" || busy === "reopen" || busy === "payslips-zip"} onChange={(event) => changeMonth(event.target.value)} />
           </label>
           <button type="button" data-testid="payroll-attendance-import" className="mp-btn mp-btn-secondary" disabled={!canManage || !!busy || loading || !!preview} onClick={() => void createPreview("attendance")}>
              <RefreshCw size={15} aria-hidden="true" />{busy === "preview" ? tx("جارٍ الحساب…", "Calculating…") : tx("حساب من الحضور", "Calculate from attendance")}
@@ -646,6 +704,13 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("print")}><Printer size={15} aria-hidden="true" />{busy === "print" ? tx("جارٍ التجهيز…", "Preparing…") : tx("طباعة المسير المحفوظ", "Print saved payroll")}</button>
            <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("direct")}><Printer size={15} aria-hidden="true" />{tx("طباعة مباشرة A4", "Direct A4 print")}</button>
           <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("pdf")}><FileDown size={15} aria-hidden="true" />{busy === "pdf" ? tx("جارٍ التجهيز…", "Preparing…") : tx("تنزيل PDF", "Download PDF")}</button>
+          <button type="button" data-testid="payroll-export-payslips-zip" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1}
+            title={tx("ينزّل قسائم جميع الموظفين في المسير المحفوظ كملفات PDF فردية داخل ملف ZIP دون إرسال أو تحويلات بنكية.", "Downloads payslips for all employees in the saved payroll as individual PDF files inside a ZIP archive, without sending or bank transfers.")}
+            onClick={() => void exportPayslipsZip()}><FileDown size={15} aria-hidden="true" />{busy === "payslips-zip"
+              ? (zipProgress
+                ? tx(`جارٍ تجهيز القسائم (${number.format(zipProgress.done)} / ${number.format(zipProgress.total)})…`, `Preparing payslips (${number.format(zipProgress.done)} / ${number.format(zipProgress.total)})…`)
+                : tx("جارٍ تجهيز ملف ZIP…", "Preparing ZIP…"))
+              : tx("تنزيل قسائم الشهر (ZIP)", "Download month payslips (ZIP)")}</button>
           <button type="button" data-testid="payroll-export-excel" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1}
             title={tx("يصدّر المراجعة المحفوظة فقط، وليس نموذج الإدخال أو المعاينة.", "Exports the saved revision only, not the input template or preview.")}
             onClick={() => void exportExcel()}><FileDown size={15} aria-hidden="true" />{busy === "excel" ? tx("جارٍ التنزيل…", "Downloading…") : tx("تصدير المسير المحفوظ Excel", "Export saved payroll Excel")}</button>

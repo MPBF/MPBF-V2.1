@@ -571,12 +571,15 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
   });
   test("report rejects an unsaved month and enforces financial permissions", async () => {
     for (const grant of ["manage_attendance", "manage_hr", "", "reopen_payroll"]) {
+      expect((await request("/payslips", "GET", undefined, grant)).status).toBe(403);
       expect((await request("/payslips/1", "GET", undefined, grant)).status).toBe(403);
     }
+    expect((await request("/payslips", "GET", undefined, "view_payroll", 0)).status).toBe(401);
     expect((await request("/report", "GET", undefined, "manage_attendance")).status).toBe(403);
     expect((await request("/report", "GET", undefined, "manage_hr")).status).toBe(403);
     for (const grant of ["view_payroll", "manage_payroll", "admin"]) {
       expect((await request("/report", "GET", undefined, grant)).status).toBe(409);
+      expect((await request("/payslips", "GET", undefined, grant)).status).toBe(409);
       expect((await request("/payslips/1", "GET", undefined, grant)).status).toBe(409);
     }
   });
@@ -643,7 +646,22 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       expect(slip.data).toMatchObject({ month, revision: 1, status: "draft", employee: { id: 1 },
         entry: { userId: 1, salary: "2400.00" }, totals: { net: "2610.00" } });
       expect(JSON.stringify(slip.data)).not.toContain("synthetic2");
+
+      const batchRes = await fetch(`${origin}/${month}/payslips?revision=1`, { headers: { "X-Permissions": grant } });
+      expect(batchRes.status).toBe(200);
+      expect(batchRes.headers.get("Cache-Control")).toBe("private, no-store");
+      const batch = await batchRes.json();
+      expect(Object.keys(batch).sort()).toEqual(["month", "revision", "status", "count", "payslips"].sort());
+      expect(batch).toMatchObject({ month, revision: 1, status: "draft", count: 1 });
+      expect(batch.payslips).toEqual([slip.data]);
+      expect(JSON.stringify(batch)).not.toContain("9000.00");
+      expect(JSON.stringify(batch)).not.toContain("synthetic2");
     }
+    expect((await request("/payslips?revision=2")).status).toBe(409);
+    for (const badRev of ["0", "-1", "1.5", "abc"]) {
+      expect((await request(`/payslips?revision=${badRev}`)).status).toBe(400);
+    }
+    expect((await fetch(`${origin}/invalid/payslips`, { headers: { "X-Permissions": "view_payroll" } })).status).toBe(400);
     expect((await request("/payslips/2")).status).toBe(404);
     expect((await request("/payslips/999")).status).toBe(404);
     for (const userId of ["0", "-1", "1.5", "abc"]) {

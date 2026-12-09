@@ -136,6 +136,11 @@ export type PayrollPayslip = Pick<PayrollMonth, "month" | "revision" | "status">
   entry: PayrollEntry;
   totals: PayrollTotals;
 };
+/** Committed employee-scoped payslips for bulk ZIP export; excludes previews, salary defaults, and review history. */
+export type PayrollPayslipsBatch = Pick<PayrollMonth, "month" | "revision" | "status"> & {
+  count: number;
+  payslips: PayrollPayslip[];
+};
 /** Summary of one approved payroll month available to the signed-in employee only. */
 export type SelfPayslipSummary = {
   month: string;

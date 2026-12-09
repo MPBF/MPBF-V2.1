@@ -6,6 +6,7 @@ const fs = require("node:fs/promises");
 const { spawn, execFileSync } = require("node:child_process");
 const WebSocket = require("ws");
 const path = require("node:path");
+const JSZip = require("jszip");
 
 (async () => {
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -67,7 +68,12 @@ const path = require("node:path");
         if(String(url).startsWith('/fonts/'))return nativeFetch(url,options);
         window.requests.push(String(url));
         if(String(url).includes('public-branding')) return {ok:true,json:async()=>branding};
-        if((String(url).endsWith('/report')||String(url).includes('/payslips/'))&&window.failReport)return {ok:false,status:403,json:async()=>({message:en?'You do not have payroll permission.':'لا تملك صلاحية مسير الرواتب.'})};
+        if((String(url).endsWith('/report')||String(url).includes('/payslips'))&&window.failReport)return {ok:false,status:403,json:async()=>({message:en?'You do not have payroll permission.':'لا تملك صلاحية مسير الرواتب.'})};
+        if(String(url).includes('/payslips?')){
+          const reqMonth=/\\/payroll\\/(\\d{4}-\\d{2})\\/payslips/.exec(String(url))?.[1]||saved.month;
+          const payslips=saved.entries.map((entry,idx)=>({month:reqMonth,revision:saved.revision,status:saved.status,employee:saved.employees[idx],entry,totals:saved.totals[entry.userId]}));
+          return {ok:true,json:async()=>({month:reqMonth,revision:saved.revision,status:saved.status,count:payslips.length,payslips})};
+        }
         if(String(url).includes('/payslips/'))return {ok:true,json:async()=>({...slip(),revision:saved.revision,entry:saved.entries[0],totals:saved.totals[1]})};
         return {ok:true,json:async()=>structuredClone(saved)};
       };
@@ -107,10 +113,12 @@ const path = require("node:path");
     });
     ws = new WebSocket(address); await new Promise(resolve => ws.once("open", resolve));
     let serial = 0, session; const pending = new Map();
+    let dialogAccept = true; const dialogMessages = [];
     ws.on("message", raw => {
       const message = JSON.parse(raw);
       if (message.method === "Page.javascriptDialogOpening") {
-        void send("Page.handleJavaScriptDialog", { accept: true }, message.sessionId);
+        dialogMessages.push(message.params?.message || "");
+        void send("Page.handleJavaScriptDialog", { accept: dialogAccept }, message.sessionId);
       }
       if (!message.id) return;
       const request = pending.get(message.id); pending.delete(message.id);
@@ -435,6 +443,69 @@ const path = require("node:path");
         finally{window.fetch=original;}
       })()`);
       assert.ok(failedFont, "font failure rejects and removes sensitive report frame");
+      // Bulk payslips ZIP: cancel confirmation -> no request, confirm -> full ZIP with searchable individual PDFs, failure -> no partial ZIP.
+      await evaluate("document.querySelector('.mp-supporting-tools').open=true;true");
+      const activeMonth = await evaluate("document.querySelector('.mp-month').value");
+      dialogAccept = false;
+      const dialogsBefore = dialogMessages.length;
+      const reqsBefore = await evaluate("window.requests.length");
+      await evaluate("document.querySelector('[data-testid=\"payroll-export-payslips-zip\"]').click();true");
+      await wait(`true`);
+      await new Promise(resolve => setTimeout(resolve, 150));
+      assert.equal(dialogMessages.length, dialogsBefore + 1, "bulk ZIP confirms scope and count before creation");
+      const confirmMsg = dialogMessages[dialogMessages.length - 1];
+      assert.ok(confirmMsg.includes(activeMonth) && confirmMsg.includes("2") && confirmMsg.includes("4"), "confirmation shows month, count, and revision");
+      assert.equal(await evaluate("window.requests.length"), reqsBefore, "cancelling confirmation makes no server request");
+      dialogAccept = true;
+      await evaluate("window.failReport=true;document.querySelector('[data-testid=\"payroll-export-payslips-zip\"]').click();true");
+      await wait("!!document.querySelector('[role=alert]')");
+      assert.ok(await evaluate("document.querySelector('[role=alert]').textContent.includes(" + JSON.stringify(language === "en" ? "payroll permission" : "صلاحية مسير الرواتب") + ")"), "permission error shown for bulk ZIP");
+      await evaluate("window.failReport=false;true");
+      // Verify generation error aborts without downloading a partial ZIP.
+      const bulkFailSafe = await evaluate(`(async()=>{
+        const p=fixture(2);
+        const batch={month:p.month,revision:p.revision,status:p.status,count:2,payslips:[
+          {month:p.month,revision:p.revision,status:p.status,employee:p.employees[0],entry:p.entries[0],totals:p.totals[1]},
+          {month:p.month,revision:p.revision,status:p.status,employee:{...p.employees[1],id:999},entry:p.entries[1],totals:p.totals[2]},
+        ]};
+        try{await report.downloadPayrollPayslipsZip(batch,lang);return false;}
+        catch(e){return Boolean(e&&e.message)&&document.querySelectorAll('iframe[data-hr-payroll-payslip]').length===0;}
+      })()`);
+      assert.ok(bulkFailSafe, "mismatched batch entry fails loudly without partial ZIP");
+      // Verify cancellation stops without downloading a ZIP.
+      const bulkCancelled = await evaluate(`(async()=>{
+        const p=fixture(2);
+        const batch={month:p.month,revision:p.revision,status:p.status,count:2,payslips:[
+          {month:p.month,revision:p.revision,status:p.status,employee:p.employees[0],entry:p.entries[0],totals:p.totals[1]},
+          {month:p.month,revision:p.revision,status:p.status,employee:p.employees[1],entry:p.entries[1],totals:p.totals[2]},
+        ]};
+        let calls=0;
+        const res=await report.downloadPayrollPayslipsZip(batch,lang,{isCancelled:()=>(++calls)>2});
+        return res.downloaded===false&&res.count===0&&document.querySelectorAll('iframe[data-hr-payroll-payslip]').length===0;
+      })()`);
+      assert.ok(bulkCancelled, "cancelled bulk ZIP aborts cleanly without downloading");
+      // Now run actual bulk ZIP download from UI and inspect the downloaded ZIP archive.
+      await evaluate("window.saved={...fixture(2),revision:4};document.querySelector('[data-testid=\"payroll-export-payslips-zip\"]').click();true");
+      const zipPath = path.join(output, `payslips-${activeMonth}-r4-${language}.zip`);
+      for (let retry = 0; retry < 150; retry++) {
+        try { const st = await fs.stat(zipPath); if (st.size > 2000) break; } catch {}
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      await wait("![...document.querySelectorAll('[data-testid=\"payroll-export-payslips-zip\"]')][0].disabled");
+      assert.ok(await evaluate("document.querySelector('.mp-alert.success')?.textContent?.includes('2')"), "success notice reports downloaded payslip count");
+      const zip = await JSZip.loadAsync(await fs.readFile(zipPath));
+      const zipEntries = Object.keys(zip.files).sort();
+      assert.deepEqual(zipEntries, [
+        `payslip-${activeMonth}-1-r4-${language}.pdf`,
+        `payslip-${activeMonth}-2-r4-${language}.pdf`,
+      ], "ZIP contains one PDF per saved employee");
+      const slip1Path = path.join(temp, `zip-slip-1-${language}.pdf`);
+      const slip2Path = path.join(temp, `zip-slip-2-${language}.pdf`);
+      await fs.writeFile(slip1Path, await zip.files[zipEntries[0]].async("nodebuffer"));
+      await fs.writeFile(slip2Path, await zip.files[zipEntries[1]].async("nodebuffer"));
+      await checkPayslipDownload(slip1Path, language, activeMonth !== "2026-11");
+      const slip2Text = execFileSync("pdftotext", ["-layout", slip2Path, "-"], { encoding: "utf8" }).replace(/[\u200e\u200f\u202a-\u202e]/g, "").normalize("NFKC");
+      assert.ok(slip2Text.includes("Employee 002") && !slip2Text.includes("Employee 001") && slip2Text.includes("2,735.27 SAR"), "second ZIP payslip is isolated to employee 2");
       if (language === "ar") {
         await rowAction(0);
         await wait("!!document.querySelector('.mp-detail input[type=number]')");
@@ -449,6 +520,7 @@ const path = require("node:path");
         await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape" });
         await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape" });
         assert.ok(await evaluate("(()=>{const buttons=[...document.querySelectorAll('.mp-supporting-tools button')].filter(b=>/طباعة المسير|PDF/.test(b.textContent));return buttons.length===2&&buttons.every(b=>b.disabled)})()"), "unsaved edit disables both exports");
+        assert.equal(await evaluate("document.querySelector('[data-testid=\"payroll-export-payslips-zip\"]').disabled"), true, "unsaved edit disables bulk payslips ZIP");
       }
       for (let retry = 0; retry < 100; retry++) {
         const files = (await fs.readdir(output)).filter(name => /^(payroll|مسير-الرواتب)-/.test(name) && name.endsWith(".pdf"));

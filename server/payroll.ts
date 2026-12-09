@@ -83,6 +83,36 @@ router.get("/:month/report", route(async (req, res) => {
   }
   res.json(current);
 }));
+// Same financial grants as the month report; returns only committed employee-scoped payslip payloads.
+router.get("/:month/payslips", route(async (req, res) => {
+  const expectedRevision = req.query.revision == null ? null
+    : z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.number().int().positive().max(2147483647)).parse(req.query.revision);
+  const current = await readPayrollMonth(req.params.month);
+  const english = req.get("Accept-Language")?.startsWith("en");
+  if (current.revision < 1 || current.entries.length === 0) {
+    return res.status(409).json({ message: english
+      ? "Save a payroll with employees before downloading payslips."
+      : "احفظ مسيرًا يحتوي على موظفين قبل تنزيل قسائم الرواتب." });
+  }
+  if (expectedRevision !== null && current.revision !== expectedRevision) {
+    payrollError("Payroll changed. Reload the month.", 409);
+  }
+  const employeesById = new Map(current.employees.map(item => [item.id, item]));
+  const payslips = current.entries.map(entry => {
+    const totals = current.totals[String(entry.userId)];
+    if (!totals) payrollError("Payroll is incomplete.", 409);
+    const employee = employeesById.get(entry.userId) ??
+      { id: entry.userId, nameAr: null, nameEn: null, username: null };
+    return { month: current.month, revision: current.revision, status: current.status, employee, entry, totals };
+  });
+  res.json({
+    month: current.month,
+    revision: current.revision,
+    status: current.status,
+    count: payslips.length,
+    payslips,
+  });
+}));
 // Same financial grants as the month report; employee self-service payslips live under /api/self/payslips.
 router.get("/:month/payslips/:userId", route(async (req, res) => {
   const userId = z.coerce.number().int().positive().parse(req.params.userId);

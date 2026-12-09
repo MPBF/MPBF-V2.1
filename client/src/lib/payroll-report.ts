@@ -1,4 +1,4 @@
-import type { PayrollMonth, PayrollPayslip } from "../../../shared/payroll";
+import type { PayrollMonth, PayrollPayslip, PayrollPayslipsBatch } from "../../../shared/payroll";
 import { loadReportBranding, type ReportBranding } from "./report-branding";
 import { payrollReportCss } from "./payroll-report.css";
 import { payrollPayslipCss } from "./payroll-payslip.css";
@@ -474,21 +474,148 @@ export async function printPayrollPayslip(slip: PayrollPayslip, language: Langua
   } catch (cause) { prepared.dispose(); throw cause; }
 }
 
-export async function downloadPayrollPayslipPdf(slip: PayrollPayslip, language: Language) {
-  const branding = await loadReportBranding(language);
+type PayslipPdfDeps = {
+  jsPDF: typeof import("jspdf").jsPDF;
+  fonts: Awaited<ReturnType<typeof import("./payroll-pdf").loadPayrollPdfFonts>>;
+  paintPayrollPdfPage: typeof import("./payroll-pdf").paintPayrollPdfPage;
+};
+
+const payslipPdfFilename = (slip: PayrollPayslip, language: Language) =>
+  `payslip-${slip.month}-${slip.employee.id}-r${slip.revision}-${language}.pdf`;
+
+async function renderPayslipPdf(
+  slip: PayrollPayslip,
+  branding: ReportBranding,
+  language: Language,
+  deps: PayslipPdfDeps,
+) {
   const prepared = await preparePayrollPayslip(slip, branding, language);
   try {
-    const [{ jsPDF }, { loadPayrollPdfFonts, paintPayrollPdfPage }] = await Promise.all([
-      import("jspdf"), import("./payroll-pdf"),
-    ]);
-    const fonts = await loadPayrollPdfFonts();
-    const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4", compress: true });
-    fonts.forEach(({ name, data }, index) => {
+    const pdf = new deps.jsPDF({ orientation: "portrait", unit: "pt", format: "a4", compress: true });
+    deps.fonts.forEach(({ name, data }, index) => {
       pdf.addFileToVFS(name, data);
       pdf.addFont(name, "Payroll", index ? "bold" : "normal");
     });
     pdf.setProperties({ title: `Payslip — ${slip.month} — ${slip.employee.id} — r${slip.revision}`, author: branding.companyNameEn });
-    paintPayrollPdfPage(pdf, prepared.page);
-    pdf.save(`payslip-${slip.month}-${slip.employee.id}-r${slip.revision}-${language}.pdf`);
+    deps.paintPayrollPdfPage(pdf, prepared.page);
+    return pdf;
   } finally { prepared.dispose(); }
+}
+
+export async function downloadPayrollPayslipPdf(slip: PayrollPayslip, language: Language) {
+  const branding = await loadReportBranding(language);
+  const [{ jsPDF }, { loadPayrollPdfFonts, paintPayrollPdfPage }] = await Promise.all([
+    import("jspdf"), import("./payroll-pdf"),
+  ]);
+  const fonts = await loadPayrollPdfFonts();
+  const pdf = await renderPayslipPdf(slip, branding, language, { jsPDF, fonts, paintPayrollPdfPage });
+  pdf.save(payslipPdfFilename(slip, language));
+}
+
+export type BulkPayslipsZipOptions = {
+  isCancelled?: () => boolean;
+  onProgress?: (completed: number, total: number) => void;
+};
+
+export type BulkPayslipsZipResult =
+  | { downloaded: true; count: number; filename: string }
+  | { downloaded: false; count: 0 };
+
+function validatePayslipsBatch(batch: PayrollPayslipsBatch, language: Language) {
+  if (!batch || !Number.isInteger(batch.revision) || batch.revision < 1 ||
+      !/^\d{4}-(0[1-9]|1[0-2])$/.test(batch.month) ||
+      !Array.isArray(batch.payslips) || batch.payslips.length === 0) {
+    throw new Error(label(language,
+      "يلزم مسير محفوظ يحتوي على قسائم صالحة قبل إنشاء ملف ZIP.",
+      "A saved payroll with valid payslips is required before creating a ZIP archive."));
+  }
+  if (batch.count !== batch.payslips.length) {
+    throw new Error(label(language,
+      "عدد القسائم المستلمة لا يطابق العدد المتوقع في المسير المحفوظ.",
+      "The received payslip count does not match the saved payroll count."));
+  }
+  const seenIds = new Set<number>();
+  for (const slip of batch.payslips) {
+    if (!slip || slip.month !== batch.month || slip.revision !== batch.revision ||
+        slip.status !== batch.status || !Number.isInteger(slip.entry?.userId) ||
+        slip.entry.userId !== slip.employee?.id || !slip.totals) {
+      throw new Error(label(language,
+        "تحتوي حزمة القسائم على بيانات غير متطابقة مع المسير المحفوظ. أُوقف الإنشاء لتجنب ملف ناقص.",
+        "The payslip batch contains data that does not match the saved payroll. Generation stopped to avoid an incomplete archive."));
+    }
+    if (seenIds.has(slip.employee.id)) {
+      throw new Error(label(language,
+        `يوجد تكرار للموظف رقم ${slip.employee.id} في حزمة القسائم. أُوقف الإنشاء لتجنب ملف ناقص.`,
+        `Duplicate employee ID ${slip.employee.id} found in the payslip batch. Generation stopped to avoid an incomplete archive.`));
+    }
+    seenIds.add(slip.employee.id);
+  }
+}
+
+export async function downloadPayrollPayslipsZip(
+  batch: PayrollPayslipsBatch,
+  language: Language,
+  options?: BulkPayslipsZipOptions,
+): Promise<BulkPayslipsZipResult> {
+  validatePayslipsBatch(batch, language);
+  const cancelled = () => Boolean(options?.isCancelled?.());
+  if (cancelled()) return { downloaded: false, count: 0 };
+
+  const branding = await loadReportBranding(language);
+  if (!branding?.companyNameAr?.trim() || !branding?.companyNameEn?.trim() || !branding?.logoSrc?.trim()) {
+    throw new Error(label(language, "يلزم شعار المصنع واسماه بالعربية والإنجليزية.", "The factory logo and both factory names are required."));
+  }
+  if (cancelled()) return { downloaded: false, count: 0 };
+
+  const [{ jsPDF }, { loadPayrollPdfFonts, paintPayrollPdfPage }, { default: JSZip }] = await Promise.all([
+    import("jspdf"), import("./payroll-pdf"), import("jszip"),
+  ]);
+  const fonts = await loadPayrollPdfFonts();
+  if (cancelled()) return { downloaded: false, count: 0 };
+
+  const zip = new JSZip();
+  const total = batch.payslips.length;
+  let completed = 0;
+  options?.onProgress?.(0, total);
+
+  for (const slip of batch.payslips) {
+    if (cancelled()) return { downloaded: false, count: 0 };
+    try {
+      const pdf = await renderPayslipPdf(slip, branding, language, { jsPDF, fonts, paintPayrollPdfPage });
+      if (cancelled()) return { downloaded: false, count: 0 };
+      const bytes = new Uint8Array(pdf.output("arraybuffer"));
+      if (bytes.byteLength === 0) {
+        throw new Error(label(language, "ملف PDF الناتج فارغ.", "The generated PDF file is empty."));
+      }
+      zip.file(payslipPdfFilename(slip, language), bytes);
+      completed += 1;
+      options?.onProgress?.(completed, total);
+    } catch (cause) {
+      if (cancelled()) return { downloaded: false, count: 0 };
+      const reason = cause instanceof Error && cause.message ? cause.message
+        : label(language, "خطأ غير متوقع.", "Unexpected error.");
+      throw new Error(label(language,
+        `تعذر إنشاء قسيمة الموظف رقم ${slip.employee.id}: ${reason} لم يُنزّل ملف ZIP ناقص.`,
+        `Could not generate payslip for employee ID ${slip.employee.id}: ${reason} No incomplete ZIP was downloaded.`));
+    }
+  }
+
+  if (completed !== total) {
+    throw new Error(label(language,
+      "لم تكتمل جميع قسائم الشهر. لم يُنزّل ملف ZIP ناقص.",
+      "Not all monthly payslips were generated. No incomplete ZIP was downloaded."));
+  }
+  if (cancelled()) return { downloaded: false, count: 0 };
+
+  const blob = await zip.generateAsync({ type: "blob" });
+  if (cancelled()) return { downloaded: false, count: 0 };
+
+  const filename = `payslips-${batch.month}-r${batch.revision}-${language}.zip`;
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { downloaded: true, count: completed, filename };
 }
