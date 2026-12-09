@@ -1,17 +1,37 @@
 import { eq } from "drizzle-orm";
 import type { PayrollConfigIssue, PayrollEntry, PayrollRuleSnapshot } from "../shared/payroll";
+import { officialHolidaysForMonth } from "../shared/official-holidays";
 import { system_settings } from "../shared/schema";
 import { db } from "./db";
 import { readAttendancePolicy } from "./attendance-policy";
+import { readApprovedOfficialHolidays } from "./official-holidays";
 import { validRuleSnapshot } from "../shared/payroll-summary";
 
-export async function readPayrollRules(): Promise<PayrollRuleSnapshot & { configured: boolean }> {
-  const [policy, [factor]] = await Promise.all([readAttendancePolicy(),
-    db.select({ value: system_settings.setting_value }).from(system_settings).where(eq(system_settings.setting_key, "overtime_factor"))]);
+export async function readPayrollRules(month?: string): Promise<PayrollRuleSnapshot & { configured: boolean }> {
+  const [policy, [factor], approvedHolidays] = await Promise.all([
+    readAttendancePolicy(),
+    db.select({ value: system_settings.setting_value }).from(system_settings).where(eq(system_settings.setting_key, "overtime_factor")),
+    readApprovedOfficialHolidays(),
+  ]);
   const overtimeMultiplier = Number(factor?.value ?? "");
-  return { monthlyDays: 30, dailyBasicHours: policy.dailyBasicHours, overtimeMultiplier,
-    weeklyRestDay: policy.weeklyRestDay, restDayOvertimeEnabled: policy.restDayOvertimeEnabled,
-    configured: policy.configured && Number.isFinite(overtimeMultiplier) && overtimeMultiplier >= 1.5 && overtimeMultiplier <= 3 };
+  const frozenHolidays = month
+    ? officialHolidaysForMonth(month, approvedHolidays.holidays)
+    : approvedHolidays.holidays.map((item) => ({ ...item }));
+  return {
+    monthlyDays: 30,
+    dailyBasicHours: policy.dailyBasicHours,
+    overtimeMultiplier,
+    weeklyRestDay: policy.weeklyRestDay,
+    restDayOvertimeEnabled: policy.restDayOvertimeEnabled,
+    officialHolidayPolicy: {
+      holidayScope: approvedHolidays.holidayScope,
+      workedRule: approvedHolidays.workedRule,
+      approvedRevision: approvedHolidays.approvedRevision,
+      approvedAt: approvedHolidays.approvedAt,
+      holidays: frozenHolidays,
+    },
+    configured: policy.configured && Number.isFinite(overtimeMultiplier) && overtimeMultiplier >= 1.5 && overtimeMultiplier <= 3,
+  };
 }
 
 export function validPayrollRules(rules: PayrollRuleSnapshot | undefined) {

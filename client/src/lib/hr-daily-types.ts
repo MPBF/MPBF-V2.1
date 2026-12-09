@@ -1,4 +1,5 @@
 import i18n, { intlLocale } from "../i18n";
+import type { OfficialHolidayType, OvertimeSource } from "../../../shared/official-holidays";
 
 export type DailyAttendanceStatus =
   | "present"
@@ -9,6 +10,7 @@ export type DailyAttendanceStatus =
   | "leave"
   | "incomplete"
   | "excused"
+  | "official_holiday"
   | "rest_day"
   | "scheduled";
 
@@ -58,12 +60,17 @@ export type DailyAttendanceRow = {
   regularMinutes: number;
   overtimeMinutes: number;
   actualMinutes: number;
+  overtimeSource?: OvertimeSource | null;
   lateMinutes: number;
   earlyDepartureMinutes: number;
   status: DailyAttendanceStatus;
   flags: DailyAttendanceFlag[];
   isScheduledWorkday: boolean;
   isRestDay: boolean;
+  isOfficialHoliday?: boolean;
+  officialHolidayNameAr?: string | null;
+  officialHolidayNameEn?: string | null;
+  officialHolidayType?: OfficialHolidayType | null;
   correctionCount: number;
   expectedEvents: DailyExpectedEvent[];
 };
@@ -89,6 +96,7 @@ export type PeriodAttendanceSummaryRow = {
   absentDays: number;
   leaveDays: number;
   excusedDays: number;
+  officialHolidayDays?: number;
   restDays: number;
   incompleteDays: number;
   onDutyDays: number;
@@ -96,6 +104,9 @@ export type PeriodAttendanceSummaryRow = {
   workedMinutes: number;
   regularMinutes: number;
   overtimeMinutes: number;
+  regularOvertimeMinutes?: number;
+  restDayOvertimeMinutes?: number;
+  holidayOvertimeMinutes?: number;
   lateMinutes: number;
   lateCount: number;
   earlyDepartureMinutes: number;
@@ -137,6 +148,7 @@ export const STATUS_META: Record<DailyAttendanceStatus, { ar: string; en: string
   leave: { ar: "إجازة", en: "Leave", tone: "leave" },
   incomplete: { ar: "سجل ناقص يحتاج مراجعة", en: "Incomplete – needs review", tone: "incomplete" },
   excused: { ar: "مستأذن / مستثنى", en: "Excused", tone: "excused" },
+  official_holiday: { ar: "عطلة رسمية", en: "Official holiday", tone: "holiday" },
   rest_day: { ar: "يوم راحة", en: "Rest day", tone: "rest" },
   scheduled: { ar: "لم يسجل بعد", en: "Not checked in", tone: "scheduled" },
 };

@@ -18,6 +18,8 @@ import { db } from "./db";
 import { readScheduledShift, readWeeklyRestDay, shiftAllowsAction } from "./scheduled-attendance";
 import { dailyBreakScope } from "./hr-single-break";
 import { readAttendanceEffectiveDate, readAttendancePolicy, enforceAttendanceLocation, resolveShiftAllowedSites, sessionGpsAccuracyPolicy } from "./attendance-policy";
+import { readApprovedOfficialHolidays } from "./official-holidays";
+import { findOfficialHolidayForDay } from "../shared/official-holidays";
 import { expireAttendanceForUser, reconcileAttendanceSessions } from "./attendance-session-expiry";
 import { attendanceDay, attendanceDeadline } from "../shared/attendance-calculation";
 import { requestInput, reviewInput } from "./self-service-inputs";
@@ -93,7 +95,11 @@ router.use(requireAuth);
 router.get("/attendance", handle(async (req, res) => {
   const userId = req.user!.id;
   await reconcileAttendanceSessions(userId);
-  const [policy, effectiveDate] = await Promise.all([readAttendancePolicy(), readAttendanceEffectiveDate()]);
+  const [policy, effectiveDate, approvedHolidays] = await Promise.all([
+    readAttendancePolicy(),
+    readAttendanceEffectiveDate(),
+    readApprovedOfficialHolidays(),
+  ]);
   const { month, start, end } = currentRiyadhMonth();
   const serverNow = new Date();
   const shiftDateStart = month + "-01";
@@ -213,6 +219,7 @@ router.get("/attendance", handle(async (req, res) => {
     assignments: historicalAssignments,
     effectiveDate,
     weeklyRestDay: policy.scheduledAttendance ? await readWeeklyRestDay(db) : undefined,
+    officialHolidays: approvedHolidays.holidays,
     recordedDays: [
       ...events.map((event) => event.shift_date ?? riyadhCalendarDay(event.occurred_at)),
       ...sessionRows.map((row) => row.shift_date),
@@ -292,6 +299,8 @@ router.post("/attendance", handle(async (req, res) => {
       const gpsAccuracyEnforced = Boolean(occurrence || shiftAllowedSites || policy.scheduledAttendance || policy.geofenceEnabled);
       const matchedSite = enforceAttendanceLocation(policy, input, shiftAllowedSites, undefined, gpsAccuracyEnforced);
       const shiftDate = occurrence?.day ?? attendanceDay(now);
+      const approvedHolidays = await readApprovedOfficialHolidays(tx);
+      const matchedHoliday = findOfficialHolidayForDay(shiftDate, approvedHolidays.holidays);
       const existing = await tx.select({ id: attendance_sessions.id })
         .from(attendance_sessions)
         .where(and(
@@ -314,7 +323,9 @@ router.post("/attendance", handle(async (req, res) => {
         shift_end_at: occurrence?.end ?? new Date(+now + policy.basicWindowMinutes * 60_000),
         window_start_at: occurrence?.checkInStart ?? now,
         window_end_at: occurrence?.checkoutEnd ?? attendanceDeadline(now, policy),
-        expected_minutes: occurrence ? (occurrence.policy.weeklyRest ? 0 : occurrence.policy.basicWindowMinutes) : policy.basicWindowMinutes - policy.basicBreakMinutes,
+        expected_minutes: occurrence
+          ? ((occurrence.policy.weeklyRest || occurrence.policy.officialHoliday) ? 0 : occurrence.policy.basicWindowMinutes)
+          : (matchedHoliday ? 0 : policy.basicWindowMinutes - policy.basicBreakMinutes),
         check_in_at: now,
         session_status: "open",
         policy_snapshot: occurrence ? {
@@ -328,6 +339,13 @@ router.post("/attendance", handle(async (req, res) => {
           basicBreakMinutes: policy.basicBreakMinutes,
           gpsAccuracyThresholdMeters: policy.gpsAccuracyThresholdMeters,
           gpsAccuracyEnforced,
+          ...(matchedHoliday ? {
+            officialHoliday: true,
+            officialHolidayNameAr: matchedHoliday.nameAr,
+            officialHolidayNameEn: matchedHoliday.nameEn,
+            officialHolidayType: matchedHoliday.type,
+            officialHolidayWorkedRule: "all_hours_overtime" as const,
+          } : {}),
         },
       }).returning({ id: attendance_sessions.id, check_in_at: attendance_sessions.check_in_at });
       await tx.insert(attendance_events).values({

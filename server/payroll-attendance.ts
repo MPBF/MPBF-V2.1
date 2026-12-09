@@ -26,15 +26,23 @@ export function reconciledPayrollEntries(month: string, employees: DailyAttendan
         if (!row) return emptyDay(date, "rest", "Outside employment period");
         if (["present", "late", "early_departure"].includes(row.status)) {
           // Late and early departure describe one shortfall, not two extra deductions.
-          return { ...emptyDay(date, "worked", "Reconciled daily attendance"), minutes: row.actualMinutes,
+          const note = row.isOfficialHoliday
+            ? (row.officialHolidayNameAr ? `عمل في عطلة رسمية: ${row.officialHolidayNameAr}` : "Official holiday work")
+            : "Reconciled daily attendance";
+          return { ...emptyDay(date, "worked", note), minutes: row.actualMinutes,
             scheduled: row.isScheduledWorkday,
             attendanceTotals: { basicMinutes: row.regularMinutes, overtimeMinutes: row.overtimeMinutes,
               shortfallMinutes: row.isScheduledWorkday ? row.payrollShortfallMinutes ?? 0 : 0,
-              basicTargetMinutes: row.payrollTargetMinutes ?? rules.dailyBasicHours * 60 } };
+              basicTargetMinutes: row.payrollTargetMinutes ?? rules.dailyBasicHours * 60,
+              ...(row.overtimeSource ? { overtimeSource: row.overtimeSource } : {}),
+              ...(row.officialHolidayNameAr ? { holidayNameAr: row.officialHolidayNameAr } : {}),
+              ...(row.officialHolidayNameEn ? { holidayNameEn: row.officialHolidayNameEn } : {}) } };
         }
         if (row.status === "absent") return emptyDay(date, "absent", "Reconciled absence");
         if (["leave", "incomplete", "on_duty", "scheduled"].includes(row.status))
           return emptyDay(date, "pending", row.status === "leave" ? "Approved leave: choose paid or unpaid" : "Attendance requires review");
+        if (row.status === "official_holiday")
+          return emptyDay(date, "rest", row.officialHolidayNameAr ? `عطلة رسمية: ${row.officialHolidayNameAr}` : "Official holiday");
         return emptyDay(date, "rest", "Weekly rest or approved attendance exception");
       }) };
   });

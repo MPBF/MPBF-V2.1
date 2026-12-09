@@ -796,6 +796,21 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
                          disabled={!canManage || !!busy || !!preview || !entry.monthlySummary} onChange={(event) => handleMonthlyInput(entry.userId, "overtime", event.target.value)} />
                          {currentMonthly && !decimalInputValid(input.overtime, 744) && <small id={`mp-ot-error-${entry.userId}`} className="mp-field-error">{tx("أدخل قيمة من 0 إلى 744؛ الخانة الفارغة ليست صفرًا.", "Enter 0–744; blank is not zero.")}</small>}
                          {!!rowTotals?.rewardOvertimeMinutes && <small>{tx("الإجمالي", "Total")}: {number.format(rowTotals.overtimeMinutes / 60)}</small>}
+                         {rowTotals?.overtimeBySource && (rowTotals.overtimeBySource.officialHolidayMinutes > 0 || rowTotals.overtimeBySource.weeklyRestAndHolidayMinutes > 0 || rowTotals.overtimeBySource.weeklyRestMinutes > 0) && (
+                           <small className="mp-sub">
+                             {[
+                               (rowTotals.overtimeBySource.officialHolidayMinutes + rowTotals.overtimeBySource.weeklyRestAndHolidayMinutes) > 0
+                                 ? `${tx("عطلة رسمية", "Official holiday")}: ${number.format((rowTotals.overtimeBySource.officialHolidayMinutes + rowTotals.overtimeBySource.weeklyRestAndHolidayMinutes) / 60)}`
+                                 : null,
+                               rowTotals.overtimeBySource.weeklyRestMinutes > 0
+                                 ? `${tx("راحة أسبوعية", "Weekly rest")}: ${number.format(rowTotals.overtimeBySource.weeklyRestMinutes / 60)}`
+                                 : null,
+                               rowTotals.overtimeBySource.regularMinutes > 0
+                                 ? `${tx("اعتيادي", "Regular")}: ${number.format(rowTotals.overtimeBySource.regularMinutes / 60)}`
+                                 : null,
+                             ].filter(Boolean).join(" · ")}
+                           </small>
+                         )}
                          {canManage && <button className="mp-btn" type="button" disabled={!!busy || !!preview} onClick={() => openAdjustment(entry.userId, "reward_overtime")}>{tx("+ مكافأة", "+ Reward")}</button>}</td>
                       <td><input data-testid={`payroll-row-absence-${entry.userId}`} className="mp-inline-input" aria-label={`${tx("أيام غياب", "Absence days")} — ${name}`} aria-invalid={!!currentMonthly && !decimalInputValid(input.absence, 30)} aria-describedby={currentMonthly && !decimalInputValid(input.absence, 30) ? `mp-absence-error-${entry.userId}` : undefined} type="number" min="0" max="30" step="0.01" inputMode="decimal" value={absenceDays}
                          disabled={!canManage || !!busy || !!preview || !entry.monthlySummary} onChange={(event) => handleMonthlyInput(entry.userId, "absence", event.target.value)} />

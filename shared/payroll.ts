@@ -1,3 +1,5 @@
+import type { OfficialHolidayRuleSnapshot, OvertimeSource } from "./official-holidays";
+
 /** Payroll snapshots never mutate attendance. Money crosses the API as decimal text. */
 export type PayrollDayStatus = "worked" | "absent" | "paid_leave" | "unpaid_leave" | "rest" | "pending";
 export type PayrollDay = {
@@ -14,6 +16,9 @@ export type PayrollDay = {
     overtimeMinutes: number;
     shortfallMinutes: number;
     basicTargetMinutes: number;
+    overtimeSource?: OvertimeSource;
+    holidayNameAr?: string;
+    holidayNameEn?: string;
   };
 };
 export type PayrollAdjustmentType = "reward_overtime" | "deduction_absence";
@@ -34,6 +39,7 @@ export type PayrollRuleSnapshot = {
   overtimeMultiplier: number;
   restDayOvertimeEnabled?: boolean;
   weeklyRestDay?: string;
+  officialHolidayPolicy?: OfficialHolidayRuleSnapshot;
 };
 export type PayrollConfigIssue = {
   code: "missing_factory_policy" | "invalid_overtime_rule" | "invalid_daily_hours" | "missing_salary" | "pending_days";
@@ -60,6 +66,12 @@ export type PayrollEntry = {
   adjustments?: PayrollAdjustment[];
   days: PayrollDay[];
 };
+export type PayrollOvertimeBySource = {
+  regularMinutes: number;
+  weeklyRestMinutes: number;
+  officialHolidayMinutes: number;
+  weeklyRestAndHolidayMinutes: number;
+};
 export type PayrollTotals = {
   overtimeMinutes: number;
   deductionMinutes: number;
@@ -67,6 +79,7 @@ export type PayrollTotals = {
   rewardOvertimeMinutes?: number;
   baseDeductionMinutes?: number;
   manualDeductionMinutes?: number;
+  overtimeBySource?: PayrollOvertimeBySource;
   dailyBasicHours?: number;
   monthlyDays?: number;
   overtime: string;

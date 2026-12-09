@@ -8,6 +8,8 @@ import { correctionSessionOverlap } from "./hr-correction-overlap";
 import { readScheduledShift } from "./scheduled-attendance";
 import { type AttendancePolicy, attendanceDay, attendanceDeadline, calculateAttendanceSession, calculateLegacyAttendanceSession } from "../shared/attendance-calculation";
 import { readAttendanceEffectiveDate, readAttendancePolicy } from "./attendance-policy";
+import { readApprovedOfficialHolidays } from "./official-holidays";
+import { findOfficialHolidayForDay } from "../shared/official-holidays";
 
 const action = z.enum(["check_in", "break_start", "break_end", "check_out"]);
 const correctionBaseSchema = z.object({
@@ -169,12 +171,25 @@ export async function correctAttendanceInTransaction(
     const effectiveDate = await readAttendanceEffectiveDate(tx);
     const legacy = session ? !session.policy_snapshot : effectiveDate !== undefined && input.shift_date < effectiveDate;
     const configuration = !legacy && !session ? await readAttendancePolicy(tx) : undefined;
+    const approvedHolidays = !legacy && !session ? await readApprovedOfficialHolidays(tx) : undefined;
+    const matchedHoliday = approvedHolidays ? findOfficialHolidayForDay(input.shift_date, approvedHolidays.holidays) : null;
     const scheduled = configuration?.scheduledAttendance
       ? await readScheduledShift(tx, input.user_id, checkIn, input.shift_date) : undefined;
     const occurrence = scheduled?.canCheckIn ? scheduled : undefined;
-    const policy: AttendancePolicy | null = session?.policy_snapshot ?? occurrence?.policy ?? configuration ?? null;
-    const snapshot = occurrence?.policy ?? (policy && { maxSessionMinutes: policy.maxSessionMinutes,
-      basicWindowMinutes: policy.basicWindowMinutes, basicBreakMinutes: policy.basicBreakMinutes });
+    const dailySnapshot: AttendancePolicy | null = configuration ? {
+      maxSessionMinutes: configuration.maxSessionMinutes,
+      basicWindowMinutes: configuration.basicWindowMinutes,
+      basicBreakMinutes: configuration.basicBreakMinutes,
+      ...(matchedHoliday ? {
+        officialHoliday: true,
+        officialHolidayNameAr: matchedHoliday.nameAr,
+        officialHolidayNameEn: matchedHoliday.nameEn,
+        officialHolidayType: matchedHoliday.type,
+        officialHolidayWorkedRule: "all_hours_overtime" as const,
+      } : {}),
+    } : null;
+    const policy: AttendancePolicy | null = session?.policy_snapshot ?? occurrence?.policy ?? dailySnapshot ?? null;
+    const snapshot = occurrence?.policy ?? dailySnapshot;
     if (attendanceDay(checkIn) !== input.shift_date) conflict("يجب أن يطابق يوم الحضور التاريخ المحاسبي للسجل");
     const movements = timeline.map(event => ({ action: event.action, at: event.occurred_at }));
     const calculation = policy ? calculateAttendanceSession(movements, new Date(), policy)

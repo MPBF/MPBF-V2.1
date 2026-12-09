@@ -16,9 +16,109 @@ import {
   siteInput,
 } from "./attendance-policy";
 import { db } from "./db";
+import {
+  approveOfficialHolidays,
+  officialHolidaysDraftInput,
+  previewOfficialHolidays,
+  readOfficialHolidaysState,
+  saveOfficialHolidaysDraft,
+} from "./official-holidays";
 
 const router = Router();
-router.use(requireAnyPermission("manage_settings", "admin"));
+const canReadHolidays = requireAnyPermission("manage_settings", "approve_official_holidays", "admin");
+const canManageSettings = requireAnyPermission("manage_settings", "admin");
+const canApproveHolidays = requireAnyPermission("approve_official_holidays", "admin");
+
+router.get("/official-holidays", canReadHolidays, async (req, res, next) => {
+  try {
+    const state = await readOfficialHolidaysState();
+    const permissions = req.user?.permissions ?? [];
+    res.set("Cache-Control", "private, no-store");
+    res.json({
+      ...state,
+      canEditDraft: permissions.some((key) => ["manage_settings", "admin", "*"].includes(key)),
+      canApprove: permissions.some((key) => ["approve_official_holidays", "admin", "*"].includes(key)),
+    });
+  } catch (error) { next(error); }
+});
+
+router.put("/official-holidays/draft", canManageSettings, async (req, res, next) => {
+  try {
+    const parsed = officialHolidaysDraftInput.parse(req.body);
+    const saved = await saveOfficialHolidaysDraft(parsed.holidays, req.user!.id);
+    const permissions = req.user?.permissions ?? [];
+    res.set("Cache-Control", "private, no-store").json({
+      ...saved,
+      canEditDraft: true,
+      canApprove: permissions.some((key) => ["approve_official_holidays", "admin", "*"].includes(key)),
+    });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({
+        message: "راجع بيانات العطل الرسمية (يُسمح بالأعياد والعطل الوطنية الرسمية فقط بتواريخ صحيحة).",
+        message_en: "Review official holiday entries (only official Eid and national holidays with valid dates are allowed).",
+      });
+    }
+    if (error && typeof error === "object" && "code" in error && error.code === "INVALID_OFFICIAL_HOLIDAYS") {
+      const failure = error as unknown as Error & { status?: number; message_en?: string };
+      return res.status(failure.status ?? 400).json({ message: failure.message, message_en: failure.message_en });
+    }
+    next(error);
+  }
+});
+
+router.post("/official-holidays/preview", canReadHolidays, async (req, res, next) => {
+  try {
+    const hasOverride = req.body && typeof req.body === "object" && "holidays" in req.body;
+    const override = hasOverride ? officialHolidaysDraftInput.parse(req.body).holidays : undefined;
+    const preview = await previewOfficialHolidays(db, override);
+    res.set("Cache-Control", "private, no-store").json(preview);
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({
+        message: "راجع بيانات العطل الرسمية قبل المعاينة.",
+        message_en: "Review official holiday entries before previewing.",
+      });
+    }
+    if (error && typeof error === "object" && "code" in error && error.code === "INVALID_OFFICIAL_HOLIDAYS") {
+      const failure = error as unknown as Error & { status?: number; message_en?: string };
+      return res.status(failure.status ?? 400).json({ message: failure.message, message_en: failure.message_en });
+    }
+    next(error);
+  }
+});
+
+router.post("/official-holidays/approve", canApproveHolidays, async (req, res, next) => {
+  try {
+    const { draftHash } = z.object({ draftHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(req.body);
+    const saved = await approveOfficialHolidays(draftHash, req.user!.id);
+    const permissions = req.user?.permissions ?? [];
+    res.set("Cache-Control", "private, no-store").json({
+      ...saved,
+      canEditDraft: permissions.some((key) => ["manage_settings", "admin", "*"].includes(key)),
+      canApprove: true,
+    });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({
+        message: "يجب معاينة التواريخ أولًا قبل الاعتماد.",
+        message_en: "Preview the dates before approving.",
+      });
+    }
+    if (error && typeof error === "object" && "code" in error &&
+        (error.code === "HOLIDAY_PREVIEW_STALE" || error.code === "INVALID_OFFICIAL_HOLIDAYS")) {
+      const failure = error as Error & { status?: number; code: string; message_en?: string };
+      return res.status(failure.status ?? 409).json({
+        code: failure.code,
+        message: failure.message,
+        message_en: failure.message_en,
+      });
+    }
+    next(error);
+  }
+});
+
+router.use(canManageSettings);
 
 const factoryAttendanceUpdateInput = z.object({
   revision: z.string().regex(/^[a-f0-9]{64}$/).optional(),

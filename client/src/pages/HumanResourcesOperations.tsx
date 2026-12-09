@@ -33,6 +33,7 @@ import {
   type DailyAttendanceStatus,
   type PeriodAttendanceSummaryRow,
 } from "../lib/hr-daily-types";
+import { overtimeSourceLabel } from "../../../shared/official-holidays";
 import type { MonthlyReport } from "../lib/hr-monthly-report";
 
 import AttendanceWorkbook from "./AttendanceWorkbook";
@@ -141,6 +142,7 @@ const ALL_STATUS_FILTERS: DailyAttendanceStatus[] = [
   "leave",
   "incomplete",
   "excused",
+  "official_holiday",
   "rest_day",
   "scheduled",
 ];
@@ -787,6 +789,11 @@ export default function HumanResourcesOperations({
                         </td>
                         <td dir="ltr" className="hr-audit-minutes">
                           {row.overtimeMinutes > 0 ? formatHM(row.overtimeMinutes) : "—"}
+                          {row.overtimeMinutes > 0 && row.overtimeSource ? (
+                            <small className="hr-ot-source">
+                              {overtimeSourceLabel(row.overtimeSource, isEn, isEn ? row.officialHolidayNameEn : row.officialHolidayNameAr)}
+                            </small>
+                          ) : null}
                         </td>
                         <td className={row.lateMinutes > 0 ? "hr-negative" : undefined}>
                           {formatMinutesShort(row.lateMinutes)}
@@ -797,6 +804,11 @@ export default function HumanResourcesOperations({
                         <td>
                           <div className="hr-status-cell">
                             <span className={`hr-daily-badge tone-${tone}`}>{statusLabel(row.status)}</span>
+                            {row.isOfficialHoliday && (row.officialHolidayNameAr || row.officialHolidayNameEn) && (
+                              <small className="hr-status-sub">
+                                {isEn ? (row.officialHolidayNameEn || row.officialHolidayNameAr) : (row.officialHolidayNameAr || row.officialHolidayNameEn)}
+                              </small>
+                            )}
                             {row.flags.includes("on_break") && (
                               <small className="hr-status-sub">{tx("في استراحة", "On break")}</small>
                             )}

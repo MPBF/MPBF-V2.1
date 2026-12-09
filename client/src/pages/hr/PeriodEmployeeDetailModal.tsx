@@ -15,6 +15,7 @@ import {
   type DailyAttendanceRow,
   type PeriodAttendanceSummaryRow,
 } from "../../lib/hr-daily-types";
+import { overtimeSourceLabel } from "../../../../shared/official-holidays";
 
 export default function PeriodEmployeeDetailModal({
   employee,
@@ -154,11 +155,21 @@ export default function PeriodEmployeeDetailModal({
                         <td dir="ltr">{formatRiyadhClock(row.checkOutAt, row.date)}</td>
                         <td>{row.siteName || "—"}</td>
                         <td dir="ltr" className="hr-audit-minutes">{row.actualMinutes > 0 ? formatHM(row.regularMinutes) : "—"}</td>
-                        <td dir="ltr" className="hr-audit-minutes">{row.overtimeMinutes > 0 ? formatHM(row.overtimeMinutes) : "—"}</td>
+                        <td dir="ltr" className="hr-audit-minutes">
+                          {row.overtimeMinutes > 0 ? formatHM(row.overtimeMinutes) : "—"}
+                          {row.overtimeMinutes > 0 && row.overtimeSource ? (
+                            <small className="hr-ot-source">
+                              {overtimeSourceLabel(row.overtimeSource, isEn, isEn ? row.officialHolidayNameEn : row.officialHolidayNameAr)}
+                            </small>
+                          ) : null}
+                        </td>
                         <td>{formatMinutesShort(row.lateMinutes)}</td>
                         <td>{formatMinutesShort(row.earlyDepartureMinutes)}</td>
                         <td>
                           <span className={`hr-daily-badge tone-${tone}`}>{statusLabel(row.status)}</span>
+                          {row.isOfficialHoliday && (row.officialHolidayNameAr || row.officialHolidayNameEn) ? (
+                            <small className="hr-ot-source">{isEn ? (row.officialHolidayNameEn || row.officialHolidayNameAr) : (row.officialHolidayNameAr || row.officialHolidayNameEn)}</small>
+                          ) : null}
                         </td>
                         <td>
                           <button type="button" className="hr-icon-action" onClick={() => onCorrect(row)}>

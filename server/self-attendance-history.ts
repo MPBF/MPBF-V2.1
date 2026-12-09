@@ -1,6 +1,7 @@
 import { currentShiftOccurrence, parseTimeMinutes, type ShiftDefinition } from "./shift-geofence";
 import { isCalendarDate } from "./self-service-inputs";
 import { isAttendanceRestDay } from "../shared/attendance-calculation";
+import { isOfficialHolidayDay, type OfficialHolidayEntry } from "../shared/official-holidays";
 
 type Assignment = {
   assignedAt: Date;
@@ -26,6 +27,7 @@ export function monthlyAttendanceStatuses(input: {
   exceptions?: readonly string[];
   effectiveDate?: string;
   weeklyRestDay?: number;
+  officialHolidays?: readonly OfficialHolidayEntry[];
 }): { dayStatuses: AttendanceDayStatus[]; absenceAssessmentBlocked: boolean } {
   const dayStatuses: AttendanceDayStatus[] = [];
   if (!input.included) return { dayStatuses, absenceAssessmentBlocked: false };
@@ -53,7 +55,7 @@ export function monthlyAttendanceStatuses(input: {
       const occurrence = currentShiftOccurrence(shift, new Date(day + "T" + shift.startTime + ":00+03:00"));
       return occurrence?.shiftDate === day && occurrence.shiftStartAt >= assignedAt &&
         (!unassignedAt || occurrence.shiftEndAt <= unassignedAt) && input.now > occurrence.end;
-    }) : !isAttendanceRestDay(day, input.weeklyRestDay) && day < riyadhCalendarDay(input.now);
+    }) : !isAttendanceRestDay(day, input.weeklyRestDay) && !isOfficialHolidayDay(day, input.officialHolidays) && day < riyadhCalendarDay(input.now);
     if (!endedWorkday) continue;
     if (validLeaves.some(({ start, end }) => start! <= day && end! >= day)) {
       dayStatuses.push({ day, status: "leave" });
