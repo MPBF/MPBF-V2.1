@@ -1,5 +1,84 @@
 import { ATTENDANCE_LOCATION_MAX_ACCURACY } from "@shared/attendance-calculation";
 
+export type GeofenceSite = {
+  id?: string;
+  name?: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+};
+
+export type GeofenceEvaluation = {
+  inRange: boolean;
+  siteName: string | null;
+  distanceMeters: number;
+};
+
+export function geofenceDistanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2
+    + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 6_371_000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function resolvePolicyGeofenceSites(policy: {
+  sites?: ReadonlyArray<Partial<GeofenceSite>>;
+  centerLat?: number | null;
+  centerLng?: number | null;
+  radiusMeters?: number | null;
+} | null | undefined): GeofenceSite[] {
+  if (!policy) return [];
+  const validSites = (policy.sites ?? []).filter(
+    (site): site is GeofenceSite =>
+      typeof site.latitude === "number" && Number.isFinite(site.latitude)
+      && typeof site.longitude === "number" && Number.isFinite(site.longitude)
+      && typeof site.radiusMeters === "number" && Number.isFinite(site.radiusMeters) && site.radiusMeters > 0,
+  );
+  if (validSites.length) return validSites;
+  if (
+    typeof policy.centerLat === "number" && Number.isFinite(policy.centerLat)
+    && typeof policy.centerLng === "number" && Number.isFinite(policy.centerLng)
+    && typeof policy.radiusMeters === "number" && Number.isFinite(policy.radiusMeters) && policy.radiusMeters > 0
+  ) {
+    return [{ latitude: policy.centerLat, longitude: policy.centerLng, radiusMeters: policy.radiusMeters }];
+  }
+  return [];
+}
+
+export function evaluateGeofenceStatus(
+  coords: { latitude: number; longitude: number },
+  sites: ReadonlyArray<GeofenceSite>,
+): GeofenceEvaluation | null {
+  if (!sites.length || !Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude)) return null;
+  let nearestInside: { site: GeofenceSite; distance: number } | null = null;
+  let nearestOverall: { site: GeofenceSite; distance: number } | null = null;
+  for (const site of sites) {
+    const dist = geofenceDistanceMeters(coords.latitude, coords.longitude, site.latitude, site.longitude);
+    if (!nearestOverall || dist < nearestOverall.distance) {
+      nearestOverall = { site, distance: dist };
+    }
+    if (dist <= site.radiusMeters && (!nearestInside || dist < nearestInside.distance)) {
+      nearestInside = { site, distance: dist };
+    }
+  }
+  if (nearestInside) {
+    return {
+      inRange: true,
+      siteName: nearestInside.site.name ?? null,
+      distanceMeters: Math.round(nearestInside.distance),
+    };
+  }
+  if (!nearestOverall) return null;
+  return {
+    inRange: false,
+    siteName: nearestOverall.site.name ?? null,
+    distanceMeters: Math.round(nearestOverall.distance),
+  };
+}
+
 export type AttendanceGpsSession = {
   sessionStatus?: "open" | "completed" | "missing_checkout";
   gpsAccuracyEnforced?: boolean;
