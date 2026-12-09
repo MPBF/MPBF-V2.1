@@ -330,8 +330,8 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
     }}>
       {canManageHr && <>
       <button id="hr-tab-shifts" aria-controls="hr-panel-shifts" className={tab === "shifts" ? "active" : ""} role="tab" aria-selected={tab === "shifts"} onClick={() => setTab("shifts")}><Clock3 size={17} />{" "}{translate("إدارة الورديات")}</button>
-      <button id="hr-tab-audit" aria-controls="hr-panel-audit" className={tab === "audit" ? "active" : ""} role="tab" aria-selected={tab === "audit"} onClick={() => setTab("audit")}><ClipboardList size={17} />{" "}{isEn ? "Daily attendance" : "حضور اليوم"}</button>
-      <button id="hr-tab-report" aria-controls="hr-panel-report" className={tab === "report" ? "active" : ""} role="tab" aria-selected={tab === "report"} onClick={() => setTab("report")}><FileSpreadsheet size={17} />{" "}{translate("كشف الحضور")}</button>
+      <button id="hr-tab-audit" aria-controls="hr-panel-audit" className={tab === "audit" ? "active" : ""} role="tab" aria-selected={tab === "audit"} onClick={() => setTab("audit")}><ClipboardList size={17} />{" "}{isEn ? "Daily attendance" : "سجل الحضور اليومي"}</button>
+      <button id="hr-tab-report" aria-controls="hr-panel-report" className={tab === "report" ? "active" : ""} role="tab" aria-selected={tab === "report"} onClick={() => setTab("report")}><FileSpreadsheet size={17} />{" "}{isEn ? "Period summary" : "ملخص الفترة"}</button>
       <button id="hr-tab-violations" aria-controls="hr-panel-violations" className={tab === "violations" ? "active" : ""} role="tab" aria-selected={tab === "violations"} onClick={() => setTab("violations")}><ShieldAlert size={17} />{" "}{translate("مخالفات الموظفين")}</button>
       {canReviewRequests && <button id="hr-tab-requests" aria-controls="hr-panel-requests" className={tab === "requests" ? "active" : ""} role="tab" aria-selected={tab === "requests"} onClick={() => setTab("requests")}><ClipboardList size={17} />{" "}{translate("الطلبات الإدارية")}</button>}
       </>}
@@ -425,7 +425,15 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
 
     {tab === "requests" && canReviewRequests && <SelfServiceAdmin mode="requests" refreshToken={refreshToken} />}
     {tab === "payroll" && canViewPayroll && <Suspense fallback={<p role="status">{isEn ? "Loading payroll…" : "جارٍ تحميل المسير…"}</p>}><MonthlyPayroll canManage={canManagePayroll} refreshToken={refreshToken} onDirtyChange={setPayrollDirty} /></Suspense>}
-    {canManageHr && tab !== "shifts" && tab !== "requests" && tab !== "payroll" && <HumanResourcesOperations tab={tab} employees={data.users} refreshToken={refreshToken} />}
+    {canManageHr && tab !== "shifts" && tab !== "requests" && tab !== "payroll" && (
+      <HumanResourcesOperations
+        tab={tab}
+        employees={data.users}
+        shifts={data.shifts}
+        factorySites={data.factorySites}
+        refreshToken={refreshToken}
+      />
+    )}
     </div>
 
     {draft && <div className="hr-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && closeShift()}>

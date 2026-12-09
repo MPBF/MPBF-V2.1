@@ -1,16 +1,16 @@
-import { administrative_requests, attendance_day_exceptions, attendance_events, attendance_sessions, sections, shift_definitions, system_settings, user_shift_assignments, user_violations, users } from "@shared/schema";
+import { administrative_requests, attendance_correction_logs, attendance_day_exceptions, attendance_events, attendance_sessions, sections, shift_definitions, system_settings, user_shift_assignments, user_violations, users } from "@shared/schema";
 import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
 
 import { requireAnyPermission } from "./auth";
 import { db } from "./db";
-import { dayRange, monthRange, summarizeAttendance } from "./hr-report";
+import { dayRange, monthRange } from "./hr-report";
 import { correctAttendance, correctionInput, correctAttendanceBulk, bulkCorrectionInput } from "./hr-correction";
 import attendanceWorkbookRouter from "./attendance-workbook";
-import { ATTENDANCE_POLICY_KEY, attendancePolicyInput, effectiveFactorySites, readAttendanceEffectiveDate, readAttendancePolicy } from "./attendance-policy";
+import { ATTENDANCE_POLICY_KEY, attendancePolicyInput, effectiveFactorySites, readAttendanceEffectiveDate, readAttendancePolicy, WEEKLY_REST_DAYS } from "./attendance-policy";
 import { reconcileAttendanceSessions } from "./attendance-session-expiry";
-import { readWeeklyRestDay } from "./scheduled-attendance";
+import { aggregatePeriodSummary, computeDailyAttendanceRange, filterDailyAttendanceRows, summarizeDailyCounts } from "./hr-daily-attendance";
 import { parseTimeMinutes } from "./shift-geofence";
 import { isCalendarDate } from "./self-service-inputs";
 import { attendanceDay, calculateAttendanceSession, calculateLegacyAttendanceSession } from "../shared/attendance-calculation";
@@ -123,7 +123,14 @@ function textFilter(value: unknown, max = 80) {
 }
 
 function handle(fn: (req: Request, res: Response) => Promise<unknown>) {
-  return (req: Request, res: Response, next: NextFunction) => Promise.resolve(fn(req, res)).catch(next);
+  return (req: Request, res: Response, next: NextFunction) =>
+    Promise.resolve(fn(req, res)).catch((error) => {
+      if (error instanceof z.ZodError) {
+        const message = error.issues[0]?.message || "بيانات الطلب غير صالحة";
+        return res.status(400).json({ message });
+      }
+      return next(error);
+    });
 }
 
 router.use(hrAdmin);
@@ -495,6 +502,38 @@ router.post("/attendance-corrections/bulk", handle(async (req, res) => {
   res.json(await correctAttendanceBulk(bulkCorrectionInput.parse(req.body), req.user!.id));
 }));
 
+router.get("/attendance-corrections", handle(async (req, res) => {
+  const userId = positiveId(req.query.user_id, "الموظف");
+  const shiftDate = textFilter(req.query.shift_date, 10);
+  if (shiftDate) dayRange(shiftDate);
+  const limitRaw = Number(req.query.limit ?? 50);
+  const limit = Number.isFinite(limitRaw) ? Math.min(200, Math.max(1, Math.floor(limitRaw))) : 50;
+  const conditions: SQL[] = [];
+  if (userId) conditions.push(eq(attendance_correction_logs.user_id, userId));
+  if (shiftDate) conditions.push(eq(attendance_correction_logs.shift_date, shiftDate));
+  const rows = await db.select({
+    id: attendance_correction_logs.id,
+    user_id: attendance_correction_logs.user_id,
+    session_id: attendance_correction_logs.session_id,
+    shift_date: attendance_correction_logs.shift_date,
+    actor_id: attendance_correction_logs.actor_id,
+    actor_username: users.username,
+    actor_name_ar: users.display_name_ar,
+    actor_name_en: users.display_name,
+    reason: attendance_correction_logs.reason,
+    original_events: attendance_correction_logs.original_events,
+    corrected_events: attendance_correction_logs.corrected_events,
+    source: attendance_correction_logs.source,
+    created_at: attendance_correction_logs.created_at,
+  }).from(attendance_correction_logs)
+    .leftJoin(users, eq(attendance_correction_logs.actor_id, users.id))
+    .where(conditions.length ? and(...conditions) : undefined)
+    .orderBy(desc(attendance_correction_logs.created_at), desc(attendance_correction_logs.id))
+    .limit(limit);
+  res.set("Cache-Control", "private, no-store");
+  res.json(rows);
+}));
+
 router.post("/attendance-sessions/:id/checkout", handle(async (req, res) => {
   const id = positiveId(req.params.id, "الجلسة");
   const input = checkoutInput.parse(req.body);
@@ -617,74 +656,139 @@ router.post("/attendance-sessions/:id/checkout", handle(async (req, res) => {
   res.status(201).json(created.event);
 }));
 
-router.get("/attendance-summary", handle(async (req, res) => {
-  const month = textFilter(req.query.month, 7) || new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 7);
-  const from = textFilter(req.query.from, 12);
-  const to = textFilter(req.query.to, 12);
-  const range = from || to ? { start: dayRange(from).start, end: dayRange(to).end } : monthRange(month);
-  if (range.end <= range.start || +range.end - +range.start > 366 * 86_400_000)
-    return res.status(400).json({ message: "اختر فترة حضور صحيحة لا تتجاوز 366 يومًا" });
-  const userId = positiveId(req.query.user_id, "الموظف");
-  const sectionId = textFilter(req.query.section_id, 20);
-  const userConditions: SQL[] = [eq(users.status, "active"), eq(users.include_in_attendance, true), eq(users.is_system_user, false)];
+function addCalendarDays(day: string, delta: number): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + delta);
+  return date.toISOString().slice(0, 10);
+}
+
+async function loadDailyAttendanceScope(options: {
+  from: string;
+  to: string;
+  userId: number | null;
+  sectionId: string;
+  now?: Date;
+}) {
+  const { from, to, userId, sectionId } = options;
+  const now = options.now ?? new Date();
+  await reconcileAttendanceSessions();
+
+  const rangeStart = dayRange(from).start;
+  const rangeEnd = dayRange(to).end;
+  if (rangeEnd <= rangeStart || +rangeEnd - +rangeStart > 366 * 86_400_000) {
+    throw Object.assign(new Error("اختر فترة حضور صحيحة لا تتجاوز 366 يومًا"), { status: 400 });
+  }
+
+  const userConditions: SQL[] = [
+    eq(users.status, "active"),
+    eq(users.include_in_attendance, true),
+    eq(users.is_system_user, false),
+  ];
   if (userId) userConditions.push(eq(users.id, userId));
   if (sectionId) userConditions.push(eq(users.section_id, sectionId));
-  const monthStart = new Date(range.start.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const monthEnd = new Date(range.end.getTime() - 1 + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const [employeeRows, sessionRows, assignmentRows, leaves, exceptions, effectiveDate] = await Promise.all([
+
+  const sessionFrom = addCalendarDays(from, -2);
+  const sessionTo = addCalendarDays(to, 2);
+
+  const [employeeRows, shiftRows, sessionRows, assignmentRows, leaves, exceptions, correctionRows, effectiveDate, policy] = await Promise.all([
     db.select({
       id: users.id,
       username: users.username,
-      display_name: users.display_name,
-      display_name_ar: users.display_name_ar,
-      section_id: users.section_id,
-      section_name: sql<string | null>`COALESCE(${sections.name_ar}, ${sections.name})`,
+      displayName: users.display_name,
+      displayNameAr: users.display_name_ar,
+      sectionId: users.section_id,
+      sectionName: sql<string | null>`COALESCE(${sections.name_ar}, ${sections.name})`,
       serviceStart: users.service_start_date,
       createdAt: users.created_at,
-    }).from(users).leftJoin(sections, eq(users.section_id, sections.id)).where(and(...userConditions))
+    }).from(users)
+      .leftJoin(sections, eq(users.section_id, sections.id))
+      .where(and(...userConditions))
       .orderBy(users.display_name_ar, users.display_name, users.username),
+    db.select({
+      id: shift_definitions.id,
+      nameAr: shift_definitions.name_ar,
+      nameEn: shift_definitions.name_en,
+      startTime: shift_definitions.start_time,
+      endTime: shift_definitions.end_time,
+      expectedCheckoutTime: shift_definitions.expected_checkout_time,
+      cutoffTime: shift_definitions.cutoff_time,
+      earlyCheckinMinutes: shift_definitions.early_checkin_minutes,
+      lateCheckoutMinutes: shift_definitions.late_checkout_minutes,
+      breakMinutes: shift_definitions.break_minutes,
+    }).from(shift_definitions),
     db.select({
       id: attendance_sessions.id,
       userId: attendance_sessions.user_id,
+      shiftId: attendance_sessions.shift_id,
       shiftDate: attendance_sessions.shift_date,
       shiftStartAt: attendance_sessions.shift_start_at,
       shiftEndAt: attendance_sessions.shift_end_at,
+      windowEndAt: attendance_sessions.window_end_at,
       expectedMinutes: attendance_sessions.expected_minutes,
       checkInAt: attendance_sessions.check_in_at,
       checkOutAt: attendance_sessions.check_out_at,
       policy: attendance_sessions.policy_snapshot,
       sessionStatus: attendance_sessions.session_status,
-    }).from(attendance_sessions).innerJoin(users, eq(attendance_sessions.user_id, users.id)).where(and(
-      ...userConditions,
-      gte(attendance_sessions.shift_date, monthStart),
-      lte(attendance_sessions.shift_date, monthEnd),
-    )),
+    }).from(attendance_sessions)
+      .innerJoin(users, eq(attendance_sessions.user_id, users.id))
+      .where(and(
+        ...userConditions,
+        gte(attendance_sessions.shift_date, sessionFrom),
+        lte(attendance_sessions.shift_date, sessionTo),
+      )),
     db.select({
       id: user_shift_assignments.id,
       userId: user_shift_assignments.user_id,
+      shiftId: user_shift_assignments.shift_id,
+      effectiveDate: user_shift_assignments.effective_date,
       assignedAt: user_shift_assignments.assigned_at,
       unassignedAt: user_shift_assignments.unassigned_at,
-      startTime: shift_definitions.start_time,
-      endTime: shift_definitions.end_time,
-      breakMinutes: shift_definitions.break_minutes,
-      lateCheckoutMinutes: shift_definitions.late_checkout_minutes,
     }).from(user_shift_assignments)
-      .innerJoin(shift_definitions, eq(user_shift_assignments.shift_id, shift_definitions.id))
       .innerJoin(users, eq(user_shift_assignments.user_id, users.id))
-      .where(and(...userConditions, lt(user_shift_assignments.assigned_at, range.end), or(
-        isNull(user_shift_assignments.unassigned_at), gt(user_shift_assignments.unassigned_at, range.start),
-      ))),
-    db.select({ userId: administrative_requests.user_id, start: administrative_requests.leave_start_date,
-      end: administrative_requests.leave_end_date }).from(administrative_requests).where(and(
-      eq(administrative_requests.type, "leave"), eq(administrative_requests.status, "approved"),
-      or(isNull(administrative_requests.leave_start_date), isNull(administrative_requests.leave_end_date),
-        and(lte(administrative_requests.leave_start_date, monthEnd), gte(administrative_requests.leave_end_date, monthStart))),
-    )),
-    db.select().from(attendance_day_exceptions).where(and(
-      gte(attendance_day_exceptions.accounting_date, monthStart), lte(attendance_day_exceptions.accounting_date, monthEnd),
-    )),
+      .where(and(
+        ...userConditions,
+        or(
+          lte(user_shift_assignments.effective_date, to),
+          and(isNull(user_shift_assignments.effective_date), lt(user_shift_assignments.assigned_at, rangeEnd)),
+        ),
+        or(isNull(user_shift_assignments.unassigned_at), gt(user_shift_assignments.unassigned_at, rangeStart)),
+      )),
+    db.select({
+      userId: administrative_requests.user_id,
+      start: administrative_requests.leave_start_date,
+      end: administrative_requests.leave_end_date,
+    }).from(administrative_requests)
+      .where(and(
+        eq(administrative_requests.type, "leave"),
+        eq(administrative_requests.status, "approved"),
+        or(
+          isNull(administrative_requests.leave_start_date),
+          isNull(administrative_requests.leave_end_date),
+          and(lte(administrative_requests.leave_start_date, to), gte(administrative_requests.leave_end_date, from)),
+        ),
+      )),
+    db.select({
+      userId: attendance_day_exceptions.user_id,
+      accountingDate: attendance_day_exceptions.accounting_date,
+    }).from(attendance_day_exceptions)
+      .where(and(
+        gte(attendance_day_exceptions.accounting_date, from),
+        lte(attendance_day_exceptions.accounting_date, to),
+      )),
+    db.select({
+      userId: attendance_correction_logs.user_id,
+      shiftDate: attendance_correction_logs.shift_date,
+      count: sql<number>`count(*)::int`,
+    }).from(attendance_correction_logs)
+      .where(and(
+        gte(attendance_correction_logs.shift_date, from),
+        lte(attendance_correction_logs.shift_date, to),
+      ))
+      .groupBy(attendance_correction_logs.user_id, attendance_correction_logs.shift_date),
     readAttendanceEffectiveDate(),
+    readAttendancePolicy(),
   ]);
+
   const eventRows = await db.select({
     id: attendance_events.id,
     userId: attendance_events.user_id,
@@ -692,34 +796,115 @@ router.get("/attendance-summary", handle(async (req, res) => {
     sessionId: attendance_events.session_id,
     action: attendance_events.action,
     occurredAt: attendance_events.occurred_at,
-  }).from(attendance_events).innerJoin(users, eq(attendance_events.user_id, users.id)).where(and(
-    ...userConditions,
-    or(
-      and(
-        gte(attendance_events.occurred_at, new Date(range.start.getTime() - 48 * 60 * 60 * 1000)),
-        lt(attendance_events.occurred_at, new Date(range.end.getTime() + 48 * 60 * 60 * 1000)),
+    updatedAt: attendance_events.updated_at,
+    source: attendance_events.source,
+    siteId: attendance_events.site_id,
+    siteName: attendance_events.site_name,
+    siteDistanceMeters: attendance_events.site_distance_meters,
+  }).from(attendance_events)
+    .innerJoin(users, eq(attendance_events.user_id, users.id))
+    .where(and(
+      ...userConditions,
+      or(
+        and(
+          gte(attendance_events.occurred_at, new Date(rangeStart.getTime() - 48 * 60 * 60 * 1000)),
+          lt(attendance_events.occurred_at, new Date(rangeEnd.getTime() + 48 * 60 * 60 * 1000)),
+        ),
+        sessionRows.length ? inArray(attendance_events.session_id, sessionRows.map((session) => session.id)) : sql`false`,
       ),
-      sessionRows.length ? inArray(attendance_events.session_id, sessionRows.map((session) => session.id)) : sql`false`,
-    ),
-  )).orderBy(attendance_events.occurred_at, attendance_events.id);
-  const eventsByUser = new Map<number, typeof eventRows>();
-  for (const event of eventRows) {
-    const own = eventsByUser.get(event.userId) ?? [];
-    own.push(event);
-    eventsByUser.set(event.userId, own);
+    ))
+    .orderBy(attendance_events.occurred_at, attendance_events.id);
+
+  const restDayIndex = (WEEKLY_REST_DAYS as readonly string[]).indexOf(policy.weeklyRestDay);
+  const weeklyRestDay = restDayIndex < 0 ? 5 : restDayIndex;
+
+  const dailyRows = computeDailyAttendanceRange({
+    from,
+    to,
+    employees: employeeRows,
+    shifts: shiftRows,
+    assignments: assignmentRows,
+    sessions: sessionRows,
+    events: eventRows,
+    leaves,
+    exceptions,
+    correctionCounts: correctionRows,
+    now,
+    effectiveDate,
+    weeklyRestDay,
+    scheduledAttendance: Boolean(policy.scheduledAttendance),
+  });
+
+  return { employees: employeeRows, dailyRows, policy };
+}
+
+router.get("/daily-attendance", handle(async (req, res) => {
+  const today = attendanceDay(new Date());
+  const fromParam = textFilter(req.query.from, 10);
+  const toParam = textFilter(req.query.to, 10);
+  const dateParam = textFilter(req.query.date, 10) || today;
+  const from = fromParam || dateParam;
+  const to = toParam || (fromParam ? fromParam : dateParam);
+  dayRange(from);
+  dayRange(to);
+
+  const userId = positiveId(req.query.user_id, "الموظف");
+  const sectionId = textFilter(req.query.section_id, 20);
+  const shiftId = textFilter(req.query.shift_id, 80);
+  const status = textFilter(req.query.status, 32);
+  const siteId = textFilter(req.query.site_id, 80);
+  const search = textFilter(req.query.search, 120);
+
+  const { dailyRows } = await loadDailyAttendanceScope({ from, to, userId, sectionId });
+  const preStatusRows = filterDailyAttendanceRows(dailyRows, { search, shiftId, siteId });
+  const counts = summarizeDailyCounts(preStatusRows);
+  const rows = status ? filterDailyAttendanceRows(preStatusRows, { status }) : preStatusRows;
+
+  res.set("Cache-Control", "private, no-store");
+  res.json({ date: from === to ? from : null, from, to, counts, rows });
+}));
+
+router.get("/attendance-summary", handle(async (req, res) => {
+  const month = textFilter(req.query.month, 7) || attendanceDay(new Date()).slice(0, 7);
+  const fromParam = textFilter(req.query.from, 12);
+  const toParam = textFilter(req.query.to, 12);
+  let from: string;
+  let to: string;
+  if (fromParam || toParam) {
+    from = fromParam || toParam;
+    to = toParam || fromParam;
+    dayRange(from);
+    dayRange(to);
+  } else {
+    const range = monthRange(month);
+    from = attendanceDay(range.start);
+    to = attendanceDay(new Date(range.end.getTime() - 1));
   }
-  const now = new Date();
-  const weeklyRestDay = (await readAttendancePolicy()).scheduledAttendance ? await readWeeklyRestDay(db) : undefined;
-  const rows = employeeRows.map((employee) => ({
-    ...employee,
-    ...summarizeAttendance(employee.id, eventsByUser.get(employee.id) ?? [], assignmentRows, range, now, sessionRows, {
-      serviceStart: employee.serviceStart ?? (employee.createdAt ? new Date(+employee.createdAt + 10800000).toISOString().slice(0, 10) : null),
-      effectiveDate, weeklyRestDay,
-      approvedLeaves: leaves.filter(leave => leave.userId === employee.id),
-      exceptions: exceptions.filter(exception => exception.user_id === employee.id).map(exception => exception.accounting_date),
-    }),
-  }));
-  res.json({ month, rows });
+
+  const userId = positiveId(req.query.user_id, "الموظف");
+  const sectionId = textFilter(req.query.section_id, 20);
+  const shiftId = textFilter(req.query.shift_id, 80);
+  const siteId = textFilter(req.query.site_id, 80);
+  const search = textFilter(req.query.search, 120);
+
+  const { employees, dailyRows } = await loadDailyAttendanceScope({ from, to, userId, sectionId });
+  const filteredRows = filterDailyAttendanceRows(dailyRows, { search, shiftId, siteId });
+  let matchingEmployees = employees;
+  if (search) {
+    const term = search.toLowerCase();
+    matchingEmployees = matchingEmployees.filter((employee) => {
+      const haystack = `${employee.displayNameAr ?? ""} ${employee.displayName ?? ""} ${employee.username ?? ""} ${employee.sectionName ?? ""}`.toLowerCase();
+      return haystack.includes(term);
+    });
+  }
+  if (shiftId || siteId) {
+    const allowedUserIds = new Set(filteredRows.map((row) => row.userId));
+    matchingEmployees = matchingEmployees.filter((employee) => allowedUserIds.has(employee.id));
+  }
+
+  const rows = aggregatePeriodSummary(matchingEmployees, filteredRows);
+  res.set("Cache-Control", "private, no-store");
+  res.json({ month, from, to, rows });
 }));
 
 router.get("/violations", handle(async (req, res) => {

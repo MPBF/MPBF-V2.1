@@ -74,7 +74,7 @@ router.post("/preview", (req, res, next) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(18497, ${id})`);
     }
     for (const value of changed) {
-      try { await correctAttendanceInTransaction(tx, value.correction!, req.user!.id, true); }
+      try { await correctAttendanceInTransaction(tx, value.correction!, req.user!.id, true, "workbook"); }
       catch (error) {
         const cause = error as Error & { status?: number };
         if (!cause.status || cause.status >= 500) throw error;
@@ -113,7 +113,7 @@ router.post("/commit", wrap(async (req, res) => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(18497, ${id})`);
       }
       for (const correction of saved.corrections) {
-        try { await correctAttendanceInTransaction(tx, correction, req.user!.id); }
+        try { await correctAttendanceInTransaction(tx, { ...correction, reason: "استيراد تصحيحات كشف الحضور (Excel)" }, req.user!.id, false, "workbook"); }
         catch (error) {
           const cause = error as Error & { status?: number };
           if (!cause.status || cause.status >= 500) throw error;
