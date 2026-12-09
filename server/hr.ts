@@ -8,11 +8,12 @@ import { db } from "./db";
 import { dayRange, monthRange, summarizeAttendance } from "./hr-report";
 import { correctAttendance, correctionInput, correctAttendanceBulk, bulkCorrectionInput } from "./hr-correction";
 import attendanceWorkbookRouter from "./attendance-workbook";
-import { ATTENDANCE_POLICY_KEY, attendancePolicyInput, readAttendanceEffectiveDate, readAttendancePolicy } from "./attendance-policy";
+import { ATTENDANCE_POLICY_KEY, attendancePolicyInput, effectiveFactorySites, readAttendanceEffectiveDate, readAttendancePolicy } from "./attendance-policy";
 import { reconcileAttendanceSessions } from "./attendance-session-expiry";
 import { readWeeklyRestDay } from "./scheduled-attendance";
 import { parseTimeMinutes } from "./shift-geofence";
-import { calculateAttendanceSession, calculateLegacyAttendanceSession } from "../shared/attendance-calculation";
+import { isCalendarDate } from "./self-service-inputs";
+import { attendanceDay, calculateAttendanceSession, calculateLegacyAttendanceSession } from "../shared/attendance-calculation";
 
 const router = Router();
 const hrAdmin = requireAnyPermission("manage_hr", "manage_attendance", "admin");
@@ -25,30 +26,62 @@ const shiftFields = z.object({
   start_time: z.string().regex(timePattern, "وقت بداية الوردية غير صالح"),
   end_time: z.string().regex(timePattern, "وقت نهاية الوردية غير صالح"),
   next_day_checkin_time: z.string().regex(timePattern, "وقت دخول اليوم التالي غير صالح").default("06:00"),
-  early_checkin_minutes: z.number().int().min(0).max(240).default(15),
-  late_checkout_minutes: z.number().int().min(0).max(360).default(15),
-  break_minutes: z.number().int().min(0).max(240).default(30),
+  early_checkin_minutes: z.number().int().min(0).max(240).default(60),
+  late_checkout_minutes: z.number().int().min(0).max(720).default(240),
+  break_minutes: z.number().int().min(0).max(240).default(60),
   break_window_start: z.string().regex(timePattern).nullable().optional(),
   break_window_end: z.string().regex(timePattern).nullable().optional(),
-  geofence_enabled: z.boolean().default(true),
+  allowed_site_ids: z.array(z.string().trim().min(1).max(80)).max(30).nullable().optional(),
+  cutoff_time: z.string().regex(timePattern, "وقت إغلاق الدورة غير صالح").nullable().optional(),
+  expected_checkout_time: z.string().regex(timePattern, "وقت الانصراف المتوقع غير صالح").nullable().optional(),
+  break_mode: z.enum(["paid_within_limit", "unpaid_deducted", "fixed_deducted"]).default("paid_within_limit"),
+  overtime_enabled: z.boolean().default(true),
+  overtime_max_minutes: z.number().int().min(0).max(720).nullable().optional(),
+  overtime_multiplier: z.number().finite().min(1).max(3).nullable().optional(),
+  geofence_enabled: z.boolean().default(false),
   geofence_center_lat: z.number().finite().min(-90).max(90).nullable().optional(),
   geofence_center_lng: z.number().finite().min(-180).max(180).nullable().optional(),
-  geofence_radius_meters: z.number().int().min(20).max(5000).default(200),
+  geofence_radius_meters: z.number().int().min(20).max(5000).default(300),
   is_active: z.boolean().default(true),
 }).strict();
-const validateGeofence = (value: { start_time: string; end_time: string; break_window_start?: string | null; break_window_end?: string | null; geofence_enabled: boolean; geofence_center_lat?: number | null; geofence_center_lng?: number | null }, context: z.RefinementCtx) => {
+const validateGeofence = (value: {
+  start_time: string;
+  end_time: string;
+  break_window_start?: string | null;
+  break_window_end?: string | null;
+  cutoff_time?: string | null;
+  expected_checkout_time?: string | null;
+  geofence_enabled: boolean;
+  geofence_center_lat?: number | null;
+  geofence_center_lng?: number | null;
+}, context: z.RefinementCtx) => {
   if (value.start_time === value.end_time) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["end_time"], message: "يجب أن يختلف وقت نهاية الوردية عن وقت بدايتها" });
   }
   const start = parseTimeMinutes(value.start_time);
   const end = parseTimeMinutes(value.end_time);
+  const shiftDuration = start !== null && end !== null ? (end - start + 1440) % 1440 : null;
   const breakStart = parseTimeMinutes(value.break_window_start ?? "");
   const breakEnd = parseTimeMinutes(value.break_window_end ?? "");
   if ((breakStart === null) !== (breakEnd === null) ||
-      (start !== null && end !== null && breakStart !== null && breakEnd !== null &&
+      (start !== null && shiftDuration !== null && breakStart !== null && breakEnd !== null &&
         ((breakStart - start + 1440) % 1440 >= (breakEnd - start + 1440) % 1440 ||
-          (breakEnd - start + 1440) % 1440 > (end - start + 1440) % 1440))) {
+          (breakEnd - start + 1440) % 1440 > shiftDuration))) {
     context.addIssue({ code: "custom", path: ["break_window_end"], message: "يجب تحديد نافذة استراحة مرتبة داخل الوردية" });
+  }
+  const cutoff = parseTimeMinutes(value.cutoff_time ?? "");
+  const cutoffOffset = start !== null && cutoff !== null ? (cutoff - start + 1440) % 1440 : null;
+  if (cutoff !== null && start !== null && shiftDuration !== null) {
+    if (cutoffOffset === 0 || (cutoffOffset !== null && cutoffOffset < shiftDuration)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["cutoff_time"], message: "يجب أن يكون وقت إغلاق الدورة عند نهاية الوردية أو بعدها" });
+    }
+  }
+  const expectedCheckout = parseTimeMinutes(value.expected_checkout_time ?? "");
+  const expectedOffset = start !== null && expectedCheckout !== null ? (expectedCheckout - start + 1440) % 1440 : null;
+  if (expectedCheckout !== null && start !== null) {
+    if (expectedOffset === 0 || (cutoffOffset !== null && cutoffOffset > 0 && expectedOffset !== null && expectedOffset > cutoffOffset)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["expected_checkout_time"], message: "يجب أن يكون وقت الانصراف المتوقع بعد البداية وقبل وقت إغلاق الدورة" });
+    }
   }
   if ((value.geofence_center_lat == null) !== (value.geofence_center_lng == null)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["geofence_center_lng"], message: "يجب تحديد إحداثيي مركز النطاق الجغرافي معًا" });
@@ -63,6 +96,7 @@ const shiftUpdateInput = shiftFields.omit({ id: true }).superRefine(validateGeof
 const assignmentsInput = z.object({
   user_ids: z.array(z.number().int().positive()).min(1).max(500),
   shift_id: z.string().trim().min(1).max(80).nullable(),
+  effective_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ السريان غير صالح").optional(),
 }).strict();
 const attendanceAction = z.enum(["check_in", "break_start", "break_end", "check_out"]);
 const attendanceEventInput = z.object({
@@ -101,9 +135,21 @@ router.get("/attendance-policy", handle(async (_req, res) => {
 }));
 router.put("/attendance-policy", handle(async (req, res) => {
   const input = attendancePolicyInput.parse(req.body);
-  const previous = await readAttendancePolicy();
-  const value = { ...input, scheduledAttendance: previous.scheduledAttendance, sites: previous.sites,
-    geofenceEnabled: previous.scheduledAttendance || input.geofenceEnabled };
+  const { configured: _configured, ...previous } = await readAttendancePolicy();
+  const value = {
+    ...previous,
+    ...input,
+    scheduledAttendance: previous.scheduledAttendance,
+    sites: previous.sites,
+    gpsAccuracyThresholdMeters: previous.gpsAccuracyThresholdMeters,
+    weeklyRestDay: previous.weeklyRestDay,
+    dailyBasicHours: previous.dailyBasicHours,
+    overtimeMultiplier: previous.overtimeMultiplier,
+    restDayOvertimeEnabled: previous.restDayOvertimeEnabled,
+    maxDailyOvertimeHours: previous.maxDailyOvertimeHours,
+    shiftOverridePriority: previous.shiftOverridePriority,
+    geofenceEnabled: previous.scheduledAttendance || input.geofenceEnabled,
+  };
   await db.insert(system_settings).values({
     setting_key: ATTENDANCE_POLICY_KEY, setting_value: JSON.stringify(value), updated_by: req.user!.id, updated_at: new Date(),
   }).onConflictDoUpdate({ target: system_settings.setting_key, set: {
@@ -140,7 +186,7 @@ router.delete("/attendance-exceptions/:id", handle(async (req, res) => {
 }));
 
 router.get("/data", handle(async (_req, res) => {
-  const [shifts, employeeRows, history] = await Promise.all([
+  const [shifts, employeeRows, history, factoryPolicy] = await Promise.all([
     db.select().from(shift_definitions).orderBy(shift_definitions.start_time, shift_definitions.name_ar),
     db.select({
       id: users.id,
@@ -153,6 +199,7 @@ router.get("/data", handle(async (_req, res) => {
       section_name_en: sections.name,
       assignment_id: user_shift_assignments.id,
       shift_id: user_shift_assignments.shift_id,
+      effective_date: user_shift_assignments.effective_date,
       assigned_at: user_shift_assignments.assigned_at,
     }).from(users)
       .leftJoin(sections, eq(users.section_id, sections.id))
@@ -166,6 +213,7 @@ router.get("/data", handle(async (_req, res) => {
       id: user_shift_assignments.id,
       user_id: user_shift_assignments.user_id,
       shift_id: user_shift_assignments.shift_id,
+      effective_date: user_shift_assignments.effective_date,
       assigned_at: user_shift_assignments.assigned_at,
       unassigned_at: user_shift_assignments.unassigned_at,
       assigned_by: user_shift_assignments.assigned_by,
@@ -174,6 +222,7 @@ router.get("/data", handle(async (_req, res) => {
       .where(eq(users.include_in_attendance, true))
       .orderBy(desc(user_shift_assignments.assigned_at), desc(user_shift_assignments.id))
       .limit(300),
+    readAttendancePolicy(),
   ]);
   const counts = new Map<string, number>();
   employeeRows.forEach((employee) => {
@@ -184,10 +233,22 @@ router.get("/data", handle(async (_req, res) => {
       ...shift,
       geofence_center_lat: shift.geofence_center_lat == null ? null : Number(shift.geofence_center_lat),
       geofence_center_lng: shift.geofence_center_lng == null ? null : Number(shift.geofence_center_lng),
+      overtime_multiplier: shift.overtime_multiplier == null ? null : Number(shift.overtime_multiplier),
       assigned_users: counts.get(shift.id) ?? 0,
     })),
     users: employeeRows,
     history,
+    factorySites: effectiveFactorySites(factoryPolicy),
+    factoryPolicy: {
+      scheduledAttendance: factoryPolicy.scheduledAttendance ?? false,
+      gpsAccuracyThresholdMeters: factoryPolicy.gpsAccuracyThresholdMeters,
+      weeklyRestDay: factoryPolicy.weeklyRestDay,
+      dailyBasicHours: factoryPolicy.dailyBasicHours,
+      overtimeMultiplier: factoryPolicy.overtimeMultiplier,
+      restDayOvertimeEnabled: factoryPolicy.restDayOvertimeEnabled,
+      maxDailyOvertimeHours: factoryPolicy.maxDailyOvertimeHours,
+      shiftOverridePriority: factoryPolicy.shiftOverridePriority,
+    },
   });
 }));
 
@@ -229,6 +290,9 @@ router.get("/attendance-events", handle(async (req, res) => {
     check_out_at: attendance_sessions.check_out_at,
     policy_snapshot: attendance_sessions.policy_snapshot,
     session_status: attendance_sessions.session_status,
+    site_id: attendance_events.site_id,
+    site_name: attendance_events.site_name,
+    site_distance_meters: attendance_events.site_distance_meters,
     source: attendance_events.source,
     created_by: attendance_events.created_by,
     updated_by: attendance_events.updated_by,
@@ -692,11 +756,29 @@ router.post("/violations", handle(async (req, res) => {
   res.status(201).json(created);
 }));
 
+async function validateAllowedSiteIds(siteIds: string[] | null | undefined) {
+  if (!siteIds || siteIds.length === 0) return null;
+  const unique = Array.from(new Set(siteIds));
+  const factorySites = effectiveFactorySites(await readAttendancePolicy());
+  const validIds = new Set(factorySites.map((site) => site.id));
+  const unknown = unique.filter((siteId) => !validIds.has(siteId));
+  if (unknown.length > 0) {
+    throw Object.assign(new Error("أحد مواقع المصنع المختارة غير موجود في إعدادات المصنع"), { status: 400 });
+  }
+  return unique;
+}
+
 router.post("/shifts", handle(async (req, res) => {
   const input = shiftInput.parse(req.body);
+  const allowedSiteIds = await validateAllowedSiteIds(input.allowed_site_ids);
   const [created] = await db.insert(shift_definitions).values({
     ...input,
     name_en: input.name_en || null,
+    allowed_site_ids: allowedSiteIds,
+    cutoff_time: input.cutoff_time || null,
+    expected_checkout_time: input.expected_checkout_time || null,
+    overtime_max_minutes: input.overtime_max_minutes ?? null,
+    overtime_multiplier: input.overtime_multiplier == null ? null : input.overtime_multiplier.toFixed(2),
     geofence_center_lat: input.geofence_center_lat == null ? null : String(input.geofence_center_lat),
     geofence_center_lng: input.geofence_center_lng == null ? null : String(input.geofence_center_lng),
   }).returning();
@@ -707,6 +789,7 @@ router.put("/shifts/:id", handle(async (req, res) => {
   const id = String(req.params.id);
   const { id: _bodyId, assigned_users: _assignedUsers, created_at: _createdAt, updated_at: _updatedAt, ...editable } = req.body ?? {};
   const input = shiftUpdateInput.parse(editable);
+  const allowedSiteIds = await validateAllowedSiteIds(input.allowed_site_ids);
   const result = await db.transaction(async (tx) => {
     const assignedUsers = await tx.select({ userId: user_shift_assignments.user_id }).from(user_shift_assignments)
       .where(and(eq(user_shift_assignments.shift_id, id), isNull(user_shift_assignments.unassigned_at)))
@@ -723,6 +806,11 @@ router.put("/shifts/:id", handle(async (req, res) => {
     const [updated] = await tx.update(shift_definitions).set({
       ...input,
       name_en: input.name_en || null,
+      allowed_site_ids: allowedSiteIds,
+      cutoff_time: input.cutoff_time || null,
+      expected_checkout_time: input.expected_checkout_time || null,
+      overtime_max_minutes: input.overtime_max_minutes ?? null,
+      overtime_multiplier: input.overtime_multiplier == null ? null : input.overtime_multiplier.toFixed(2),
       geofence_center_lat: input.geofence_center_lat == null ? null : String(input.geofence_center_lat),
       geofence_center_lng: input.geofence_center_lng == null ? null : String(input.geofence_center_lng),
       updated_at: new Date(),
@@ -731,6 +819,17 @@ router.put("/shifts/:id", handle(async (req, res) => {
   });
   if ("conflict" in result) return res.status(409).json({ message: "لا يمكن تعديل الوردية مع وجود جلسة حضور غير مكتملة مرتبطة بها" });
   const updated = result.updated;
+  if (!updated) return res.status(404).json({ message: "الوردية غير موجودة" });
+  res.json(updated);
+}));
+
+router.patch("/shifts/:id/active", handle(async (req, res) => {
+  const id = String(req.params.id);
+  const { is_active } = z.object({ is_active: z.boolean() }).strict().parse(req.body);
+  const [updated] = await db.update(shift_definitions)
+    .set({ is_active, updated_at: new Date() })
+    .where(eq(shift_definitions.id, id))
+    .returning();
   if (!updated) return res.status(404).json({ message: "الوردية غير موجودة" });
   res.json(updated);
 }));
@@ -753,6 +852,16 @@ router.delete("/shifts/:id", handle(async (req, res) => {
 
 router.post("/assignments", handle(async (req, res) => {
   const input = assignmentsInput.parse(req.body);
+  if (input.effective_date && !isCalendarDate(input.effective_date)) {
+    return res.status(400).json({ message: "تاريخ السريان غير صالح" });
+  }
+  const now = new Date();
+  const today = attendanceDay(now);
+  const effectiveDateStr = input.effective_date ?? today;
+  const effectiveAt = !input.effective_date || input.effective_date === today
+    ? now
+    : new Date(`${input.effective_date}T00:00:00+03:00`);
+
   const userIds = Array.from(new Set(input.user_ids)).sort((a, b) => a - b);
   const validUsers = await db.select({ id: users.id }).from(users).where(and(
     inArray(users.id, userIds),
@@ -771,27 +880,37 @@ router.post("/assignments", handle(async (req, res) => {
     for (const userId of userIds) {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${18497}, ${userId})`);
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${29831}, ${userId})`);
-      const current = await tx.select({ id: user_shift_assignments.id, shift_id: user_shift_assignments.shift_id })
+      const current = await tx.select({
+        id: user_shift_assignments.id,
+        shift_id: user_shift_assignments.shift_id,
+        effective_date: user_shift_assignments.effective_date,
+        assigned_at: user_shift_assignments.assigned_at,
+      })
         .from(user_shift_assignments)
         .where(and(eq(user_shift_assignments.user_id, userId), isNull(user_shift_assignments.unassigned_at)))
         .limit(1);
-      if (current[0]?.shift_id === input.shift_id) continue;
-      const openSession = await tx.select({ id: attendance_sessions.id }).from(attendance_sessions).where(and(
-        eq(attendance_sessions.user_id, userId),
-        isNull(attendance_sessions.check_out_at),
-        gt(attendance_sessions.window_end_at, new Date()),
-      )).limit(1);
-      if (openSession[0]) {
-        throw Object.assign(new Error("لا يمكن تغيير الوردية أثناء وجود جلسة حضور غير مكتملة؛ حاول بعد إغلاق الجلسة"), { status: 409 });
+      if (current[0]?.shift_id === input.shift_id && (current[0]?.effective_date ?? today) === effectiveDateStr) continue;
+      if (effectiveAt <= now) {
+        const openSession = await tx.select({ id: attendance_sessions.id }).from(attendance_sessions).where(and(
+          eq(attendance_sessions.user_id, userId),
+          isNull(attendance_sessions.check_out_at),
+          gt(attendance_sessions.window_end_at, now),
+        )).limit(1);
+        if (openSession[0]) {
+          throw Object.assign(new Error("لا يمكن تغيير الوردية أثناء وجود جلسة حضور غير مكتملة؛ حاول بعد إغلاق الجلسة"), { status: 409 });
+        }
       }
       if (current[0]) {
-        await tx.update(user_shift_assignments).set({ unassigned_at: new Date() })
+        const closeAt = effectiveAt > current[0].assigned_at ? effectiveAt : now;
+        await tx.update(user_shift_assignments).set({ unassigned_at: closeAt })
           .where(eq(user_shift_assignments.id, current[0].id));
       }
       if (input.shift_id) {
         await tx.insert(user_shift_assignments).values({
           user_id: userId,
           shift_id: input.shift_id,
+          effective_date: effectiveDateStr,
+          assigned_at: effectiveAt,
           assigned_by: req.user!.id,
         });
       }
@@ -799,7 +918,7 @@ router.post("/assignments", handle(async (req, res) => {
     }
     return count;
   });
-  res.json({ success: true, changed });
+  res.json({ success: true, changed, effective_date: effectiveDateStr });
 }));
 
 export default router;

@@ -1,16 +1,32 @@
 /** Central session accounting. All durations are minutes, timestamps are instants. */
+export type AttendanceBreakMode = "paid_within_limit" | "unpaid_deducted" | "fixed_deducted";
+
+export type AttendanceSiteSnapshot = {
+  id?: string;
+  name?: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+};
+
 export type AttendancePolicy = {
   maxSessionMinutes: number;
   basicWindowMinutes: number;
   basicBreakMinutes: number;
   creditRule?: "eight_hours";
+  breakMode?: AttendanceBreakMode;
+  overtimeEnabled?: boolean;
+  overtimeMaxMinutes?: number;
+  overtimeMultiplier?: number;
+  cutoffAt?: string;
+  gpsAccuracyThresholdMeters?: number;
+  allowedSites?: AttendanceSiteSnapshot[];
   shiftLocation?: { latitude: number; longitude: number; radiusMeters: number };
   creditStartAt?: string;
   weeklyRest?: boolean;
   breakStartAt?: string;
   breakEndAt?: string;
   checkoutStartAt?: string;
-
 };
 
 export const ATTENDANCE_LOCATION_MAX_ACCURACY = 300;
@@ -73,12 +89,32 @@ export function sessionEntitlement(
       actualBreakMinutes > elapsedMinutes || elapsedMinutes > policy.maxSessionMinutes)
     throw new Error("Invalid attendance duration");
   if (policy.creditRule === "eight_hours") {
-    const basicTargetMinutes = friday ? 0 : 480;
-    const payableMinutes = elapsedMinutes - (friday
-      ? actualBreakMinutes : Math.max(0, actualBreakMinutes - basicBreakCreditLimit));
-    const basicMinutes = Math.min(basicTargetMinutes, payableMinutes);
-    return { basicMinutes, overtimeMinutes: payableMinutes - basicMinutes, payableMinutes,
-      basicTargetMinutes, shortfallMinutes: basicTargetMinutes - basicMinutes };
+    const basicTargetMinutes = friday ? 0 : policy.basicWindowMinutes || 480;
+    const mode = policy.breakMode ?? "paid_within_limit";
+    let breakDeduction: number;
+    if (friday || mode === "unpaid_deducted") {
+      breakDeduction = actualBreakMinutes;
+    } else if (mode === "fixed_deducted") {
+      breakDeduction = elapsedMinutes < basicTargetMinutes
+        ? actualBreakMinutes
+        : Math.max(policy.basicBreakMinutes, actualBreakMinutes);
+    } else {
+      breakDeduction = Math.max(0, actualBreakMinutes - basicBreakCreditLimit);
+    }
+    const rawPayable = Math.max(0, elapsedMinutes - breakDeduction);
+    const basicMinutes = Math.min(basicTargetMinutes, rawPayable);
+    let overtimeMinutes = Math.max(0, rawPayable - basicMinutes);
+    if (policy.overtimeEnabled === false) overtimeMinutes = 0;
+    else if (policy.overtimeMaxMinutes !== undefined && policy.overtimeMaxMinutes >= 0) {
+      overtimeMinutes = Math.min(overtimeMinutes, policy.overtimeMaxMinutes);
+    }
+    return {
+      basicMinutes,
+      overtimeMinutes,
+      payableMinutes: basicMinutes + overtimeMinutes,
+      basicTargetMinutes,
+      shortfallMinutes: Math.max(0, basicTargetMinutes - basicMinutes),
+    };
   }
   const basicTargetMinutes = friday ? 0 : policy.basicWindowMinutes - policy.basicBreakMinutes;
   const payableMinutes = Math.max(0, elapsedMinutes - (
@@ -127,7 +163,8 @@ function calculateTimeline(
   const accountingDay = validStart ? attendanceDay(new Date(start)) : "";
   const friday = policy.weeklyRest ?? (validStart && isAttendanceRestDay(accountingDay));
   const maxMinutes = legacy?.maxSessionMinutes ?? policy.maxSessionMinutes;
-  const basicTarget = legacy?.expectedMinutes ?? (friday ? 0 : policy.creditRule === "eight_hours" ? 480 : policy.basicWindowMinutes - policy.basicBreakMinutes);
+  const basicTarget = legacy?.expectedMinutes ?? (friday ? 0 : policy.creditRule === "eight_hours" ? (policy.basicWindowMinutes || 480) : policy.basicWindowMinutes - policy.basicBreakMinutes);
+  const cutoffMs = !legacy && policy.cutoffAt ? Date.parse(policy.cutoffAt) : NaN;
   const result: SessionCalculation = {
     accountingDay, friday, state: "invalid", elapsedMinutes: 0, actualBreakMinutes: 0,
     basicMinutes: null, overtimeMinutes: null, payableMinutes: null,
@@ -142,7 +179,8 @@ function calculateTimeline(
     const event = events[i], at = +new Date(event.at);
     // Stored PostgreSQL instants may differ below JavaScript's millisecond
     // resolution. Stable event IDs preserve their order without inventing time.
-    if (!Number.isFinite(at) || at < end || at > +now || at - start > maxMinutes * 60_000)
+    if (!Number.isFinite(at) || at < end || at > +now || at - start > maxMinutes * 60_000 ||
+        (Number.isFinite(cutoffMs) && at > cutoffMs))
       return result;
     if (event.action === "break_start" && state === "working" && (++breakCount === 1 || legacy)) {
       state = "break"; breakStart = at;
@@ -154,7 +192,8 @@ function calculateTimeline(
     end = at;
   }
   if (state !== "closed") {
-    result.state = administrativelyClosed || +now > start + maxMinutes * 60_000
+    result.state = administrativelyClosed || +now > start + maxMinutes * 60_000 ||
+      (Number.isFinite(cutoffMs) && +now > cutoffMs)
       ? "missing_checkout" : "open";
     return result;
   }

@@ -82,8 +82,10 @@ beforeAll(async () => {
   await pool.query(readFileSync("migrations/0033_attendance_policy_effective_date.sql", "utf8"));
   await expect(readAttendanceEffectiveDate()).resolves.toBe("2026-01-01");
   await expect(assertAttendanceReleaseReady()).rejects.toThrow("Attendance location policy is missing");
-  for (let retry = 0; retry < 2; retry++)
+  for (let retry = 0; retry < 2; retry++) {
     await pool.query(readFileSync("migrations/0034_factory_attendance_shifts.sql", "utf8"));
+    await pool.query(readFileSync("migrations/0035_unified_sites_and_shifts.sql", "utf8"));
+  }
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => {
     const id = Number(req.header("x-user"));
@@ -354,5 +356,154 @@ test("a shift site overrides factory sites and stays fixed for an open session",
     await pool.query(`DELETE FROM user_shift_assignments WHERE user_id=1 AND shift_id='factory-night';
       UPDATE shift_definitions SET geofence_enabled=false, geofence_center_lat=NULL,
         geofence_center_lng=NULL WHERE id='factory-night';`);
+  }
+});
+
+test("multi-site verification records matched site metadata, separates GPS accuracy from site radius, and respects shift site links", async () => {
+  const sites = [
+    { id: "site-main", name: "المصنع الرئيسي", latitude: 24.7136, longitude: 46.6753, radiusMeters: 300 },
+    { id: "site-warehouse", name: "المستودع الشرقي", latitude: 25.0, longitude: 46.5, radiusMeters: 150 },
+  ];
+  const saveRes = await fetch(`${base}/factory-attendance`, {
+    method: "PUT",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      scheduledAttendance: true,
+      sites,
+      gpsAccuracyThresholdMeters: 200,
+      weeklyRestDay: "friday",
+      dailyBasicHours: 8,
+      overtimeMultiplier: 1.5,
+      restDayOvertimeEnabled: true,
+      maxDailyOvertimeHours: 4,
+      shiftOverridePriority: "shift_overrides_factory",
+    }),
+  });
+  expect(saveRes.status).toBe(200);
+  const savedFactory = await saveRes.json() as any;
+  expect(savedFactory.gpsAccuracyThresholdMeters).toBe(200);
+  expect(savedFactory.sites.map((s: any) => s.id)).toEqual(["site-main", "site-warehouse"]);
+
+  // Create a shift linked ONLY to site-warehouse (no duplicate coordinates)
+  const createShift = await fetch(`${base}/hr/shifts`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      id: "warehouse-day",
+      name_ar: "وردية المستودع",
+      name_en: "Warehouse Day",
+      start_time: "07:00",
+      end_time: "15:00",
+      expected_checkout_time: "15:00",
+      cutoff_time: "18:00",
+      early_checkin_minutes: 60,
+      late_checkout_minutes: 180,
+      break_minutes: 60,
+      break_window_start: "09:00",
+      break_window_end: "14:00",
+      break_mode: "paid_within_limit",
+      overtime_enabled: true,
+      overtime_max_minutes: 180,
+      allowed_site_ids: ["site-warehouse"],
+      geofence_enabled: false,
+      is_active: true,
+    }),
+  });
+  expect(createShift.status).toBe(201);
+
+  // Assign user 1 to warehouse-day
+  const assignRes = await fetch(`${base}/hr/assignments`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({ user_ids: [1], shift_id: "warehouse-day", effective_date: "2027-02-01" }),
+  });
+  expect(assignRes.status).toBe(200);
+
+  jest.useFakeTimers({ doNotFake: ["nextTick", "queueMicrotask", "setImmediate", "clearImmediate",
+    "setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "hrtime"] });
+  try {
+    jest.setSystemTime(new Date("2027-02-02T07:00:00+03:00"));
+    // Punch at site-main should be rejected because shift is linked only to site-warehouse
+    expect((await punch("check_in", { latitude: 24.7136, longitude: 46.6753, accuracy: 20 })).status).toBe(403);
+    // Punch at site-warehouse with accuracy 250m (> 200m GPS threshold) should be rejected even though radius is separate
+    expect((await punch("check_in", { latitude: 25.0, longitude: 46.5, accuracy: 250 })).status).toBe(403);
+    // Punch at site-warehouse with good GPS accuracy succeeds and records matched site metadata
+    expect((await punch("check_in", { latitude: 25.0, longitude: 46.5, accuracy: 15 })).status).toBe(200);
+    // Duplicate check_in is rejected
+    expect((await punch("check_in", { latitude: 25.0, longitude: 46.5, accuracy: 15 })).status).toBe(409);
+
+    const { rows: [ev] } = await pool.query("SELECT site_id, site_name, site_distance_meters FROM attendance_events WHERE user_id=1 AND action='check_in'");
+    expect(ev).toEqual({ site_id: "site-warehouse", site_name: "المستودع الشرقي", site_distance_meters: 0 });
+
+    // Checkout at exact expected_checkout_time (15:00) earns 8h basic and 0 overtime (never auto-credits overtime)
+    jest.setSystemTime(new Date("2027-02-02T15:00:00+03:00"));
+    expect((await punch("check_out", { latitude: 25.0, longitude: 46.5, accuracy: 10 })).status).toBe(200);
+    const { rows: [sess] } = await pool.query("SELECT shift_date::text, policy_snapshot FROM attendance_sessions WHERE user_id=1");
+    const { rows: evs } = await pool.query("SELECT action, occurred_at AS at FROM attendance_events WHERE user_id=1 ORDER BY id");
+    const calc = calculateAttendanceSession(evs, new Date(), sess.policy_snapshot);
+    expect(calc).toMatchObject({ basicMinutes: 480, overtimeMinutes: 0, payableMinutes: 480 });
+  } finally {
+    jest.useRealTimers();
+    await pool.query("DELETE FROM user_shift_assignments WHERE user_id=1");
+    await pool.query("DELETE FROM shift_definitions WHERE id='warehouse-day'");
+  }
+});
+
+test("configurable cutoff closes incomplete overnight cycle without fake checkout and effective-date shift changes preserve history", async () => {
+  await fetch(`${base}/factory-attendance`, {
+    method: "PUT",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      scheduledAttendance: true,
+      sites: [{ id: "site-a", name: "المصنع", latitude: 24, longitude: 46, radiusMeters: 300 }],
+    }),
+  });
+
+  // Assign factory-night effective 2027-03-01, then schedule switch to factory-day effective 2027-03-03
+  expect((await fetch(`${base}/hr/assignments`, {
+    method: "POST", headers: adminHeaders,
+    body: JSON.stringify({ user_ids: [1], shift_id: "factory-night", effective_date: "2027-03-01" }),
+  })).status).toBe(200);
+  expect((await fetch(`${base}/hr/assignments`, {
+    method: "POST", headers: adminHeaders,
+    body: JSON.stringify({ user_ids: [1], shift_id: "factory-day", effective_date: "2027-03-03" }),
+  })).status).toBe(200);
+
+  // Verify assignment history preserved both records with effective_date
+  const hrData = await (await fetch(`${base}/hr/data`, { headers: adminHeaders })).json() as any;
+  const userHistory = hrData.history.filter((h: any) => h.user_id === 1);
+  expect(userHistory).toHaveLength(2);
+  expect(userHistory.map((h: any) => h.shift_id)).toEqual(["factory-day", "factory-night"]);
+
+  jest.useFakeTimers({ doNotFake: ["nextTick", "queueMicrotask", "setImmediate", "clearImmediate",
+    "setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "hrtime"] });
+  try {
+    // On 2027-03-01 at 19:30, factory-night is active (before 2027-03-03 effective date of factory-day)
+    jest.setSystemTime(new Date("2027-03-01T19:30:00+03:00"));
+    expect((await punch("check_in")).status).toBe(200);
+
+    // At 07:01 next day (past 07:00 cutoff_time), session closes as missing_checkout without fake checkout
+    jest.setSystemTime(new Date("2027-03-02T07:01:00+03:00"));
+    await reconcileAttendanceSessions(1);
+    const { rows: [expired] } = await pool.query("SELECT shift_id, shift_date::text, session_status, check_out_at FROM attendance_sessions WHERE user_id=1");
+    expect(expired).toMatchObject({ shift_id: "factory-night", shift_date: "2027-03-01", session_status: "missing_checkout", check_out_at: null });
+    expect((await pool.query("SELECT * FROM attendance_events WHERE user_id=1 AND action='check_out'")).rows).toHaveLength(0);
+
+    // On 2027-03-03 at 07:00, factory-day is now active due to effective_date
+    jest.setSystemTime(new Date("2027-03-03T07:00:00+03:00"));
+    expect((await punch("check_in")).status).toBe(200);
+    const { rows: sessions } = await pool.query("SELECT shift_id, shift_date::text FROM attendance_sessions WHERE user_id=1 ORDER BY id");
+    expect(sessions[1]).toEqual({ shift_id: "factory-day", shift_date: "2027-03-03" });
+
+    // Deactivate & reactivate a shift via PATCH /hr/shifts/:id/active
+    expect((await fetch(`${base}/hr/shifts/factory-night/active`, {
+      method: "PATCH", headers: adminHeaders, body: JSON.stringify({ is_active: false }),
+    })).status).toBe(200);
+    expect((await fetch(`${base}/hr/shifts/factory-night/active`, {
+      method: "PATCH", headers: adminHeaders, body: JSON.stringify({ is_active: true }),
+    })).status).toBe(200);
+  } finally {
+    jest.useRealTimers();
+    await pool.query("DELETE FROM user_shift_assignments WHERE user_id=1");
   }
 });
