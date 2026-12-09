@@ -6,9 +6,10 @@ import { PayrollPreview } from "../components/payroll/PayrollPreview";
 import { PayrollRosterEntry, type PayrollAddDraft } from "../components/payroll/PayrollRosterEntry";
 import { PayrollRowActions } from "../components/payroll/PayrollRowActions";
 import { PayrollAdjustmentForm } from "../components/payroll/PayrollAdjustmentForm";
+import { PayrollSalaryMismatchAlert, salaryFieldLabel } from "../components/payroll/PayrollSalaryMismatchAlert";
 import { calculateMonthlySummary } from "../../../shared/payroll-summary";
 import { openPayrollPrintPreview } from "../lib/payroll-print-preview";
-import type { PayrollDay, PayrollDayStatus, PayrollEmployee, PayrollEntry, PayrollMonth, PayrollPayslip, PayrollPreview as PayrollPreviewData, PayrollTotals } from "../../../shared/payroll";
+import { findPayrollSalaryMismatches, type PayrollDay, type PayrollDayStatus, type PayrollEmployee, type PayrollEntry, type PayrollMonth, type PayrollPayslip, type PayrollPreview as PayrollPreviewData, type PayrollTotals } from "../../../shared/payroll";
 import "./monthly-payroll.css";
 
 type DayRow = PayrollDay & { input: string; virtual: boolean };
@@ -132,6 +133,14 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const peopleById = useMemo(() => new Map((data?.employees || []).map((person) => [person.id, person])), [data?.employees]);
   // The preview is authoritative while visible; drafts remain intact if it is cancelled.
   const entries = preview?.entries || draft || data?.entries || [];
+  const salaryMismatches = useMemo(
+    () => findPayrollSalaryMismatches(entries, data?.salaryDefaults),
+    [entries, data?.salaryDefaults],
+  );
+  const salaryMismatchByUser = useMemo(
+    () => new Map(salaryMismatches.map((item) => [item.userId, item])),
+    [salaryMismatches],
+  );
   useEffect(() => {
     setAddRows((current) => normalizeAddRows(current, entries.length));
   }, [entries.length, normalizeAddRows]);
@@ -605,6 +614,17 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       {(preview?.configIssues ?? data?.configIssues ?? []).map((issue, index) => <div key={index} className="mp-alert warning" role="status">
         {issue.userId ? `ID ${issue.userId}: ` : ""}{ar ? issue.messageAr : issue.messageEn}
       </div>)}
+      {data && <PayrollSalaryMismatchAlert
+        mismatches={salaryMismatches}
+        approved={data.status === "approved"}
+        tx={tx}
+        number={number}
+        money={money}
+        employeeName={(userId) => {
+          const employee = peopleById.get(userId);
+          return employee ? employeeName(employee) : `${tx("موظف", "Employee")} ${number.format(userId)}`;
+        }}
+      />}
       {notice && <div className="mp-alert success" role="status">{notice}</div>}
       {needsRecalc && <div className="mp-alert warning" role="status">{tx("المبالغ أدناه مسودة فورية وغير محفوظة؛ استخدم «حفظ» لمعاينة الحساب على الخادم.", "Values below are an instant, unsaved draft. Use “Save” to request the server preview.")}</div>}
 
@@ -687,6 +707,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
                      : rowTotals ? number.format(30 - rowTotals.deductionMinutes / dayMinutes)
                        : entry.monthlySummary ? number.format(30 - entry.monthlySummary.absenceDays) : "—";
                   const noSavedEmployee = !data.entries.some((saved) => saved.userId === entry.userId);
+                  const rowMismatch = salaryMismatchByUser.get(entry.userId);
                   const exportReason = preview ? tx("القسائم لا تصدر من معاينة غير محفوظة.", "Payslips cannot be exported from an uncommitted preview.")
                     : protectedDraft ? tx("القسائم متاحة بعد حفظ المسودة أو إلغائها.", "Payslips are available after saving or discarding the draft.")
                       : data.revision < 1 || noSavedEmployee ? tx("لا توجد قسيمة محفوظة لهذا الموظف بعد.", "There is no saved payslip for this employee yet.") : "";
@@ -697,6 +718,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
                         <div className="mp-employee-inline">
                         <div className="mp-employee-identity"><span className="mp-name">{name}</span>
                         <small className="mp-sub">ID {number.format(entry.userId)}</small>
+                        {rowMismatch && <small className="mp-mismatch-tag" data-testid={`payroll-row-mismatch-${entry.userId}`}>{tx("يختلف عن سجل الرواتب", "Differs from salary register")}</small>}
                         {!!rowTotals?.pending && <small className="mp-field-error">{tx("أيام للمراجعة", "Days to review")}: {number.format(rowTotals.pending)}</small>}
                         </div>
                         <div className="mp-row-controls"><PayrollRowActions employee={name} ar={ar} disabled={loading || !!busy || protectedDraft || data.revision < 1 || noSavedEmployee} exportReason={exportReason}
@@ -795,6 +817,21 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           </section>}
           <p className="mp-locked-note">{tx("هذا المسار الداعم يحرر سجلات الأيام يدويًا. التعديل اليومي لا يغير سجل الحضور الأصلي.", "This supporting view edits day records manually. Daily edits do not change the source attendance record.")}</p>
           {selectedEntry.monthlySummary && <p className="mp-locked-note">{tx("لهذا الموظف ملخص شهري؛ سجلات الأيام التاريخية محفوظة ولا تدخل في هذا الحساب.", "This employee uses a monthly summary. Historical day records are retained and excluded from this calculation.")}</p>}
+          {salaryMismatchByUser.has(selectedEntry.userId) && <div className="mp-alert warning mp-salary-mismatch-detail" role="status" data-testid="payroll-detail-salary-mismatch">
+            <strong>{tx("مقارنة مع سجل الرواتب الحالي (دون تعديل تلقائي)", "Comparison with current salary register (no automatic change)")}</strong>
+            <div className="mp-salary-mismatch-diffs">
+              {salaryMismatchByUser.get(selectedEntry.userId)!.fields.map((diff) => (
+                <span key={diff.field} className="mp-salary-mismatch-chip">
+                  <b>{salaryFieldLabel(diff.field, tx)}:</b>{" "}
+                  <span>{tx("في المسير", "In payroll")}</span>{" "}
+                  <span className="mp-money">{money(diff.entryAmount)}</span>
+                  <span aria-hidden="true"> · </span>
+                  <span>{tx("في سجل الرواتب", "In salary register")}</span>{" "}
+                  <span className="mp-money">{money(diff.currentAmount)}</span>
+                </span>
+              ))}
+            </div>
+          </div>}
           <fieldset disabled={!canManage || !!busy || !!preview}>
             <div className="mp-employee-fields">
               <label className="mp-field">{tx("الراتب الأساسي الشهري", "Monthly base salary")}<input type="number" min="0" step="0.01" value={selectedEntry.salary} disabled={!canManage} onChange={(event) => updateEntryField(selectedId!, "salary", event.target.value)} /></label>

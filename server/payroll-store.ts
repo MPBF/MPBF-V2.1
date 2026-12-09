@@ -2,7 +2,7 @@ import { and, eq, or, sql } from "drizzle-orm";
 import {
   payroll_months, payroll_reviews, users,
 } from "@shared/schema";
-import type { PayrollEntry, PayrollMonth, PayrollSavedReport } from "@shared/payroll";
+import { findPayrollSalaryMismatches, type PayrollEntry, type PayrollMonth, type PayrollSavedReport } from "@shared/payroll";
 import { db } from "./db";
 import { reconciledPayrollEntries } from "./payroll-attendance";
 import { loadReconciledAttendance } from "./hr-attendance-scope";
@@ -46,6 +46,9 @@ export async function readPayrollMonth(month: string): Promise<PayrollMonth> {
   const visibleUsers = await db.select({ id: users.id }).from(users).where(eq(users.include_in_attendance, true));
   const allowed = new Set(visibleUsers.map(user => user.id));
   const entries = storedEntries.filter(entry => allowed.has(entry.userId));
+  const visibleSalaryDefaults = Object.fromEntries(
+    Object.entries(salaryDefaults).filter(([id]) => allowed.has(Number(id))),
+  );
   const reviews = await db.select().from(payroll_reviews).where(eq(payroll_reviews.month, month)).orderBy(payroll_reviews.revision);
   return { month, revision: snapshot?.revision ?? 0, status: snapshot?.status === "approved" ? "approved" : "draft",
     canReopen: false,
@@ -54,7 +57,8 @@ export async function readPayrollMonth(month: string): Promise<PayrollMonth> {
       actorId: review.actor_id, reason: review.reason, createdAt: review.created_at.toISOString(),
       entries: review.entries.filter(entry => allowed.has(entry.userId)) })),
     employees: roster, ruleDefaults, configIssues: payrollConfigIssues(entries, snapshot?.status === "approved" || ruleDefaults.configured),
-    salaryDefaults: Object.fromEntries(Object.entries(salaryDefaults).filter(([id]) => allowed.has(Number(id)))),
+    salaryDefaults: visibleSalaryDefaults,
+    salaryMismatches: findPayrollSalaryMismatches(entries, visibleSalaryDefaults),
     entries, totals: payrollTotals(entries, month) };
 }
 

@@ -91,6 +91,16 @@ export type SalaryProfile = {
 };
 export type EmployeeSalary = PayrollEmployee & { active: boolean; profile: SalaryProfile | null };
 export type SalaryRegister = { employees: EmployeeSalary[] };
+export type PayrollSalaryField = "salary" | "food" | "other";
+export type PayrollSalaryFieldDiff = {
+  field: PayrollSalaryField;
+  entryAmount: string;
+  currentAmount: string;
+};
+export type PayrollSalaryMismatch = {
+  userId: number;
+  fields: PayrollSalaryFieldDiff[];
+};
 export type PayrollMonth = {
   month: string;
   revision: number;
@@ -103,6 +113,8 @@ export type PayrollMonth = {
   employees: PayrollEmployee[];
   /** Suggestions for new entries only. Saved entries always own their amounts. */
   salaryDefaults?: Record<string, SalaryProfile>;
+  /** Informational comparison between month entries and current salary register; never auto-mutates. */
+  salaryMismatches?: PayrollSalaryMismatch[];
   entries: PayrollEntry[];
   totals: Record<string, PayrollTotals>;
 };
@@ -135,3 +147,54 @@ export type PayrollPreview = {
   configIssues?: PayrollConfigIssue[];
   expiresAt: string;
 };
+
+function parsePayrollMoneyCents(value: string | undefined, defaultWhenMissing: boolean): bigint | null {
+  if (value === undefined) return defaultWhenMissing ? 0n : null;
+  const trimmed = value.trim();
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(trimmed);
+  if (!match) return null;
+  const whole = match[1];
+  const fraction = (match[2] ?? "").padEnd(2, "0");
+  return BigInt(whole) * 100n + BigInt(fraction);
+}
+
+function formatPayrollMoneyCents(cents: bigint): string {
+  return `${cents / 100n}.${String(cents % 100n).padStart(2, "0")}`;
+}
+
+/**
+ * Compares saved/draft payroll entry salary components against current salary register profiles.
+ * Missing `other` in legacy snapshots means 0.00 (never the current profile value).
+ * Purely informational: never mutates entries or triggers recalculation.
+ */
+export function findPayrollSalaryMismatches(
+  entries: PayrollEntry[],
+  salaryDefaults?: Record<string, SalaryProfile>,
+): PayrollSalaryMismatch[] {
+  if (!salaryDefaults || !entries.length) return [];
+  const mismatches: PayrollSalaryMismatch[] = [];
+  const fieldsToCheck: Array<{ field: PayrollSalaryField; defaultWhenMissing: boolean }> = [
+    { field: "salary", defaultWhenMissing: false },
+    { field: "food", defaultWhenMissing: false },
+    { field: "other", defaultWhenMissing: true },
+  ];
+  for (const entry of entries) {
+    const profile = salaryDefaults[String(entry.userId)];
+    if (!profile) continue;
+    const diffs: PayrollSalaryFieldDiff[] = [];
+    for (const { field, defaultWhenMissing } of fieldsToCheck) {
+      const entryCents = parsePayrollMoneyCents(entry[field], defaultWhenMissing);
+      const currentCents = parsePayrollMoneyCents(profile[field], defaultWhenMissing);
+      if (entryCents === null || currentCents === null || entryCents === currentCents) continue;
+      diffs.push({
+        field,
+        entryAmount: formatPayrollMoneyCents(entryCents),
+        currentAmount: formatPayrollMoneyCents(currentCents),
+      });
+    }
+    if (diffs.length > 0) {
+      mismatches.push({ userId: entry.userId, fields: diffs });
+    }
+  }
+  return mismatches;
+}

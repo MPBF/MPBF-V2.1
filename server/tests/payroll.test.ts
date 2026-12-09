@@ -4,8 +4,11 @@ import { jest, describe, test, expect, beforeAll, afterAll } from "@jest/globals
 import type { Server } from "node:http";
 import express from "express";
 import ExcelJS from "exceljs";
-import type { PayrollEntry } from "../../shared/payroll";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { findPayrollSalaryMismatches, type PayrollEntry, type SalaryProfile } from "../../shared/payroll";
 import { calculateMonthlySummary } from "../../shared/payroll-summary";
+import { PayrollSalaryMismatchAlert } from "../../client/src/components/payroll/PayrollSalaryMismatchAlert";
 import { calculatePayroll, markManualChanges, mergeAttendance, monthDays, payrollChanges, payrollTotals, validateEntries } from "../payroll-engine";
 import { attendancePayroll, verifiedMinutes, type PayEvent, type PaySession } from "../payroll-attendance";
 import { createPayrollTemplate as createMonthlyPayrollTemplate, parsePayrollWorkbook, validateWorkbookArchive } from "../payroll-excel";
@@ -1133,5 +1136,144 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     expect(locked.totals["1"]).toMatchObject({ net: "3572.50", ready: true, pending: 0 });
     expect(locked.entries[0].days).toEqual(legacy.days);
     expect((await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows).toEqual(events);
+  });
+  test("salary mismatch alert compares legacy missing other, respects read/attendance permissions, and leaves approved months untouched", async () => {
+    const target = "2028-07";
+    const legacyWithoutOther: PayrollEntry = {
+      userId: 1,
+      salary: "2400.00",
+      food: "200.00",
+      days: monthDays(target).map(date => day(date, 0, "rest")),
+    };
+    const matchingEntry: PayrollEntry = {
+      userId: 2,
+      salary: "3000.00",
+      food: "400.00",
+      other: "100.00",
+      days: monthDays(target).map(date => day(date, 0, "rest")),
+    };
+    await pool.query(
+      "INSERT INTO payroll_months(month,revision,status,entries,updated_by) VALUES($1,3,'approved',$2,1)",
+      [target, JSON.stringify([legacyWithoutOther, matchingEntry])],
+    );
+    await pool.query(
+      `INSERT INTO employee_salaries(user_id,salary,food,other,revision,last_request_id,updated_by)
+       VALUES (1,'2400.00','200.00','0.00',1,$1,1), (2,'3000.00','400.00','100.00',1,$2,1)
+       ON CONFLICT (user_id) DO UPDATE SET salary=EXCLUDED.salary, food=EXCLUDED.food, other=EXCLUDED.other, revision=employee_salaries.revision+1`,
+      [randomUUID(), randomUUID()],
+    );
+    const readAs = async (permissions: string, language = "ar") => {
+      const response = await fetch(`${origin}/${target}`, {
+        headers: { "X-Permissions": permissions, "Accept-Language": language },
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    try {
+      // Missing `other` in legacy entry equals 0.00, so zero register `other` produces no mismatch.
+      const zeroOther = await readAs("view_payroll", "ar");
+      expect(zeroOther.status).toBe(200);
+      expect(zeroOther.body.salaryMismatches).toEqual([]);
+      const frozenTotals = structuredClone(zeroOther.body.totals);
+
+      // Change current salary register for employee 1: basic and other allowance now differ.
+      await pool.query(
+        "UPDATE employee_salaries SET salary='2750.00', food='250.00', other='175.50', revision=revision+1 WHERE user_id=1",
+      );
+
+      // Attendance-only permissions must never fetch payroll or colleague salary comparisons.
+      for (const attendancePerm of ["view_hr", "manage_hr", "view_attendance"]) {
+        const denied = await readAs(attendancePerm, "en");
+        expect(denied.status).toBe(403);
+        expect(denied.body.salaryDefaults).toBeUndefined();
+        expect(denied.body.salaryMismatches).toBeUndefined();
+      }
+
+      // Read-only payroll permission sees the mismatch comparison without any mutation.
+      const readonlyView = await readAs("view_payroll", "en");
+      expect(readonlyView.status).toBe(200);
+      expect(readonlyView.body.status).toBe("approved");
+      expect(readonlyView.body.revision).toBe(3);
+      expect(readonlyView.body.entries).toEqual([legacyWithoutOther, matchingEntry]);
+      expect(readonlyView.body.totals).toEqual(frozenTotals);
+      expect(readonlyView.body.salaryMismatches).toEqual([{
+        userId: 1,
+        fields: [
+          { field: "salary", entryAmount: "2400.00", currentAmount: "2750.00" },
+          { field: "food", entryAmount: "200.00", currentAmount: "250.00" },
+          { field: "other", entryAmount: "0.00", currentAmount: "175.50" },
+        ],
+      }]);
+
+      // Hidden employee must not leak into salaryMismatches.
+      await pool.query("UPDATE users SET include_in_attendance=false WHERE id=1");
+      const hiddenView = await readAs("manage_payroll", "ar");
+      expect(hiddenView.status).toBe(200);
+      expect(hiddenView.body.salaryMismatches).toEqual([]);
+      expect(hiddenView.body.salaryDefaults["1"]).toBeUndefined();
+    } finally {
+      await pool.query("UPDATE users SET include_in_attendance=true WHERE id=1");
+    }
+  });
+});
+
+describe("payroll salary mismatch helper and bilingual alert", () => {
+  const profile = (overrides: Partial<SalaryProfile> = {}): SalaryProfile => ({
+    userId: 1,
+    salary: "3000.00",
+    food: "400.00",
+    other: "0.00",
+    revision: 1,
+    updatedAt: "2026-11-01T00:00:00.000Z",
+    ...overrides,
+  });
+
+  test("normalizes decimal text and treats missing legacy other as zero", () => {
+    const legacyEntry: PayrollEntry = { userId: 1, salary: "3000", food: "400", days: [] };
+    expect(findPayrollSalaryMismatches([legacyEntry], { "1": profile() })).toEqual([]);
+    expect(findPayrollSalaryMismatches([legacyEntry], { "1": profile({ other: "150.25" }) })).toEqual([{
+      userId: 1,
+      fields: [{ field: "other", entryAmount: "0.00", currentAmount: "150.25" }],
+    }]);
+    expect(findPayrollSalaryMismatches([{ ...legacyEntry, userId: 99 }], { "1": profile() })).toEqual([]);
+  });
+
+  test("renders bilingual comparison with both amounts and no automatic mutation buttons", () => {
+    const mismatches = findPayrollSalaryMismatches(
+      [{ userId: 1, salary: "2400.00", food: "200.00", days: [] }],
+      { "1": profile({ salary: "2750.00", food: "200.00", other: "175.50" }) },
+    );
+    const numEn = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+    const money = (value: string | number | undefined) => value === undefined ? "—" : numEn.format(Number(value));
+
+    const arHtml = renderToStaticMarkup(React.createElement(PayrollSalaryMismatchAlert, {
+      mismatches,
+      approved: false,
+      tx: (arabic) => arabic,
+      number: numEn,
+      money,
+      employeeName: () => "أحمد علي",
+    }));
+    expect(arHtml).toContain("أحمد علي");
+    expect(arHtml).toContain("2,400");
+    expect(arHtml).toContain("2,750");
+    expect(arHtml).toContain("175.5");
+    expect(arHtml).toContain("لا تُعدَّل تلقائيًا");
+    expect(arHtml).not.toContain("<button");
+
+    const enHtml = renderToStaticMarkup(React.createElement(PayrollSalaryMismatchAlert, {
+      mismatches,
+      approved: true,
+      tx: (_arabic, english) => english,
+      number: numEn,
+      money,
+      employeeName: () => "Ahmad Ali",
+    }));
+    expect(enHtml).toContain("Ahmad Ali");
+    expect(enHtml).toContain("2,400");
+    expect(enHtml).toContain("2,750");
+    expect(enHtml).toContain("175.5");
+    expect(enHtml).toContain("approved and locked");
+    expect(enHtml).not.toMatch(/[\u0600-\u06ff]/);
+    expect(enHtml).not.toContain("<button");
   });
 });
