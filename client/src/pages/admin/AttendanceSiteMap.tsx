@@ -41,6 +41,7 @@ export default function AttendanceSiteMap({ initial, center, english, onChoose, 
     const frame = requestAnimationFrame(() => {
       map.invalidateSize({ pan: false });
       element.scrollIntoView({ block: "nearest" });
+      element.focus({ preventScroll: true });
     });
     return () => {
       cancelAnimationFrame(frame);
@@ -49,6 +50,13 @@ export default function AttendanceSiteMap({ initial, center, english, onChoose, 
       mapRef.current = null;
     };
   }, [startingView]);
+
+  useEffect(() => {
+    if (!initial) return;
+    setSelected(initial);
+    const map = mapRef.current;
+    if (map) map.setView([initial.latitude, initial.longitude], Math.max(map.getZoom(), 16), { animate: false });
+  }, [initial?.latitude, initial?.longitude]);
 
   useEffect(() => {
     if (!selected || !mapRef.current) return;
@@ -63,6 +71,12 @@ export default function AttendanceSiteMap({ initial, center, english, onChoose, 
     <p>{label("كبّر الخريطة وحدد مدخل المصنع. يمكنك أيضًا تحريك الخريطة واختيار مركزها.",
       "Zoom in and select the factory entrance, or move the map and choose its center.")}</p>
     <div ref={container} data-testid="attendance-site-map" dir="ltr" tabIndex={0}
+      onKeyDown={event => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        const point = mapRef.current?.getCenter().wrap();
+        if (point) setSelected({ latitude: point.lat, longitude: point.lng });
+      }}
       aria-label={label("خريطة اختيار موقع الحضور", "Attendance site map")}
       style={{ height: "min(48vh, 420px)", minHeight: 240, isolation: "isolate" }} />
     {tilesUnavailable && <p role="status">{label("تعذّر تحميل أجزاء من الخريطة. تحقق من اتصال الإنترنت.",
@@ -73,7 +87,7 @@ export default function AttendanceSiteMap({ initial, center, english, onChoose, 
         if (point) setSelected({ latitude: point.lat, longitude: point.lng });
       }}>{label("اختيار مركز الخريطة", "Select map center")}</button>
       <button type="button" className="btn btn-primary" disabled={!selected}
-        onClick={() => { if (selected) onChoose(selected); }}>{label("اعتماد هذا الموقع", "Use this point")}</button>
+        onClick={() => { if (selected) onChoose(selected); }}>{label("اختيار النقطة للمسودة", "Use point in draft")}</button>
       <button type="button" className="btn" onClick={onCancel}>{label("إلغاء", "Cancel")}</button>
     </div>
   </div>;

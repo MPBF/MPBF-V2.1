@@ -35,7 +35,7 @@ export function paintPayrollPdfPage(pdf: jsPDF, page: HTMLElement) {
   const origin = page.getBoundingClientRect();
   const scale = 72 / 96;
   const margin = 10 * 72 / 25.4;
-  const topMargin = (page.classList.contains("payroll-page") ? 5 : 10) * 72 / 25.4;
+  const topMargin = 10 * 72 / 25.4;
   const x = (left: number) => margin + (left - origin.left) * scale;
   const y = (top: number) => topMargin + (top - origin.top) * scale;
   // jsPDF exposes this plugin primitive at runtime, but omits it from its types.

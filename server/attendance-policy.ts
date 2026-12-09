@@ -1,9 +1,11 @@
 import { eq, inArray } from "drizzle-orm";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { shift_definitions, system_settings } from "../shared/schema";
 import {
   ATTENDANCE_LOCATION_MAX_ACCURACY,
   DEFAULT_ATTENDANCE_POLICY,
+  type AttendancePolicy,
   type AttendanceSiteSnapshot,
   validAttendancePolicy,
 } from "../shared/attendance-calculation";
@@ -99,6 +101,13 @@ export const attendancePolicyInput = z.object({
 
 export type AttendanceConfiguration = z.infer<typeof attendancePolicyInput>;
 export const ATTENDANCE_POLICY_KEY = "attendance_session_policy";
+// Shared by factory, HR policy and shift-site writers. Always acquire before
+// reading configuration, including when the settings row does not exist yet.
+export const ATTENDANCE_SETTINGS_LOCK = 74221;
+
+export function attendancePolicyRevision(policy: Awaited<ReturnType<typeof readAttendancePolicy>>) {
+  return createHash("sha256").update(JSON.stringify(policy)).digest("hex");
+}
 
 export function effectiveFactorySites(
   policy: Pick<Awaited<ReturnType<typeof readAttendancePolicy>>, "sites" | "centerLat" | "centerLng" | "radiusMeters">,
@@ -256,11 +265,45 @@ export async function resolveShiftAllowedSites(
   return undefined;
 }
 
+export function sessionGpsAccuracyPolicy(
+  session: {
+    shift_id: string;
+    policy_snapshot: AttendancePolicy | null;
+  } | null | undefined,
+  policy: Pick<Awaited<ReturnType<typeof readAttendancePolicy>>, "scheduledAttendance" | "geofenceEnabled" | "gpsAccuracyThresholdMeters">,
+): { enforceAccuracy: boolean; accuracyThresholdMeters: number } {
+  const defaultThreshold = policy.gpsAccuracyThresholdMeters ?? ATTENDANCE_LOCATION_MAX_ACCURACY;
+  if (!session) {
+    return {
+      enforceAccuracy: Boolean(policy.scheduledAttendance || policy.geofenceEnabled),
+      accuracyThresholdMeters: defaultThreshold,
+    };
+  }
+  const snapshot = session.policy_snapshot;
+  const accuracyThresholdMeters = snapshot?.gpsAccuracyThresholdMeters ?? defaultThreshold;
+  if (typeof snapshot?.gpsAccuracyEnforced === "boolean") {
+    return {
+      enforceAccuracy: snapshot.gpsAccuracyEnforced,
+      accuracyThresholdMeters,
+    };
+  }
+  // Pre-change open sessions created before gpsAccuracyEnforced was frozen in
+  // policy_snapshot: scheduled shifts and shift-constrained sessions already
+  // enforced accuracy, while pre-change open daily sessions did not.
+  const hadShiftConstraint = Boolean(snapshot?.allowedSites?.length || snapshot?.shiftLocation);
+  const wasScheduledSession = session.shift_id !== "daily-session";
+  return {
+    enforceAccuracy: wasScheduledSession || hadShiftConstraint,
+    accuracyThresholdMeters,
+  };
+}
+
 export function enforceAttendanceLocation(
   policy: Awaited<ReturnType<typeof readAttendancePolicy>>,
   input: { latitude: number; longitude: number; accuracy: number },
   shiftConstraint?: ShiftLocation | AttendanceSiteSnapshot[],
   accuracyThresholdOverride?: number,
+  enforceAccuracyOverride?: boolean,
 ): MatchedAttendanceSite | null {
   if (!policy.configured) {
     throw Object.assign(new Error("يجب اعتماد إعدادات الحضور ونطاق الموقع من إدارة المصنع أولًا"), {
@@ -283,7 +326,8 @@ export function enforceAttendanceLocation(
         status: 409, code: "INVALID_GEOFENCE",
       });
     }
-    if (input.accuracy > accuracyLimit) {
+    const enforceAccuracy = enforceAccuracyOverride ?? true;
+    if (enforceAccuracy && input.accuracy > accuracyLimit) {
       throw Object.assign(new Error(`دقة الموقع المطلوبة ${accuracyLimit} متر أو أفضل`), {
         status: 403, code: "LOW_LOCATION_ACCURACY",
       });
@@ -314,6 +358,12 @@ export function enforceAttendanceLocation(
   const openSites = effectiveFactorySites(policy);
   if (!openSites.length) {
     throw Object.assign(new Error("إعداد نطاق الحضور غير مكتمل"), { status: 409, code: "INVALID_GEOFENCE" });
+  }
+  const enforceAccuracy = enforceAccuracyOverride ?? true;
+  if (enforceAccuracy && input.accuracy > accuracyLimit) {
+    throw Object.assign(new Error(`دقة الموقع المطلوبة ${accuracyLimit} متر أو أفضل`), {
+      status: 403, code: "LOW_LOCATION_ACCURACY",
+    });
   }
   let bestSite: FactorySite | null = null;
   let bestDistance = Infinity;

@@ -24,7 +24,7 @@ import self from "../self-service";
 import hr from "../hr";
 import factory from "../factory-attendance";
 import { assertAttendanceReleaseReady } from "../attendance-release-readiness";
-import { readAttendanceEffectiveDate } from "../attendance-policy";
+import { enforceAttendanceLocation, readAttendanceEffectiveDate, readAttendancePolicy, sessionGpsAccuracyPolicy } from "../attendance-policy";
 import { auditConflictingDays } from "../../client/src/lib/hr-audit-hours";
 import { groupAttendanceEvents } from "../../client/src/lib/hr-audit-grouping";
 import { reconcileAttendanceSessions } from "../attendance-session-expiry";
@@ -92,18 +92,19 @@ beforeAll(async () => {
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => {
     const id = Number(req.header("x-user"));
-    if (id) req.user = { id, permissions: req.header("x-admin") === "yes" ? ["admin"] : [] } as never;
+    if (id) req.user = { id, permissions: req.header("x-admin") === "yes" ? ["admin"] : (req.header("x-permissions") ?? "").split(",").filter(Boolean) } as never;
     next();
   });
   app.use("/self", self); app.use("/hr", hr); app.use("/factory-attendance", factory);
   app.use((error: any, _req: express.Request, res: express.Response, _next: express.NextFunction) =>
-    res.status(error.status ?? 500).json({ message: error.message }));
+    res.status(error.status ?? 500).json({ message: error.message, ...(error.code ? { code: error.code } : {}) }));
   server = app.listen(0, "127.0.0.1");
   await new Promise<void>(resolve => server.once("listening", resolve));
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
 beforeEach(async () => {
   await pool.query("TRUNCATE attendance_events,attendance_sessions,attendance_day_exceptions,attendance_correction_logs,administrative_requests RESTART IDENTITY CASCADE");
+  await pool.query("DELETE FROM system_settings WHERE setting_key IN ('weekly_holiday_day','overtime_factor','enable_holiday_overtime')");
   await pool.query("UPDATE users SET status='active',include_in_attendance=true,is_system_user=false,service_start_date=NULL");
   await pool.query(`INSERT INTO system_settings(setting_key,setting_value) VALUES('attendance_session_policy',$1)
     ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value`, [JSON.stringify(policy)]);
@@ -115,6 +116,372 @@ afterAll(async () => {
 
 test("configured attendance passes the read-only release gate", async () => {
   await expect(assertAttendanceReleaseReady()).resolves.toBeUndefined();
+});
+
+test("GPS accuracy rules unify geofenced daily, scheduled and constrained sessions while supporting grandfathered overrides", async () => {
+  const current = { ...await readAttendancePolicy(), gpsAccuracyThresholdMeters: 200 };
+  const site = { id: "synthetic", name: "Synthetic site", latitude: 24, longitude: 46, radiusMeters: 200 };
+  const configured = { ...current, sites: [site], scheduledAttendance: false };
+  const inside = { ...location, accuracy: 201 };
+  const outside = { latitude: 25, longitude: 46, accuracy: 5 };
+
+  // New geofenced daily sessions enforce accuracy and keep distance independent.
+  for (const accuracy of [199, 200]) {
+    expect(enforceAttendanceLocation(configured, { ...location, accuracy })?.id).toBe(site.id);
+  }
+  expect(() => enforceAttendanceLocation(configured, inside)).toThrow(
+    expect.objectContaining({ status: 403, code: "LOW_LOCATION_ACCURACY" }),
+  );
+  // Grandfathered override allows weak accuracy inside the site, but never bypasses distance.
+  expect(enforceAttendanceLocation(configured, inside, undefined, 200, false)?.id).toBe(site.id);
+  expect(() => enforceAttendanceLocation(configured, outside, undefined, 200, false)).toThrow(
+    expect.objectContaining({ status: 403, code: "OUTSIDE_GEOFENCE" }),
+  );
+  expect(() => enforceAttendanceLocation(configured, outside)).toThrow(
+    expect.objectContaining({ status: 403, code: "OUTSIDE_GEOFENCE" }),
+  );
+
+  for (const constrained of [false, true]) {
+    const checked = { ...configured, scheduledAttendance: !constrained };
+    const sites = constrained ? [site] : undefined;
+    for (const accuracy of [199, 200]) {
+      expect(enforceAttendanceLocation(checked, { ...location, accuracy }, sites)?.id).toBe(site.id);
+    }
+    expect(() => enforceAttendanceLocation(checked, inside, sites)).toThrow(
+      expect.objectContaining({ status: 403, code: "LOW_LOCATION_ACCURACY" }),
+    );
+    // A saved threshold wins over the current setting for subsequent actions.
+    expect(enforceAttendanceLocation(checked, inside, sites, 250)?.id).toBe(site.id);
+    expect(() => enforceAttendanceLocation(checked, { ...location, accuracy: 251 }, sites, 250)).toThrow(
+      expect.objectContaining({ code: "LOW_LOCATION_ACCURACY" }),
+    );
+    expect(() => enforceAttendanceLocation(checked, outside, sites)).toThrow(
+      expect.objectContaining({ code: "OUTSIDE_GEOFENCE" }),
+    );
+  }
+  expect(enforceAttendanceLocation({ ...configured, geofenceEnabled: false }, outside)).toBeNull();
+  expect(() => enforceAttendanceLocation({ ...configured, configured: false }, location)).toThrow(
+    expect.objectContaining({ status: 409, code: "INVALID_GEOFENCE" }),
+  );
+
+  // sessionGpsAccuracyPolicy preserves pre-change open daily sessions and honors frozen snapshots.
+  expect(sessionGpsAccuracyPolicy(
+    { shift_id: "daily-session", policy_snapshot: { ...DEFAULT_ATTENDANCE_POLICY, gpsAccuracyThresholdMeters: 200 } },
+    { scheduledAttendance: true, geofenceEnabled: true, gpsAccuracyThresholdMeters: 100 },
+  )).toEqual({ enforceAccuracy: false, accuracyThresholdMeters: 200 });
+  expect(sessionGpsAccuracyPolicy(
+    { shift_id: "daily-session", policy_snapshot: { ...DEFAULT_ATTENDANCE_POLICY, gpsAccuracyThresholdMeters: 200, gpsAccuracyEnforced: true } },
+    { scheduledAttendance: false, geofenceEnabled: true, gpsAccuracyThresholdMeters: 100 },
+  )).toEqual({ enforceAccuracy: true, accuracyThresholdMeters: 200 });
+});
+
+test("grandfathered open daily session completes break and checkout with weak GPS while new daily sessions reject weak readings without writing events or touching payroll", async () => {
+  const savedPolicy = { ...policy, scheduledAttendance: false, geofenceEnabled: true, gpsAccuracyThresholdMeters: 200 };
+  await pool.query("UPDATE system_settings SET setting_value=$1 WHERE setting_key='attendance_session_policy'",
+    [JSON.stringify(savedPolicy)]);
+  const payrollBefore = (await pool.query("SELECT * FROM payroll_months ORDER BY month")).rows;
+
+  // 1. Pre-change open daily session (no gpsAccuracyEnforced in policy_snapshot, even though threshold was saved).
+  const legacyStart = new Date(Date.now() - 60 * 60_000);
+  const legacyId = await createSession(1, legacyStart);
+  await pool.query(
+    "UPDATE attendance_sessions SET policy_snapshot = $1::jsonb WHERE id = $2",
+    [JSON.stringify({ ...DEFAULT_ATTENDANCE_POLICY, gpsAccuracyThresholdMeters: 200 }), legacyId],
+  );
+  const legacyState = await (await fetch(`${base}/self/attendance`, { headers })).json() as any;
+  expect(legacyState.currentSession.gpsAccuracyEnforced).toBe(false);
+  expect(legacyState.currentSession.gpsAccuracyThresholdMeters).toBe(200);
+
+  // Even a grandfathered session still rejects outside-site readings without saving an event.
+  const eventsBeforeOutside = (await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows;
+  const outsideReject = await punch("break_start", { latitude: 25, accuracy: 500 });
+  expect(outsideReject.status).toBe(403);
+  expect(outsideReject.body.code).toBe("OUTSIDE_GEOFENCE");
+  expect((await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows).toEqual(eventsBeforeOutside);
+
+  // Grandfathered session completes break_start, break_end, and check_out with weak GPS readings (500m > 200m).
+  for (const action of ["break_start", "break_end", "check_out"] as const) {
+    const res = await punch(action, { accuracy: 500 });
+    expect(res.status).toBe(200);
+  }
+  const { rows: [legacyClosed] } = await pool.query("SELECT session_status FROM attendance_sessions WHERE id=$1", [legacyId]);
+  expect(legacyClosed.session_status).toBe("completed");
+  expect((await pool.query("SELECT * FROM payroll_months ORDER BY month")).rows).toEqual(payrollBefore);
+
+  // 2. New geofenced daily session (user 2) rejects weak readings on all four actions with no persisted rejected events.
+  const user2Headers = { "content-type": "application/json", "x-user": "2" };
+  const punch2 = async (action: string, extra = {}) => {
+    const response = await fetch(`${base}/self/attendance`, {
+      method: "POST", headers: user2Headers,
+      body: JSON.stringify({ action, ...location, ...extra }),
+    });
+    return { status: response.status, body: await response.json() as any };
+  };
+
+  for (const [index, action] of (["check_in", "break_start", "break_end", "check_out"] as const).entries()) {
+    const eventsBefore = (await pool.query("SELECT * FROM attendance_events WHERE user_id=2 ORDER BY id")).rows;
+    const sessionsBefore = (await pool.query("SELECT * FROM attendance_sessions WHERE user_id=2 ORDER BY id")).rows;
+
+    // Weak reading inside site is rejected with 403 LOW_LOCATION_ACCURACY and writes nothing.
+    const weak = await punch2(action, { accuracy: 201 });
+    expect(weak.status).toBe(403);
+    expect(weak.body.code).toBe("LOW_LOCATION_ACCURACY");
+    expect((await pool.query("SELECT * FROM attendance_events WHERE user_id=2 ORDER BY id")).rows).toEqual(eventsBefore);
+    expect((await pool.query("SELECT * FROM attendance_sessions WHERE user_id=2 ORDER BY id")).rows).toEqual(sessionsBefore);
+
+    // Outside site with good GPS accuracy is rejected with 403 OUTSIDE_GEOFENCE and writes nothing.
+    const far = await punch2(action, { latitude: 25, accuracy: 5 });
+    expect(far.status).toBe(403);
+    expect(far.body.code).toBe("OUTSIDE_GEOFENCE");
+    expect((await pool.query("SELECT * FROM attendance_events WHERE user_id=2 ORDER BY id")).rows).toEqual(eventsBefore);
+
+    // Boundary reading (accuracy === 200) inside site succeeds.
+    expect((await punch2(action, { accuracy: 200 })).status).toBe(200);
+    const eventsAfter = (await pool.query("SELECT action,accuracy::text FROM attendance_events WHERE user_id=2 ORDER BY id")).rows;
+    expect(eventsAfter).toHaveLength(index + 1);
+    expect(eventsAfter[index]).toEqual({ action, accuracy: "200.00" });
+  }
+
+  const { rows: [newSession] } = await pool.query("SELECT session_status,policy_snapshot FROM attendance_sessions WHERE user_id=2");
+  expect(newSession.session_status).toBe("completed");
+  expect(newSession.policy_snapshot.gpsAccuracyThresholdMeters).toBe(200);
+  expect(newSession.policy_snapshot.gpsAccuracyEnforced).toBe(true);
+  expect((await pool.query("SELECT * FROM payroll_months ORDER BY month")).rows).toEqual(payrollBefore);
+});
+
+test("toggling factory mode or changing GPS accuracy threshold mid-session honors the frozen session snapshot", async () => {
+  const site = { id: "site-transition", name: "Synthetic Factory", latitude: 24, longitude: 46, radiusMeters: 200 };
+  const saveFactory = (body: Record<string, unknown>) => fetch(`${base}/factory-attendance`, {
+    method: "PUT", headers: adminHeaders, body: JSON.stringify({ sites: [site], ...body }),
+  });
+  const payrollBefore = (await pool.query("SELECT * FROM payroll_months ORDER BY month")).rows;
+
+  // Case A: Pre-change open daily session stays grandfathered even if factory switches to scheduled mode and tightens threshold to 50m.
+  expect((await saveFactory({ scheduledAttendance: false, gpsAccuracyThresholdMeters: 200 })).status).toBe(200);
+  const legacyId = await createSession(1, new Date(Date.now() - 30 * 60_000));
+  await pool.query(
+    "UPDATE attendance_sessions SET policy_snapshot = $1::jsonb WHERE id = $2",
+    [JSON.stringify({ ...DEFAULT_ATTENDANCE_POLICY, gpsAccuracyThresholdMeters: 200 }), legacyId],
+  );
+  expect((await saveFactory({ scheduledAttendance: true, gpsAccuracyThresholdMeters: 50 })).status).toBe(200);
+
+  const legacyView = await (await fetch(`${base}/self/attendance`, { headers })).json() as any;
+  expect(legacyView.currentSession.gpsAccuracyEnforced).toBe(false);
+  expect(legacyView.currentSession.gpsAccuracyThresholdMeters).toBe(200);
+  expect((await punch("break_start", { accuracy: 500 })).status).toBe(200);
+  expect((await punch("break_end", { accuracy: 500 })).status).toBe(200);
+  expect((await punch("check_out", { accuracy: 500 })).status).toBe(200);
+
+  // Case B: New geofenced daily session freezes threshold=200 & enforced=true; tightening to 100 or loosening to 500 mid-session does not alter it.
+  expect((await saveFactory({ scheduledAttendance: false, gpsAccuracyThresholdMeters: 200 })).status).toBe(200);
+  const user2Headers = { "content-type": "application/json", "x-user": "2" };
+  const punch2 = async (action: string, extra = {}) => {
+    const response = await fetch(`${base}/self/attendance`, {
+      method: "POST", headers: user2Headers,
+      body: JSON.stringify({ action, ...location, ...extra }),
+    });
+    return { status: response.status, body: await response.json() as any };
+  };
+
+  expect((await punch2("check_in", { accuracy: 180 })).status).toBe(200);
+  // Switch factory to scheduledAttendance=true AND tighten GPS threshold from 200m to 100m.
+  expect((await saveFactory({ scheduledAttendance: true, gpsAccuracyThresholdMeters: 100 })).status).toBe(200);
+  const tightenedView = await (await fetch(`${base}/self/attendance`, { headers: user2Headers })).json() as any;
+  expect(tightenedView.policy.gpsAccuracyThresholdMeters).toBe(100);
+  expect(tightenedView.currentSession.gpsAccuracyEnforced).toBe(true);
+  expect(tightenedView.currentSession.gpsAccuracyThresholdMeters).toBe(200);
+
+  // 150m exceeds new 100m setting, but is allowed by the frozen 200m snapshot.
+  expect((await punch2("break_start", { accuracy: 150 })).status).toBe(200);
+  // 201m exceeds the frozen 200m snapshot and is rejected without writing an event.
+  const eventsBeforeReject = (await pool.query("SELECT * FROM attendance_events WHERE user_id=2 ORDER BY id")).rows;
+  const rejectedBreakEnd = await punch2("break_end", { accuracy: 201 });
+  expect(rejectedBreakEnd.status).toBe(403);
+  expect(rejectedBreakEnd.body.code).toBe("LOW_LOCATION_ACCURACY");
+  expect((await pool.query("SELECT * FROM attendance_events WHERE user_id=2 ORDER BY id")).rows).toEqual(eventsBeforeReject);
+
+  // Now loosen factory threshold to 500m and switch back to daily mode; frozen 200m still applies.
+  expect((await saveFactory({ scheduledAttendance: false, gpsAccuracyThresholdMeters: 500 })).status).toBe(200);
+  const stillRejected = await punch2("break_end", { accuracy: 250 });
+  expect(stillRejected.status).toBe(403);
+  expect(stillRejected.body.code).toBe("LOW_LOCATION_ACCURACY");
+  expect((await punch2("break_end", { accuracy: 200 })).status).toBe(200);
+  expect((await punch2("check_out", { accuracy: 200 })).status).toBe(200);
+
+  // Case C: Scheduled shift session freezes threshold=150 & enforced=true; switching factory to daily mode and 500m mid-session still honors 150m.
+  expect((await saveFactory({ scheduledAttendance: true, gpsAccuracyThresholdMeters: 150 })).status).toBe(200);
+  await pool.query(`INSERT INTO user_shift_assignments(user_id,shift_id,assigned_at)
+    VALUES (99,'factory-night','2027-01-01T00:00:00+03:00')`);
+  const adminPunch = async (action: string, extra = {}) => {
+    const response = await fetch(`${base}/self/attendance`, {
+      method: "POST", headers: adminHeaders,
+      body: JSON.stringify({ action, ...location, ...extra }),
+    });
+    return { status: response.status, body: await response.json() as any };
+  };
+  jest.useFakeTimers({ doNotFake: ["nextTick", "queueMicrotask", "setImmediate", "clearImmediate",
+    "setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "hrtime"] });
+  try {
+    jest.setSystemTime(new Date("2027-01-02T20:00:00+03:00"));
+    expect((await adminPunch("check_in", { accuracy: 150 })).status).toBe(200);
+    expect((await saveFactory({ scheduledAttendance: false, gpsAccuracyThresholdMeters: 500 })).status).toBe(200);
+    jest.setSystemTime(new Date("2027-01-03T07:00:00+03:00"));
+    const scheduledReject = await adminPunch("check_out", { accuracy: 200 });
+    expect(scheduledReject.status).toBe(403);
+    expect(scheduledReject.body.code).toBe("LOW_LOCATION_ACCURACY");
+    expect((await adminPunch("check_out", { accuracy: 150 })).status).toBe(200);
+  } finally {
+    jest.useRealTimers();
+    await pool.query("DELETE FROM user_shift_assignments WHERE user_id=99");
+  }
+
+  expect((await pool.query("SELECT * FROM payroll_months ORDER BY month")).rows).toEqual(payrollBefore);
+});
+
+test("factory policy keeps minimum permissions, revision conflicts, compatibility keys and financial snapshots intact", async () => {
+  const settingsHeaders = { ...headers, "x-permissions": "manage_settings" };
+  const hrHeaders = { ...headers, "x-permissions": "manage_hr" };
+  expect((await fetch(`${base}/factory-attendance`, { headers: hrHeaders })).status).toBe(403);
+  expect((await fetch(`${base}/factory-attendance`, { headers })).status).toBe(403);
+  const initial = await (await fetch(`${base}/factory-attendance`, { headers: settingsHeaders })).json() as any;
+  expect(initial.configured).toBe(true);
+  expect(initial.revision).toMatch(/^[a-f0-9]{64}$/);
+  const sessionId = await createSession(1, new Date("2026-01-01T08:00:00+03:00"), new Date("2026-01-01T16:00:00+03:00"));
+  const sessionBefore = (await pool.query("SELECT policy_snapshot FROM attendance_sessions WHERE id=$1", [sessionId])).rows[0];
+  const payrollBefore = (await pool.query("SELECT * FROM payroll_months")).rows;
+  const { configured: _configured, revision, ...editable } = initial;
+  const save = (body: any) => fetch(`${base}/factory-attendance`, {
+    method: "PUT", headers: settingsHeaders, body: JSON.stringify(body),
+  });
+  const responses = await Promise.all([
+    save({ ...editable, revision, weeklyRestDay: "saturday", overtimeMultiplier: 1.75, restDayOvertimeEnabled: false }),
+    save({ ...editable, revision, weeklyRestDay: "sunday", overtimeMultiplier: 2 }),
+  ]);
+  expect(responses.map(r => r.status).sort()).toEqual([200, 409]);
+  const winner = await responses.find(r => r.status === 200)!.json() as any;
+  const conflict = await responses.find(r => r.status === 409)!.json() as any;
+  expect(conflict.code).toBe("SETTINGS_CONFLICT");
+  expect(winner.revision).not.toBe(revision);
+  // Replay exactly the winning request after a simulated lost response.
+  const winningIndex = responses.findIndex(r => r.status === 200);
+  const replay = await save(winningIndex === 0
+    ? { ...editable, revision, weeklyRestDay: "saturday", overtimeMultiplier: 1.75, restDayOvertimeEnabled: false }
+    : { ...editable, revision, weeklyRestDay: "sunday", overtimeMultiplier: 2 });
+  expect(replay.status).toBe(200);
+  expect((await replay.json() as any).revision).toBe(winner.revision);
+  const legacy = Object.fromEntries((await pool.query(
+    "SELECT setting_key,setting_value FROM system_settings WHERE setting_key IN ('weekly_holiday_day','overtime_factor','enable_holiday_overtime')",
+  )).rows.map(row => [row.setting_key, row.setting_value]));
+  expect(legacy).toEqual({ weekly_holiday_day: winner.weeklyRestDay, overtime_factor: winner.overtimeMultiplier.toFixed(2),
+    enable_holiday_overtime: String(winner.restDayOvertimeEnabled) });
+  const hrView = await (await fetch(`${base}/hr/data`, { headers: hrHeaders })).json() as any;
+  expect(hrView.factoryPolicy.weeklyRestDay).toBe(winner.weeklyRestDay);
+  expect(hrView.factoryPolicy.overtimeMultiplier).toBe(winner.overtimeMultiplier);
+  // The legacy HR editor must preserve the latest centrally owned settings,
+  // even when its request contains the older complete policy.
+  const hrSave = await fetch(`${base}/hr/attendance-policy`, { method: "PUT", headers: hrHeaders,
+    body: JSON.stringify({ ...policy, weeklyRestDay: "monday", overtimeMultiplier: 3 }) });
+  expect(hrSave.status).toBe(200);
+  expect((await hrSave.json() as any).weeklyRestDay).toBe(winner.weeklyRestDay);
+  expect((await pool.query("SELECT policy_snapshot FROM attendance_sessions WHERE id=$1", [sessionId])).rows[0]).toEqual(sessionBefore);
+  expect((await pool.query("SELECT * FROM payroll_months")).rows).toEqual(payrollBefore);
+});
+
+test("linked-site removal fails atomically until HR unlinks it; no legacy point reappears", async () => {
+  const sites = [
+    { id: "safe-main", name: "Main fixture", latitude: 24, longitude: 46, radiusMeters: 300 },
+    { id: "safe-other", name: "Other fixture", latitude: 25, longitude: 47, radiusMeters: 300 },
+  ];
+  const save = (body: any) => fetch(`${base}/factory-attendance`, {
+    method: "PUT", headers: adminHeaders, body: JSON.stringify(body),
+  });
+  expect((await save({ sites, scheduledAttendance: true })).status).toBe(200);
+  await pool.query(`INSERT INTO shift_definitions(id,name_ar,start_time,end_time,allowed_site_ids)
+    VALUES('safe-site-shift','Fixture','07:00','15:00','["safe-other"]'::jsonb)`);
+  try {
+    const before = await readAttendancePolicy();
+    const removal = await save({ sites: [sites[0]], scheduledAttendance: true, weeklyRestDay: "monday" });
+    expect(removal.status).toBe(409);
+    expect(await removal.json()).toMatchObject({ code: "SITE_IN_USE" });
+    expect(await readAttendancePolicy()).toEqual(before);
+    await pool.query("UPDATE shift_definitions SET allowed_site_ids=NULL WHERE id='safe-site-shift'");
+    expect((await save({ sites: [sites[0]], scheduledAttendance: true })).status).toBe(200);
+    const after = await (await fetch(`${base}/factory-attendance`, { headers: adminHeaders })).json() as any;
+    expect(after.sites).toEqual([sites[0]]);
+    expect((await readAttendancePolicy()).centerLat).toBeNull();
+    // Open-session geofencing also requires a real approved site. Removing
+    // the last point cannot fall back to the legacy center or disable checks.
+    expect((await save({ sites: [], scheduledAttendance: false })).status).toBe(400);
+    expect((await readAttendancePolicy()).sites).toEqual([sites[0]]);
+    const invalid = await save({ sites: [{ ...sites[0], latitude: 100 }], scheduledAttendance: true });
+    expect(invalid.status).toBe(400);
+  } finally {
+    await pool.query("DELETE FROM shift_definitions WHERE id='safe-site-shift'");
+  }
+});
+
+test("factory response distinguishes unconfigured defaults from server-approved sites", async () => {
+  await pool.query("DELETE FROM system_settings WHERE setting_key='attendance_session_policy'");
+  const response = await fetch(`${base}/factory-attendance`, { headers: adminHeaders });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ configured: false, sites: [], scheduledAttendance: false });
+});
+
+test("removing a linked site and adding a replacement in the same draft cannot reuse its identity", async () => {
+  const sites = [
+    { id: "site-1", name: "First fixture", latitude: 24, longitude: 46, radiusMeters: 300 },
+    { id: "site-2", name: "Linked fixture", latitude: 25, longitude: 47, radiusMeters: 300 },
+  ];
+  const save = (sites: unknown[]) => fetch(`${base}/factory-attendance`, {
+    method: "PUT", headers: adminHeaders, body: JSON.stringify({ sites, scheduledAttendance: true }),
+  });
+  expect((await save(sites)).status).toBe(200);
+  await pool.query(`INSERT INTO shift_definitions(id,name_ar,start_time,end_time,allowed_site_ids)
+    VALUES('replace-linked-shift','Fixture','07:00','15:00','["site-2"]'::jsonb)`);
+  try {
+    const before = await readAttendancePolicy();
+    const replacement = { name: "Different location", latitude: 26, longitude: 48, radiusMeters: 300 };
+    // The current editor sends a stable independent ID; older clients may
+    // omit it. Neither may inherit the removed site's positional identity.
+    for (const next of [{ ...replacement, id: "site-independent-fixture" }, replacement]) {
+      const response = await save([sites[0], next]);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "SITE_IN_USE" });
+      expect(await readAttendancePolicy()).toEqual(before);
+      expect((await pool.query("SELECT allowed_site_ids FROM shift_definitions WHERE id='replace-linked-shift'"))
+        .rows[0].allowed_site_ids).toEqual(["site-2"]);
+    }
+    // Duplicate explicit IDs must not get silently renamed into another site.
+    expect((await save([sites[0], { ...replacement, id: sites[0].id }])).status).toBe(400);
+    expect(await readAttendancePolicy()).toEqual(before);
+  } finally {
+    await pool.query("DELETE FROM shift_definitions WHERE id='replace-linked-shift'");
+  }
+});
+
+test("concurrent shift linking and site removal cannot commit a dangling site reference", async () => {
+  const sites = [
+    { id: "race-kept", name: "Kept fixture", latitude: 24, longitude: 46, radiusMeters: 300 },
+    { id: "race-removed", name: "Removed fixture", latitude: 25, longitude: 47, radiusMeters: 300 },
+  ];
+  expect((await fetch(`${base}/factory-attendance`, { method: "PUT", headers: adminHeaders,
+    body: JSON.stringify({ sites, scheduledAttendance: true }) })).status).toBe(200);
+  try {
+    const [shift, removal] = await Promise.all([
+      fetch(`${base}/hr/shifts`, { method: "POST", headers: adminHeaders, body: JSON.stringify({
+        id: "race-shift", name_ar: "Fixture", start_time: "07:00", end_time: "15:00",
+        allowed_site_ids: ["race-removed"],
+      }) }),
+      fetch(`${base}/factory-attendance`, { method: "PUT", headers: adminHeaders,
+        body: JSON.stringify({ sites: [sites[0]], scheduledAttendance: true }) }),
+    ]);
+    expect([[201, 409], [400, 200]]).toContainEqual([shift.status, removal.status]);
+    const { rows } = await pool.query("SELECT allowed_site_ids FROM shift_definitions WHERE id='race-shift'");
+    const allowed = new Set((await readAttendancePolicy()).sites.map(site => site.id));
+    expect(rows.every(row => row.allowed_site_ids.every((id: string) => allowed.has(id)))).toBe(true);
+  } finally {
+    await pool.query("DELETE FROM shift_definitions WHERE id='race-shift'");
+  }
 });
 
 test("historical Friday retains its shift accounting and the audit flags overlapping sessions", () => {

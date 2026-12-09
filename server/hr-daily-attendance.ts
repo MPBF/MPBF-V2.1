@@ -151,6 +151,9 @@ export type DailyAttendanceRow = {
   regularMinutes: number;
   overtimeMinutes: number;
   actualMinutes: number;
+  /** Verified entitlement, separate from display-only late/early clock metrics. */
+  payrollShortfallMinutes?: number;
+  payrollTargetMinutes?: number;
   lateMinutes: number;
   earlyDepartureMinutes: number;
   status: DailyAttendanceStatus;
@@ -653,6 +656,9 @@ export function computeDailyAttendanceRange(input: DailyAttendanceInput): DailyA
           regularMinutes,
           overtimeMinutes,
           actualMinutes,
+          payrollShortfallMinutes: status === "present" || status === "late" || status === "early_departure"
+            ? primaryCalc.shortfallMinutes ?? 0 : undefined,
+          payrollTargetMinutes: primaryCalc.basicTargetMinutes,
           lateMinutes,
           earlyDepartureMinutes,
           status,

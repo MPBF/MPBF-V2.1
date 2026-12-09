@@ -9,6 +9,7 @@ import {
   History,
   MapPin,
   Printer,
+  Eye,
   Search,
   ShieldAlert,
   X,
@@ -150,12 +151,14 @@ export default function HumanResourcesOperations({
   shifts = [],
   factorySites = [],
   refreshToken = 0,
+  canCorrectAttendance = false,
 }: {
   tab: OperationsTab;
   employees: HrEmployee[];
   shifts?: HrShiftOption[];
   factorySites?: HrSiteOption[];
   refreshToken?: number;
+  canCorrectAttendance?: boolean;
 }) {
   const isEn = i18n.language === "en";
   const tx = (ar: string, en: string) => (isEn ? en : ar);
@@ -413,23 +416,70 @@ export default function HumanResourcesOperations({
       absent: row.absentDays,
       incomplete: row.incompleteDays,
       overtime: formatMinutesLong(row.overtimeMinutes),
+      cells: [
+        `${tx("القسم", "Section")}: ${sectionName(row)}\n${tx("الوردية", "Shift")}: ${shifts.find(shift => shift.id === shiftFilter)?.[isEn ? "name_en" : "name_ar"] || tx("كل الورديات", "All shifts")}`,
+        `${tx("الحضور", "Attended")}: ${row.attendedDays}\n${tx("المجدول", "Scheduled")}: ${row.scheduledDays}\n${tx("أيام العمل", "Work days")}: ${row.daysWorked}`,
+        `${tx("غياب", "Absent")}: ${row.absentDays}\n${tx("إجازة", "Leave")}: ${row.leaveDays}\n${tx("استثناء", "Excused")}: ${row.excusedDays}\n${tx("راحة", "Rest")}: ${row.restDays}\n${tx("ناقص", "Incomplete")}: ${row.incompleteDays}`,
+        `${tx("فعلي", "Actual")}: ${formatMinutesLong(row.actualMinutes)}\n${tx("أساسي", "Regular")}: ${formatMinutesLong(row.regularMinutes)}\n${tx("إضافي", "Overtime")}: ${formatMinutesLong(row.overtimeMinutes)}\n${tx("تأخير", "Late")}: ${formatMinutesLong(row.lateMinutes)} (${row.lateCount})\n${tx("انصراف مبكر", "Early out")}: ${formatMinutesLong(row.earlyDepartureMinutes)} (${row.earlyDepartureCount})\n${tx("الالتزام", "Adherence")}: ${row.adherenceRate == null ? "—" : `${row.adherenceRate}%`}`,
+      ],
     })),
   });
 
-  const runReport = async (kind: "print" | "pdf" | "excel", rows = summary) => {
+  const reportFilters = () => [
+    `${tx("الفترة", "Period")}: ${tab === "audit" ? auditDate : `${periodRange.from} – ${periodRange.to}`}`,
+    `${translate("القسم")}: ${sections.find(([id]) => id === sectionFilter)?.[1] || translate("كل الأقسام")}`,
+    `${translate("الموظف")}: ${employees.find(emp => String(emp.id) === userFilter) ? employeeName(employees.find(emp => String(emp.id) === userFilter)!) : translate("كل الموظفين")}`,
+    `${tx("الوردية", "Shift")}: ${shifts.find(item => item.id === shiftFilter)?.[isEn ? "name_en" : "name_ar"] || tx("كل الورديات", "All shifts")}`,
+    ...(tab === "audit" ? [
+      `${tx("الحالة", "Status")}: ${statusFilter ? statusLabel(statusFilter as DailyAttendanceStatus) : tx("كل الحالات", "All statuses")}`,
+      `${tx("الموقع", "Site")}: ${siteOptions.find(([id]) => id === siteFilter)?.[1] || tx("كل المواقع", "All sites")}`,
+      `${tx("بحث", "Search")}: ${searchText.trim() || tx("بدون", "None")}`,
+    ] : [`${tx("بحث", "Search")}: ${searchText.trim() || tx("بدون", "None")}`]),
+  ];
+  const dailyReport = (): MonthlyReport => ({
+    language: isEn ? "en" : "ar",
+    title: tx("سجل الحضور اليومي", "Daily Attendance Log"),
+    month: auditDate,
+    filters: reportFilters(),
+    headers: [tx("الموظف", "Employee"), tx("الوردية", "Shift"), tx("البصمات والموقع", "Punches & site"), tx("ساعات العمل", "Work time"), tx("الاستثناءات", "Exceptions"), tx("الحالة", "Status")],
+    columnWidths: [24, 14, 19, 13, 14, 16],
+    rows: dailyRows.map(row => ({
+      nameAr: row.displayNameAr || row.displayName || row.username || `#${row.userId}`,
+      nameEn: row.displayName || row.username || `#${row.userId}`,
+      section: row.sectionName || "—", worked: "", days: 0, absent: 0, incomplete: 0, overtime: "",
+      cells: [
+        `${row.sectionName || "—"}\n${tx("المعرف", "ID")}: ${row.userId}`,
+        `${displayShiftName(row)}\n${row.shiftStartTime || "—"}–${row.shiftEndTime || "—"}`,
+        `${tx("حضور", "In")}: ${formatRiyadhClock(row.checkInAt, row.date)}\n${tx("بداية الاستراحة", "Break start")}: ${formatRiyadhClock(row.breakStartAt, row.date)}\n${tx("نهاية الاستراحة", "Break end")}: ${formatRiyadhClock(row.breakEndAt, row.date)}\n${tx("انصراف", "Out")}: ${formatRiyadhClock(row.checkOutAt, row.date)}\n${row.siteName || "—"}${row.siteDistanceMeters == null ? "" : ` (${row.siteDistanceMeters}m)`}`,
+        `${tx("أساسي", "Regular")}: ${formatHM(row.regularMinutes)}\n${tx("إضافي", "Overtime")}: ${formatHM(row.overtimeMinutes)}\n${tx("فعلي", "Actual")}: ${formatHM(row.actualMinutes)}`,
+        `${tx("تأخير", "Late")}: ${formatMinutesShort(row.lateMinutes)}\n${tx("انصراف مبكر", "Early")}: ${formatMinutesShort(row.earlyDepartureMinutes)}\n${row.flags.map(flag => flag.replace(/_/g, " ")).join(", ") || "—"}\n${row.correctionCount ? `${tx("تصحيحات", "Corrections")}: ${row.correctionCount}` : ""}`,
+        statusLabel(row.status),
+      ],
+    })),
+  });
+  const periodPrintReport = (rows: PeriodAttendanceSummaryRow[]) => {
+    const report = monthlyReport(rows);
+    return { ...report, filters: reportFilters(), headers: [tx("الموظف والقسم", "Employee & section"), tx("الحضور", "Attendance"), tx("الغياب والحالات", "Absence & status"), tx("الساعات والفروقات", "Hours & exceptions")], columnWidths: [26, 19, 24, 31] };
+  };
+
+  const runReport = async (kind: "print" | "preview" | "pdf" | "excel", rows = summary) => {
     const started = performance.now();
-    const context = { format: kind, record_count: rows.length };
+    const context = { format: kind === "preview" ? "print" as const : kind, record_count: rows.length };
     trackEvent("monthly_report", { stage: "started", ...context });
     setBusy(kind);
     setError("");
+    const previewWindow = (kind === "preview" ? window.open("about:blank", "_blank") : undefined) || undefined;
+    if (kind === "preview" && !previewWindow) { setBusy(""); setError(tx("اسمح بالنوافذ المنبثقة لفتح المعاينة.", "Allow pop-ups to open the preview.")); return; }
     try {
-      const report = monthlyReport(rows);
+      const report = tab === "audit" ? dailyReport() : (kind === "excel" ? monthlyReport(rows) : periodPrintReport(rows));
       const module = await import("../lib/hr-monthly-report");
-      if (kind === "print") await module.printMonthlyReport(report);
+      if (kind === "print") await module.printMonthlyReport(report, undefined, true);
+      else if (kind === "preview") await module.printMonthlyReport(report, previewWindow);
       else if (kind === "pdf") await module.downloadMonthlyPdf(report);
       else await module.downloadMonthlyExcel(report);
       trackEvent("monthly_report", { stage: "result", ...context, outcome: "ready", duration_ms: performance.now() - started });
     } catch (cause) {
+      previewWindow?.close();
       trackEvent("monthly_report", { stage: "result", ...context, ...analyticsFailure(cause), duration_ms: performance.now() - started });
       setError((cause as Error).message);
     } finally {
@@ -651,6 +701,11 @@ export default function HumanResourcesOperations({
                   : tx(`الاستثناءات الإدارية (${visibleExceptions.length})`, `Absence exceptions (${visibleExceptions.length})`)}
               </button>
             </div>
+            <div className="hr-export-actions">
+              <button type="button" disabled={loading || !!busy} onClick={() => void runReport("preview")}><Eye size={16} /> {tx("معاينة التقرير", "Preview report")}</button>
+              <button type="button" disabled={loading || !!busy} onClick={() => void runReport("print")}><Printer size={16} /> {tx("طباعة مباشرة", "Print directly")}</button>
+              <button type="button" disabled={loading || !!busy} onClick={() => void runReport("pdf")}><FileDown size={16} /> PDF</button>
+            </div>
 
             {dailyCounts && (
               <div className="hr-daily-kpi-bar" role="group" aria-label={tx("ملخص حالات اليوم", "Daily status summary")}>
@@ -756,7 +811,7 @@ export default function HumanResourcesOperations({
                           </div>
                         </td>
                         <td>
-                          <button
+                          {canCorrectAttendance ? <button
                             type="button"
                             className="hr-icon-action"
                             disabled={loading || busy !== ""}
@@ -767,7 +822,7 @@ export default function HumanResourcesOperations({
                             }}
                           >
                             <Edit3 size={14} /> {tx("تصحيح", "Correct")}
-                          </button>
+                          </button> : <span className="muted-text" title={tx("لا تملك صلاحية تصحيح الحضور", "Attendance correction permission required")}>—</span>}
                         </td>
                       </tr>
                     );
@@ -815,7 +870,10 @@ export default function HumanResourcesOperations({
                   {tx("آخر 7 أيام", "Last 7 days")}
                 </button>
                 <button type="button" disabled={loading || !!busy} onClick={() => void runReport("print")}>
-                  <Printer size={16} /> {translate("طباعة الكل")}
+                  <Printer size={16} /> {tx("طباعة مباشرة", "Print directly")}
+                </button>
+                <button type="button" disabled={loading || !!busy} onClick={() => void runReport("preview")}>
+                  <Eye size={16} /> {tx("معاينة التقرير", "Preview report")}
                 </button>
                 <button type="button" disabled={loading || !!busy} onClick={() => void runReport("excel")}>
                   <Download size={16} /> Excel
@@ -922,13 +980,15 @@ export default function HumanResourcesOperations({
               </div>
             </div>
 
-            <AttendanceWorkbook
-              month={activeMonth}
-              userId={userFilter}
-              sectionId={sectionFilter}
-              disabled={loading || !!busy}
-              onSaved={() => void load()}
-            />
+            {canCorrectAttendance
+              ? <AttendanceWorkbook
+                  month={activeMonth}
+                  userId={userFilter}
+                  sectionId={sectionFilter}
+                  disabled={loading || !!busy}
+                  onSaved={() => void load()}
+                />
+              : <p className="muted-text" role="note">{tx("إدخال وتصحيح السجل متاحان للمخولين فقط.", "Attendance entry and correction are restricted to authorized staff.")}</p>}
           </>
         )}
 
@@ -1084,11 +1144,11 @@ export default function HumanResourcesOperations({
           to={periodRange.to}
           reloadVersion={drilldownVersion}
           onClose={() => setDrilldownEmployee(null)}
-          onCorrect={(row) => setCorrectionRow(row)}
+          onCorrect={(row) => { if (canCorrectAttendance) setCorrectionRow(row); }}
         />
       )}
 
-      {correctionRow && (
+      {canCorrectAttendance && correctionRow && (
         <AttendanceCorrectionModal
           row={correctionRow}
           onClose={() => setCorrectionRow(null)}

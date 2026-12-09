@@ -43,7 +43,7 @@ router.get("/", wrap(async (req, res) => {
   res.send(file);
 }));
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 3 * 1024 * 1024, files: 1, fields: 0, parts: 1 } });
-router.post("/preview", (req, res, next) => {
+router.post("/preview", requireAnyPermission("manage_attendance", "admin"), (req, res, next) => {
   upload.single("file")(req, res, error => {
     if (error) return res.status(400).json({ message: "ارفع ملف XLSX واحدًا لا يتجاوز 3 ميجابايت." });
     next();
@@ -92,7 +92,7 @@ router.post("/preview", (req, res, next) => {
   previews.set(preview.id, { owner: req.user!.id, scope, preview, corrections: parsed.flatMap(value => value.correction ? [value.correction] : []) });
   res.json(preview);
 }));
-router.post("/commit", wrap(async (req, res) => {
+router.post("/commit", requireAnyPermission("manage_attendance", "admin"), wrap(async (req, res) => {
   const body = z.object({ previewId: z.string().uuid() }).strict().safeParse(req.body);
   if (!body.success) workbookError("مرجع المعاينة غير صالح.");
   const saved = previews.get(body.data.previewId);

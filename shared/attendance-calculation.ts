@@ -20,6 +20,7 @@ export type AttendancePolicy = {
   overtimeMultiplier?: number;
   cutoffAt?: string;
   gpsAccuracyThresholdMeters?: number;
+  gpsAccuracyEnforced?: boolean;
   allowedSites?: AttendanceSiteSnapshot[];
   shiftLocation?: { latitude: number; longitude: number; radiusMeters: number };
   creditStartAt?: string;

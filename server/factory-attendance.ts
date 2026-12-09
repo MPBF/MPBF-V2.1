@@ -1,9 +1,13 @@
-import { system_settings } from "@shared/schema";
+import { shift_definitions, system_settings } from "@shared/schema";
+import { sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
 import { requireAnyPermission } from "./auth";
 import {
   ATTENDANCE_POLICY_KEY,
+  ATTENDANCE_SETTINGS_LOCK,
+  attendancePolicyRevision,
   WEEKLY_REST_DAYS,
   attendancePolicyInput,
   effectiveFactorySites,
@@ -17,6 +21,7 @@ const router = Router();
 router.use(requireAnyPermission("manage_settings", "admin"));
 
 const factoryAttendanceUpdateInput = z.object({
+  revision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   sites: z.array(siteInput).max(30),
   scheduledAttendance: z.boolean(),
   gpsAccuracyThresholdMeters: z.number().int().min(20).max(1000).optional(),
@@ -26,45 +31,87 @@ const factoryAttendanceUpdateInput = z.object({
   restDayOvertimeEnabled: z.boolean().optional(),
   maxDailyOvertimeHours: z.number().int().min(0).max(8).optional(),
   shiftOverridePriority: z.enum(["shift_overrides_factory", "factory_only"]).optional(),
-}).strict();
+}).strict().refine(value => {
+  const explicitIds = value.sites.flatMap(site => site.id ? [site.id] : []);
+  return new Set(explicitIds).size === explicitIds.length;
+}, { message: "يجب أن يكون لكل موقع معرّف مستقل" });
+
+function presentPolicy(policy: Awaited<ReturnType<typeof readAttendancePolicy>>) {
+  return {
+    configured: policy.configured,
+    revision: attendancePolicyRevision(policy),
+    scheduledAttendance: policy.scheduledAttendance ?? false,
+    sites: effectiveFactorySites(policy),
+    gpsAccuracyThresholdMeters: policy.gpsAccuracyThresholdMeters,
+    weeklyRestDay: policy.weeklyRestDay,
+    dailyBasicHours: policy.dailyBasicHours,
+    overtimeMultiplier: policy.overtimeMultiplier,
+    restDayOvertimeEnabled: policy.restDayOvertimeEnabled,
+    maxDailyOvertimeHours: policy.maxDailyOvertimeHours,
+    shiftOverridePriority: policy.shiftOverridePriority,
+  };
+}
 
 router.get("/", async (_req, res, next) => {
   try {
     const policy = await readAttendancePolicy();
     res.set("Cache-Control", "private, no-store");
-    res.json({
-      scheduledAttendance: policy.scheduledAttendance ?? false,
-      sites: effectiveFactorySites(policy),
-      gpsAccuracyThresholdMeters: policy.gpsAccuracyThresholdMeters,
-      weeklyRestDay: policy.weeklyRestDay,
-      dailyBasicHours: policy.dailyBasicHours,
-      overtimeMultiplier: policy.overtimeMultiplier,
-      restDayOvertimeEnabled: policy.restDayOvertimeEnabled,
-      maxDailyOvertimeHours: policy.maxDailyOvertimeHours,
-      shiftOverridePriority: policy.shiftOverridePriority,
-    });
+    res.json(presentPolicy(policy));
   } catch (error) { next(error); }
 });
 
 router.put("/", async (req, res, next) => {
   try {
-    const update = factoryAttendanceUpdateInput.parse(req.body);
+    const { revision, ...update } = factoryAttendanceUpdateInput.parse(req.body);
     if (update.scheduledAttendance && !update.sites.length) {
       return res.status(400).json({ message: "أضف موقع حضور واحدًا على الأقل قبل تفعيل الورديات." });
     }
-    const normalizedSites = normalizeFactorySites(update.sites);
-    const { configured, ...previous } = await readAttendancePolicy();
-    const merged = {
-      ...previous,
-      ...update,
-      sites: normalizedSites,
-      geofenceEnabled: update.scheduledAttendance || previous.geofenceEnabled,
-    };
-    const value = attendancePolicyInput.parse(merged);
+    // Missing IDs are new identities, not positions in a list. Positional IDs
+    // could reuse a removed linked site's identity for an unrelated replacement.
+    // Keep deterministic normalization only for reading historical policies.
+    const normalizedSites = normalizeFactorySites(update.sites.map(site => ({
+      ...site, id: site.id ?? `site-${randomUUID()}`,
+    })));
     const now = new Date();
     const actorId = req.user!.id;
 
-    await db.transaction(async (tx) => {
+    const saved = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${ATTENDANCE_SETTINGS_LOCK})`);
+      const current = await readAttendancePolicy(tx);
+      if (revision && revision !== attendancePolicyRevision(current)) {
+        // Recover a committed save whose HTTP reply was lost. Never reapply a
+        // stale payload: only acknowledge it if every submitted field already
+        // equals the current server value.
+        const presented = presentPolicy(current);
+        const desired = { ...update, sites: normalizedSites };
+        if (Object.entries(desired).every(([key, value]) =>
+          JSON.stringify(presented[key as keyof typeof presented]) === JSON.stringify(value))) {
+          return current;
+        }
+        throw Object.assign(new Error("تغيرت إعدادات الحضور. أعد تحميلها وراجع مسودتك قبل الحفظ."), {
+          status: 409, code: "SETTINGS_CONFLICT",
+          message_en: "Attendance settings changed. Reload and review your draft before saving.",
+        });
+      }
+      const keptIds = new Set(normalizedSites.map(site => site.id));
+      const removedIds = new Set(effectiveFactorySites(current).filter(site => !keptIds.has(site.id)).map(site => site.id));
+      if (removedIds.size) {
+        const shifts = await tx.select({ siteIds: shift_definitions.allowed_site_ids }).from(shift_definitions);
+        if (shifts.some(shift => shift.siteIds?.some(id => removedIds.has(id)))) {
+          throw Object.assign(new Error("هذا الموقع مرتبط بوردية. عدّل مواقع الوردية في الموارد البشرية قبل إزالته."), {
+            status: 409, code: "SITE_IN_USE",
+            message_en: "This site is linked to a shift. Update the shift sites in HR before removing it.",
+          });
+        }
+      }
+      const { configured: _configured, ...previous } = current;
+      // Once the explicit site list is saved it is authoritative. Retaining
+      // legacy center coordinates could silently resurrect a removed site.
+      const value = attendancePolicyInput.parse({
+        ...previous, ...update, sites: normalizedSites,
+        centerLat: null, centerLng: null,
+        geofenceEnabled: update.scheduledAttendance || previous.geofenceEnabled,
+      });
       const upsert = async (key: string, settingValue: string, settingType: string, description: string) => {
         await tx.insert(system_settings).values({
           setting_key: key,
@@ -89,20 +136,22 @@ router.put("/", async (req, res, next) => {
       if (value.restDayOvertimeEnabled !== undefined) {
         await upsert("enable_holiday_overtime", String(value.restDayOvertimeEnabled), "boolean", "تفعيل احتساب إضافي في يوم العطلة");
       }
+      return readAttendancePolicy(tx);
     });
 
-    res.json({
-      scheduledAttendance: value.scheduledAttendance ?? false,
-      sites: normalizedSites,
-      gpsAccuracyThresholdMeters: value.gpsAccuracyThresholdMeters ?? previous.gpsAccuracyThresholdMeters,
-      weeklyRestDay: value.weeklyRestDay ?? previous.weeklyRestDay,
-      dailyBasicHours: value.dailyBasicHours ?? previous.dailyBasicHours,
-      overtimeMultiplier: value.overtimeMultiplier ?? previous.overtimeMultiplier,
-      restDayOvertimeEnabled: value.restDayOvertimeEnabled ?? previous.restDayOvertimeEnabled,
-      maxDailyOvertimeHours: value.maxDailyOvertimeHours ?? previous.maxDailyOvertimeHours,
-      shiftOverridePriority: value.shiftOverridePriority ?? previous.shiftOverridePriority,
+    res.set("Cache-Control", "private, no-store").json(presentPolicy(saved));
+  } catch (error) {
+    if (error instanceof z.ZodError) return res.status(400).json({
+      message: "راجع قيم سياسة الحضور وحدد موقعًا صالحًا قبل الحفظ.",
+      message_en: "Review attendance policy values and select a valid site before saving.",
     });
-  } catch (error) { next(error); }
+    if (error && typeof error === "object" && "code" in error &&
+        (error.code === "SITE_IN_USE" || error.code === "SETTINGS_CONFLICT")) {
+      const conflict = error as Error & { code: string; message_en: string };
+      return res.status(409).json({ code: conflict.code, message: conflict.message, message_en: conflict.message_en });
+    }
+    next(error);
+  }
 });
 
 export default router;

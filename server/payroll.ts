@@ -12,6 +12,7 @@ import { actualPayrollMonth, readPayrollMonth, readPayrollReview } from "./payro
 import { createPayrollTemplate, createSavedPayrollWorkbook, parsePayrollWorkbook } from "./payroll-excel";
 import { arabicPayrollError } from "./payroll-errors";
 import { attendanceWorkbookBranding } from "./attendance-workbook-store";
+import { payrollConfigIssues, readPayrollRules, validPayrollRules } from "./payroll-rules";
 
 const router = Router();
 const permission = (...required: string[]) => (req: Request, res: Response, next: NextFunction) => {
@@ -22,8 +23,9 @@ const permission = (...required: string[]) => (req: Request, res: Response, next
   return res.status(403).json({ message: english ? "You do not have payroll permission." : "لا تملك صلاحية مسير الرواتب." });
 };
 const write = permission("manage_payroll", "admin");
+const canApprove = (req: Request) => (req.user?.permissions ?? []).some(key => ["approve_payroll", "admin", "*"].includes(key));
 const canReopen = (req: Request) => (req.user?.permissions ?? []).some(key => ["reopen_payroll", "admin", "*"].includes(key));
-const readMonth = async (month: string, req: Request) => ({ ...await readPayrollMonth(month), canReopen: canReopen(req) });
+const readMonth = async (month: string, req: Request) => ({ ...await readPayrollMonth(month), canApprove: canApprove(req), canReopen: canReopen(req) });
 // Mount independently of hr.ts: attendance access is not a financial grant.
 router.use(permission("view_payroll", "manage_payroll", "admin"));
 router.use((_req, res, next) => { res.set("Cache-Control", "private, no-store"); next(); });
@@ -51,6 +53,7 @@ async function savePreview(month: string, base: number, entries: PayrollEntry[],
     await tx.insert(payroll_previews).values({ id, month, revision: base, actor_id: actor, entries, expires_at: expires });
   });
   return { id, month, revision: base, entries, totals: payrollTotals(entries, month),
+    configIssues: payrollConfigIssues(entries, current.ruleDefaults?.configured),
     changes: payrollChanges(current.entries, entries), expiresAt: expires.toISOString() };
 }
 router.get("/:month", route(async (req, res) => res.json(await readMonth(req.params.month, req))));
@@ -80,7 +83,37 @@ router.get("/:month/report", route(async (req, res) => {
   }
   res.json(current);
 }));
-// Same financial grants as the month report; this is not an employee self-service API.
+// Same financial grants as the month report; returns only committed employee-scoped payslip payloads.
+router.get("/:month/payslips", route(async (req, res) => {
+  const expectedRevision = req.query.revision == null ? null
+    : z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.number().int().positive().max(2147483647)).parse(req.query.revision);
+  const current = await readPayrollMonth(req.params.month);
+  const english = req.get("Accept-Language")?.startsWith("en");
+  if (current.revision < 1 || current.entries.length === 0) {
+    return res.status(409).json({ message: english
+      ? "Save a payroll with employees before downloading payslips."
+      : "احفظ مسيرًا يحتوي على موظفين قبل تنزيل قسائم الرواتب." });
+  }
+  if (expectedRevision !== null && current.revision !== expectedRevision) {
+    payrollError("Payroll changed. Reload the month.", 409);
+  }
+  const employeesById = new Map(current.employees.map(item => [item.id, item]));
+  const payslips = current.entries.map(entry => {
+    const totals = current.totals[String(entry.userId)];
+    if (!totals) payrollError("Payroll is incomplete.", 409);
+    const employee = employeesById.get(entry.userId) ??
+      { id: entry.userId, nameAr: null, nameEn: null, username: null };
+    return { month: current.month, revision: current.revision, status: current.status, employee, entry, totals };
+  });
+  res.json({
+    month: current.month,
+    revision: current.revision,
+    status: current.status,
+    count: payslips.length,
+    payslips,
+  });
+}));
+// Same financial grants as the month report; employee self-service payslips live under /api/self/payslips.
 router.get("/:month/payslips/:userId", route(async (req, res) => {
   const userId = z.coerce.number().int().positive().parse(req.params.userId);
   const current = await readPayrollMonth(req.params.month);
@@ -117,7 +150,10 @@ router.post("/:month/preview", write, route(async (req, res) => {
     markManualChanges(current.entries, entries);
     entries = entries.map(entry => {
       const previous = current.entries.find(old => old.userId === entry.userId);
+      // Rule snapshots and adjustment audit metadata are server owned.
       entry.overtimeRatePercent = previous?.overtimeRatePercent;
+      entry.adjustments = previous?.adjustments;
+      entry.ruleSnapshot = previous?.ruleSnapshot;
       const financialInputs = (value: PayrollEntry) => ({
         salary: value.salary, food: value.food, other: value.other ?? "0.00", monthlySummary: value.monthlySummary,
         days: value.days.map(({ date, status, minutes, scheduled, attendanceTotals }) =>
@@ -127,12 +163,32 @@ router.post("/:month/preview", write, route(async (req, res) => {
       if (entry.monthlySummary && Number(entry.salary) <= 0) {
         payrollError(`Missing positive basic salary for employee ID: ${entry.userId}`);
       }
-      return same ? { ...entry, calculationVersion: previous.calculationVersion } : { ...entry, calculationVersion: 2 };
+      return same ? { ...entry, calculationVersion: previous.calculationVersion } : {
+        ...entry, calculationVersion: 3, ruleSnapshot: validPayrollRules(current.ruleDefaults) ? current.ruleDefaults : undefined,
+        overtimeRatePercent: undefined, attendancePolicyReview: undefined,
+      };
     });
   }
-  const underReview = input.kind === "attendance" || current.entries.some(entry => entry.attendancePolicyReview);
-  if (underReview) entries = entries.map(entry => ({ ...entry, attendancePolicyReview: true }));
+  if (input.kind === "attendance") entries = entries.map(entry => ({ ...entry, attendancePolicyReview: undefined }));
   res.json(await savePreview(month, input.revision, entries, req.user!.id));
+}));
+router.post("/:month/adjustment-preview", write, route(async (req, res) => {
+  const input = z.object({ revision, userId: z.number().int().positive(),
+    type: z.enum(["reward_overtime", "deduction_absence"]), amount: z.number().finite().positive().max(744),
+    unit: z.enum(["hours", "days"]), reason: z.string().trim().min(1).max(1000),
+  }).strict().parse(req.body);
+  const current = await readPayrollMonth(req.params.month);
+  assertPayrollEditable(current.status);
+  if (input.revision !== current.revision) payrollError("Payroll changed. Reload the month.", 409);
+  if ((input.type === "reward_overtime" && input.unit !== "hours") || (input.unit === "days" && input.amount > 30) ||
+      Math.abs(input.amount * 100 - Math.round(input.amount * 100)) > 1e-8) payrollError("Invalid payroll data: adjustment quantity.");
+  if (!current.entries.some(entry => entry.userId === input.userId)) payrollError("Unknown employee ID: " + input.userId);
+  const entries = current.entries.map(entry => entry.userId !== input.userId ? entry : {
+    ...entry, calculationVersion: 3 as const, ruleSnapshot: validPayrollRules(current.ruleDefaults) ? current.ruleDefaults : undefined, overtimeRatePercent: undefined,
+    adjustments: [...entry.adjustments ?? [], { id: randomUUID(), type: input.type, amount: input.amount, unit: input.unit,
+      reason: input.reason, actorId: req.user!.id, createdAt: new Date().toISOString() }],
+  });
+  res.json(await savePreview(req.params.month, input.revision, entries, req.user!.id));
 }));
 router.post("/:month/import-preview", write, (req, res, next) => {
   // Multer errors happen before the handler; never let them escape as an unhandled error.
@@ -151,11 +207,11 @@ router.post("/:month/import-preview", write, (req, res, next) => {
   assertPayrollEditable(current.status);
   if (base !== current.revision) payrollError("Payroll changed. Reload the month.", 409);
   const entries = await parsePayrollWorkbook(req.file.buffer, month, new Set(current.employees.map(employee => employee.id)), current.entries, current.salaryDefaults);
-  const underReview = current.entries.some(entry => entry.attendancePolicyReview);
-  res.json(await savePreview(month, base, underReview ?
-    entries.map(entry => ({ ...entry, attendancePolicyReview: true,
-      overtimeRatePercent: current.entries.find(previous => previous.userId === entry.userId)?.overtimeRatePercent,
-    })) : entries, req.user!.id));
+  res.json(await savePreview(month, base, entries.map(entry => ({ ...entry,
+    calculationVersion: 3, ruleSnapshot: validPayrollRules(current.ruleDefaults) ? current.ruleDefaults : undefined, overtimeRatePercent: undefined,
+    adjustments: current.entries.find(previous => previous.userId === entry.userId)?.adjustments,
+    attendancePolicyReview: undefined,
+  })), req.user!.id));
 }));
 router.post("/:month/commit", write, route(async (req, res) => {
   const { previewId } = z.object({ previewId: z.string().uuid() }).strict().parse(req.body);
@@ -204,7 +260,7 @@ router.post("/:month/commit", write, route(async (req, res) => {
 
 // Approval, reopening and saves share the same month lock and revision sequence.
 // Reopening changes only the financial state, never the stored amounts or attendance.
-router.post("/:month/approve", write, route(async (req, res) => {
+router.post("/:month/approve", permission("approve_payroll", "admin"), route(async (req, res) => {
   const input = z.object({ revision }).strict().parse(req.body);
   const month = req.params.month;
   monthDays(month);
@@ -216,10 +272,12 @@ router.post("/:month/approve", write, route(async (req, res) => {
     const visibleUsers = await tx.select({ id: users.id }).from(users).where(eq(users.include_in_attendance, true));
     const visibleIds = new Set(visibleUsers.map(user => user.id));
     const entries = validateEntries(month, (current?.entries ?? []).filter(entry => visibleIds.has(entry.userId)), visibleIds);
-    if (current?.entries.some(entry => entry.attendancePolicyReview ||
-      entry.days.some(day => day.attendanceTotals?.creditRule === "eight_hours")))
-      payrollError("Payroll policy approval is required to finalize imported shift attendance.", 409);
     assertPayrollReady(entries, month);
+    if (entries.some(entry => entry.calculationVersion !== 3 || !validPayrollRules(entry.ruleSnapshot)))
+      payrollError("Recalculate payroll using Article 107 before approval.", 409);
+    const rules = await readPayrollRules();
+    if (payrollConfigIssues(entries, rules.configured).length)
+      payrollError("Factory payroll configuration is missing or invalid.", 409);
     const nextRevision = current!.revision + 1;
     await tx.update(payroll_months).set({ status: "approved", revision: nextRevision,
       updated_by: req.user!.id, updated_at: new Date() }).where(eq(payroll_months.month, month));

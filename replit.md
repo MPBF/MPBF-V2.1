@@ -114,6 +114,8 @@ Signed webhook reception is independent of the outbound enabled switch.
 
 - **Daily attendance sessions**: Follow `docs/daily-attendance-sessions.md` and the mobile contract. Recording no longer requires a shift assignment or a fixed shift-time window. Use the shared calculator, frozen session policy and per-user lock; never synthesize checkout/payable hours on expiry or automatically update saved payroll. Apply `0032_daily_attendance_sessions.sql` explicitly in the approved environment, never as startup DDL.
 
+- **Factory settings**: Follow `docs/factory-settings.md` for setting ownership, effective consumers, site editing, revision compatibility and isolated verification commands.
+
 - **Do Not Modify**: `vite.config.ts`, `server/vite.ts`, `drizzle.config.ts`, `package.json` should not be manually edited.
 - **Mobile API Contract**: Do not change field names, data types, or remove fields without updating `attached_assets/MOBILE_APP_API_CONTRACT.md`.
 - **AI Agent SQL**: `DROP`, `DELETE`, `TRUNCATE`, `ALTER` are blocked for safety in `execute_database_query`.

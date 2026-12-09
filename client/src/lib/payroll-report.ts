@@ -1,4 +1,4 @@
-import type { PayrollMonth, PayrollPayslip } from "../../../shared/payroll";
+import type { PayrollMonth, PayrollPayslip, PayrollPayslipsBatch } from "../../../shared/payroll";
 import { loadReportBranding, type ReportBranding } from "./report-branding";
 import { payrollReportCss } from "./payroll-report.css";
 import { payrollPayslipCss } from "./payroll-payslip.css";
@@ -63,11 +63,20 @@ function quantity(value: number | null | undefined, language: Language, maximumF
 }
 
 function overtimeHours(line: PayrollLine) {
+  if ((line.entry.calculationVersion ?? 1) >= 3 && Number.isFinite(line.totals?.overtimeMinutes)) {
+    return Number(line.totals!.overtimeMinutes) / 60;
+  }
   return line.entry.monthlySummary?.overtimeHours ??
     (Number.isFinite(line.totals?.overtimeMinutes) ? Number(line.totals?.overtimeMinutes) / 60 : null);
 }
 
 function absenceDays(line: PayrollLine) {
+  if ((line.entry.calculationVersion ?? 1) >= 3 && Number.isFinite(line.totals?.deductionMinutes)) {
+    const snapshot = (line.entry as typeof line.entry & { ruleSnapshot?: { dailyBasicHours?: number } }).ruleSnapshot;
+    const hoursPerDay = Number.isFinite(snapshot?.dailyBasicHours) && Number(snapshot?.dailyBasicHours) > 0
+      ? Number(snapshot!.dailyBasicHours) : 8;
+    return Number(line.totals!.deductionMinutes) / (hoursPerDay * 60);
+  }
   if (line.entry.monthlySummary) return line.entry.monthlySummary.absenceDays;
   // Include partial-day shortfalls, not only full-day absence records.
   return Number.isFinite(line.totals?.deductionMinutes) ? Number(line.totals?.deductionMinutes) / 480 : null;
@@ -77,6 +86,18 @@ function deductionFormula(entry: PayrollLine["entry"], language: Language) {
   return entry.calculationVersion === 2 || entry.monthlySummary
     ? label(language, "(الأساسي + البدلات) ÷ 30 × الأيام", "(base + allowances) ÷ 30 × days")
     : label(language, "الأساسي ÷ 30 × الأيام (v1)", "base ÷ 30 × days (v1)");
+}
+
+function overtimeFormula(entry: PayrollLine["entry"], language: Language) {
+  if ((entry.calculationVersion ?? 1) < 3) {
+    return label(language, "الأساسي ÷ 30 ÷ 8 × الساعات × 1.5", "Base ÷ 30 ÷ 8 × hours × 1.5");
+  }
+  const snapshot = (entry as typeof entry & { ruleSnapshot?: { dailyBasicHours?: number; overtimeMultiplier?: number } }).ruleSnapshot;
+  const hours = Number.isFinite(snapshot?.dailyBasicHours) ? snapshot!.dailyBasicHours : 8;
+  const multiplier = Number.isFinite(snapshot?.overtimeMultiplier) ? snapshot!.overtimeMultiplier : 1.5;
+  return label(language,
+    `الإضافي: الأجر الأساسي للساعة + (المعامل − 1) × الأجر الأساسي للساعة؛ ساعات الأساس اليومية ${hours}، معامل الإضافي ${multiplier}.`,
+    `Overtime: basic hourly wage + (multiplier − 1) × basic hourly wage; saved daily basic hours ${hours}, overtime multiplier ${multiplier}.`);
 }
 
 function totalMoney(values: unknown[], language: Language) {
@@ -189,9 +210,13 @@ export function payrollReportHtml(report: PayrollMonth, branding: ReportBranding
   ${preliminary ? `<div class="payroll-warning" role="note">${label(language,
      "تنبيه: هذا كشف أولي وغير نهائي؛ توجد إجماليات غير جاهزة أو مفقودة، أو تفاصيل يومية ناقصة/مكررة، أو عناصر معلّقة. راجع القيم قبل استخدامها.",
      "PRELIMINARY — NON-FINAL: totals are missing or not ready, daily details are missing or duplicated, or items remain pending. Review amounts before use.")}</div>` : ""}
-  <p class="payroll-formulas">${label(language,
-    "الإضافي: الأساسي ÷ 30 ÷ 8 × الساعات × 1.5. خصم الإصدار 1: الأساسي ÷ 30 × أيام الغياب. خصم الإصدار 2: (الأساسي + بدل الطعام + البدلات الأخرى) ÷ 30 × أيام الغياب. يعرض التقرير ساعات/أيام الملخص الشهري عند توفره، ولا يحوّلها إلى أيام حضور يومية.",
-    "Overtime: base ÷ 30 ÷ 8 × hours × 1.5. Version 1 deduction: base ÷ 30 × absence days. Version 2 deduction: (base + food + other allowances) ÷ 30 × absence days. Monthly summary hours/days are shown as entered and are not converted into daily attendance records.")}</p>
+  <p class="payroll-formulas">${report.entries.some(entry => (entry.calculationVersion ?? 1) >= 3)
+    ? label(language,
+      "المادة 107: (أجر الساعة الإجمالي + (المعامل − 1) × أجر الأساسي للساعة) × ساعات الإضافي. المقسوم عليه: 30 × ساعات الأساس اليومية من لقطة إعدادات المصنع. الخصم من الأساسي والبدلات مرة واحدة. الكميات تشمل التعديلات الموثقة. الإصدارات السابقة محفوظة.",
+      "Article 107: (total hourly wage + (factor − 1) × basic hourly wage) × overtime hours. Divisor: 30 × daily basic hours from the frozen factory rules. Absence is deducted once from basic and allowances. Quantities include audited adjustments. Historical formulas are preserved.")
+    : label(language,
+      "الإضافي: الأساسي ÷ 30 ÷ 8 × الساعات × 1.5. خصم الإصدار 1: الأساسي ÷ 30 × أيام الغياب. خصم الإصدار 2: (الأساسي + بدل الطعام + البدلات الأخرى) ÷ 30 × أيام الغياب. يعرض التقرير ساعات/أيام الملخص الشهري عند توفره، ولا يحوّلها إلى أيام حضور يومية.",
+      "Overtime: base ÷ 30 ÷ 8 × hours × 1.5. Version 1 deduction: base ÷ 30 × absence days. Version 2 deduction: (base + food + other allowances) ÷ 30 × absence days. Monthly summary hours/days are shown as entered and are not converted into daily attendance records.")}</p>
   <table class="payroll-table"><colgroup>${[26, 14, 10, 12, 12, 12, 14].map(width => `<col style="width:${width}%">`).join("")}</colgroup>
   <thead><tr>${[
     label(language, "الموظف", "Employee"), label(language, "الراتب", "Salary"),
@@ -214,7 +239,7 @@ export async function preparePayrollReport(report: PayrollMonth, branding: Repor
   frame.title = label(language, "مسير الرواتب", "Payroll report");
   frame.dataset.hrPayrollReport = "";
   frame.setAttribute("aria-hidden", "true");
-  frame.style.cssText = "position:fixed;left:-10000px;top:0;width:1123px;height:794px;border:0";
+  frame.style.cssText = "position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0";
   const loaded = new Promise<void>(resolve => { frame.onload = () => resolve(); });
   frame.srcdoc = payrollReportHtml(report, branding, language);
   document.body.appendChild(frame);
@@ -277,7 +302,17 @@ export async function preparePayrollReport(report: PayrollMonth, branding: Repor
   }
 }
 
-export async function printPayrollReport(report: PayrollMonth, language: Language, previewWindow?: Window) {
+export async function printPayrollReport(report: PayrollMonth, language: Language, previewWindow?: Window, directPrint = false) {
+  if (directPrint) {
+    previewWindow?.close();
+    const branding = await loadReportBranding(language);
+    const prepared = await preparePayrollReport(report, branding, language);
+    const target = prepared.frame.contentWindow!;
+    target.addEventListener("afterprint", prepared.dispose, { once: true });
+    window.setTimeout(prepared.dispose, 300000);
+    target.focus(); target.print();
+    return;
+  }
   const target = previewWindow || openPayrollPrintPreview(language);
   try {
   const branding = await loadReportBranding(language);
@@ -323,7 +358,7 @@ export async function downloadPayrollPdf(report: PayrollMonth, language: Languag
       import("jspdf"), import("./payroll-pdf"),
     ]);
     const fonts = await loadPayrollPdfFonts();
-    const pdf = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4", compress: true });
+    const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4", compress: true });
     fonts.forEach(({ name, data }, index) => {
       pdf.addFileToVFS(name, data);
       pdf.addFont(name, "Payroll", index ? "bold" : "normal");
@@ -363,7 +398,7 @@ export function payrollPayslipHtml(slip: PayrollPayslip, branding: ReportBrandin
     [label(language, "بدل الطعام الشهري الثابت", "Fixed monthly food allowance"), money(slip.entry.food, language)],
     [label(language, "بدلات أخرى شهرية", "Other monthly allowances"), money(slip.entry.other ?? "0.00", language)],
     [label(language, "إجمالي ساعات الإضافي", "Total overtime hours"), hoursDisplay],
-    [label(language, "معادلة الإضافي", "Overtime formula"), label(language, "الأساسي ÷ 30 ÷ 8 × الساعات × 1.5", "Base ÷ 30 ÷ 8 × hours × 1.5")],
+     [label(language, "معادلة الإضافي", "Overtime formula"), overtimeFormula(slip.entry, language)],
     [label(language, "قيمة الإضافي", "Overtime pay"), money(slip.totals.overtime, language)],
     [label(language, "أيام الغياب", "Absence days"), absenceValue === null ? "—" : quantity(absenceValue, language)],
     [label(language, "قاعدة خصم الغياب", "Absence deduction basis"), deductionFormula(slip.entry, language)],
@@ -439,21 +474,148 @@ export async function printPayrollPayslip(slip: PayrollPayslip, language: Langua
   } catch (cause) { prepared.dispose(); throw cause; }
 }
 
-export async function downloadPayrollPayslipPdf(slip: PayrollPayslip, language: Language) {
-  const branding = await loadReportBranding(language);
+type PayslipPdfDeps = {
+  jsPDF: typeof import("jspdf").jsPDF;
+  fonts: Awaited<ReturnType<typeof import("./payroll-pdf").loadPayrollPdfFonts>>;
+  paintPayrollPdfPage: typeof import("./payroll-pdf").paintPayrollPdfPage;
+};
+
+const payslipPdfFilename = (slip: PayrollPayslip, language: Language) =>
+  `payslip-${slip.month}-${slip.employee.id}-r${slip.revision}-${language}.pdf`;
+
+async function renderPayslipPdf(
+  slip: PayrollPayslip,
+  branding: ReportBranding,
+  language: Language,
+  deps: PayslipPdfDeps,
+) {
   const prepared = await preparePayrollPayslip(slip, branding, language);
   try {
-    const [{ jsPDF }, { loadPayrollPdfFonts, paintPayrollPdfPage }] = await Promise.all([
-      import("jspdf"), import("./payroll-pdf"),
-    ]);
-    const fonts = await loadPayrollPdfFonts();
-    const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4", compress: true });
-    fonts.forEach(({ name, data }, index) => {
+    const pdf = new deps.jsPDF({ orientation: "portrait", unit: "pt", format: "a4", compress: true });
+    deps.fonts.forEach(({ name, data }, index) => {
       pdf.addFileToVFS(name, data);
       pdf.addFont(name, "Payroll", index ? "bold" : "normal");
     });
     pdf.setProperties({ title: `Payslip — ${slip.month} — ${slip.employee.id} — r${slip.revision}`, author: branding.companyNameEn });
-    paintPayrollPdfPage(pdf, prepared.page);
-    pdf.save(`payslip-${slip.month}-${slip.employee.id}-r${slip.revision}-${language}.pdf`);
+    deps.paintPayrollPdfPage(pdf, prepared.page);
+    return pdf;
   } finally { prepared.dispose(); }
+}
+
+export async function downloadPayrollPayslipPdf(slip: PayrollPayslip, language: Language) {
+  const branding = await loadReportBranding(language);
+  const [{ jsPDF }, { loadPayrollPdfFonts, paintPayrollPdfPage }] = await Promise.all([
+    import("jspdf"), import("./payroll-pdf"),
+  ]);
+  const fonts = await loadPayrollPdfFonts();
+  const pdf = await renderPayslipPdf(slip, branding, language, { jsPDF, fonts, paintPayrollPdfPage });
+  pdf.save(payslipPdfFilename(slip, language));
+}
+
+export type BulkPayslipsZipOptions = {
+  isCancelled?: () => boolean;
+  onProgress?: (completed: number, total: number) => void;
+};
+
+export type BulkPayslipsZipResult =
+  | { downloaded: true; count: number; filename: string }
+  | { downloaded: false; count: 0 };
+
+function validatePayslipsBatch(batch: PayrollPayslipsBatch, language: Language) {
+  if (!batch || !Number.isInteger(batch.revision) || batch.revision < 1 ||
+      !/^\d{4}-(0[1-9]|1[0-2])$/.test(batch.month) ||
+      !Array.isArray(batch.payslips) || batch.payslips.length === 0) {
+    throw new Error(label(language,
+      "يلزم مسير محفوظ يحتوي على قسائم صالحة قبل إنشاء ملف ZIP.",
+      "A saved payroll with valid payslips is required before creating a ZIP archive."));
+  }
+  if (batch.count !== batch.payslips.length) {
+    throw new Error(label(language,
+      "عدد القسائم المستلمة لا يطابق العدد المتوقع في المسير المحفوظ.",
+      "The received payslip count does not match the saved payroll count."));
+  }
+  const seenIds = new Set<number>();
+  for (const slip of batch.payslips) {
+    if (!slip || slip.month !== batch.month || slip.revision !== batch.revision ||
+        slip.status !== batch.status || !Number.isInteger(slip.entry?.userId) ||
+        slip.entry.userId !== slip.employee?.id || !slip.totals) {
+      throw new Error(label(language,
+        "تحتوي حزمة القسائم على بيانات غير متطابقة مع المسير المحفوظ. أُوقف الإنشاء لتجنب ملف ناقص.",
+        "The payslip batch contains data that does not match the saved payroll. Generation stopped to avoid an incomplete archive."));
+    }
+    if (seenIds.has(slip.employee.id)) {
+      throw new Error(label(language,
+        `يوجد تكرار للموظف رقم ${slip.employee.id} في حزمة القسائم. أُوقف الإنشاء لتجنب ملف ناقص.`,
+        `Duplicate employee ID ${slip.employee.id} found in the payslip batch. Generation stopped to avoid an incomplete archive.`));
+    }
+    seenIds.add(slip.employee.id);
+  }
+}
+
+export async function downloadPayrollPayslipsZip(
+  batch: PayrollPayslipsBatch,
+  language: Language,
+  options?: BulkPayslipsZipOptions,
+): Promise<BulkPayslipsZipResult> {
+  validatePayslipsBatch(batch, language);
+  const cancelled = () => Boolean(options?.isCancelled?.());
+  if (cancelled()) return { downloaded: false, count: 0 };
+
+  const branding = await loadReportBranding(language);
+  if (!branding?.companyNameAr?.trim() || !branding?.companyNameEn?.trim() || !branding?.logoSrc?.trim()) {
+    throw new Error(label(language, "يلزم شعار المصنع واسماه بالعربية والإنجليزية.", "The factory logo and both factory names are required."));
+  }
+  if (cancelled()) return { downloaded: false, count: 0 };
+
+  const [{ jsPDF }, { loadPayrollPdfFonts, paintPayrollPdfPage }, { default: JSZip }] = await Promise.all([
+    import("jspdf"), import("./payroll-pdf"), import("jszip"),
+  ]);
+  const fonts = await loadPayrollPdfFonts();
+  if (cancelled()) return { downloaded: false, count: 0 };
+
+  const zip = new JSZip();
+  const total = batch.payslips.length;
+  let completed = 0;
+  options?.onProgress?.(0, total);
+
+  for (const slip of batch.payslips) {
+    if (cancelled()) return { downloaded: false, count: 0 };
+    try {
+      const pdf = await renderPayslipPdf(slip, branding, language, { jsPDF, fonts, paintPayrollPdfPage });
+      if (cancelled()) return { downloaded: false, count: 0 };
+      const bytes = new Uint8Array(pdf.output("arraybuffer"));
+      if (bytes.byteLength === 0) {
+        throw new Error(label(language, "ملف PDF الناتج فارغ.", "The generated PDF file is empty."));
+      }
+      zip.file(payslipPdfFilename(slip, language), bytes);
+      completed += 1;
+      options?.onProgress?.(completed, total);
+    } catch (cause) {
+      if (cancelled()) return { downloaded: false, count: 0 };
+      const reason = cause instanceof Error && cause.message ? cause.message
+        : label(language, "خطأ غير متوقع.", "Unexpected error.");
+      throw new Error(label(language,
+        `تعذر إنشاء قسيمة الموظف رقم ${slip.employee.id}: ${reason} لم يُنزّل ملف ZIP ناقص.`,
+        `Could not generate payslip for employee ID ${slip.employee.id}: ${reason} No incomplete ZIP was downloaded.`));
+    }
+  }
+
+  if (completed !== total) {
+    throw new Error(label(language,
+      "لم تكتمل جميع قسائم الشهر. لم يُنزّل ملف ZIP ناقص.",
+      "Not all monthly payslips were generated. No incomplete ZIP was downloaded."));
+  }
+  if (cancelled()) return { downloaded: false, count: 0 };
+
+  const blob = await zip.generateAsync({ type: "blob" });
+  if (cancelled()) return { downloaded: false, count: 0 };
+
+  const filename = `payslips-${batch.month}-r${batch.revision}-${language}.zip`;
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { downloaded: true, count: completed, filename };
 }

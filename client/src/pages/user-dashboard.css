@@ -111,7 +111,7 @@
 .self-shift-label { color: var(--self-muted); font-size: 10px; font-weight: 800; letter-spacing: .45px; }
 .self-shift-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 10px; }
 .self-shift-title strong, .self-shift-copy > strong { font-size: 13px; }
-.self-shift-title span { color: var(--self-muted); font-size: 11px; direction: ltr; }
+.self-shift-title span { color: var(--self-muted); font-size: 11px; }
 .self-shift-geofence { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; }
 .self-shift-geofence small { color: var(--self-muted); font-size: 10px; }
 .self-shift-badge {
@@ -387,9 +387,12 @@
 }
 .self-alert-error { background: var(--theme-user-dashboard-self-attendance-day-status-status-absent-surface); color: var(--theme-user-dashboard-self-attendance-day-status-status-absent-text); border-color: var(--theme-user-dashboard-self-attendance-day-status-status-absent-border); }
 .self-alert-success { background: var(--theme-user-dashboard-self-attendance-day-status-status-leave-surface); color: var(--theme-user-dashboard-self-shift-badge-text); border-color: var(--theme-user-dashboard-self-attendance-day-status-status-leave-border); }
-.self-alert-copy { display: grid; gap: 1px; }
+.self-alert > svg { flex: 0 0 auto; margin-top: 2px; }
+.self-alert-copy { display: grid; gap: 1px; flex: 1; min-width: 0; }
 .self-alert-copy strong { font-size: 12px; }
 .self-alert-copy span { display: block; }
+.self-alert-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.self-alert-actions .self-correction-request { margin-inline-start: 0; min-height: 34px; padding: 4px 10px; font-size: 11px; }
 .self-violation-list { display: grid; }
 .self-violation {
   padding: 17px 19px;
@@ -445,8 +448,91 @@
 .self-admin-form { border: 0; }
 .self-form-note { margin: 0; color: var(--theme-user-dashboard-self-form-note-text); font-size: 11px; }
 
+.self-payslip-alert { margin: 14px 19px 0; }
+.self-payslip-body { padding: 18px 19px 20px; display: grid; gap: 16px; }
+.self-payslip-controls {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.self-payslip-month-field { flex: 1 1 240px; max-width: 380px; }
+.self-payslip-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.self-payslip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 6px;
+  border: 1px solid var(--self-line);
+  background: var(--theme-user-dashboard-self-refresh-surface);
+  color: var(--self-deep);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.self-payslip-btn.is-primary {
+  background: var(--self-teal);
+  border-color: var(--self-teal);
+  color: var(--theme-user-dashboard-self-attendance-btn-text);
+}
+.self-payslip-btn:disabled { opacity: .45; cursor: not-allowed; }
+.self-payslip-card {
+  border: 1px solid var(--self-line);
+  border-radius: 8px;
+  padding: 15px 16px;
+  background: var(--theme-user-dashboard-self-attendance-day-event-surface);
+  display: grid;
+  gap: 12px;
+}
+.self-payslip-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.self-payslip-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+}
+.self-payslip-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--theme-user-dashboard-self-refresh-surface);
+  border: 1px solid var(--theme-user-dashboard-self-panel-heading-border);
+}
+.self-payslip-row dt { color: var(--self-muted); font-size: 12px; font-weight: 700; }
+.self-payslip-row dt small { font-weight: 600; }
+.self-payslip-row dd {
+  margin: 0;
+  color: var(--self-ink);
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.self-payslip-row.is-net {
+  grid-column: 1 / -1;
+  border-color: var(--self-teal);
+  background: var(--theme-user-dashboard-self-shift-context-surface);
+}
+.self-payslip-row.is-net dt { color: var(--self-deep); font-size: 13px; font-weight: 850; }
+.self-payslip-row.is-net dd { color: var(--self-deep); font-size: 16px; font-weight: 900; }
+.self-payslip-note { margin: 0; color: var(--self-muted); font-size: 11px; line-height: 1.6; }
+
 @media (max-width: 900px) {
   .self-columns { grid-template-columns: minmax(0, 1fr); }
+  .self-payslip-grid { grid-template-columns: minmax(0, 1fr); }
   .self-admin-decision { grid-template-columns: minmax(145px, .55fr) minmax(200px, 1fr); }
   .self-admin-decision .self-submit { grid-column: 1 / -1; }
 }

@@ -16,24 +16,59 @@ export type PayrollDay = {
     basicTargetMinutes: number;
   };
 };
+export type PayrollAdjustmentType = "reward_overtime" | "deduction_absence";
+export type PayrollAdjustmentUnit = "hours" | "days";
+export type PayrollAdjustment = {
+  id: string;
+  type: PayrollAdjustmentType;
+  amount: number;
+  unit: PayrollAdjustmentUnit;
+  reason: string;
+  actorId: number;
+  actorName?: string | null;
+  createdAt: string;
+};
+export type PayrollRuleSnapshot = {
+  monthlyDays: number;
+  dailyBasicHours: number;
+  overtimeMultiplier: number;
+  restDayOvertimeEnabled?: boolean;
+  weeklyRestDay?: string;
+};
+export type PayrollConfigIssue = {
+  code: "missing_factory_policy" | "invalid_overtime_rule" | "invalid_daily_hours" | "missing_salary" | "pending_days";
+  userId?: number;
+  messageAr: string;
+  messageEn: string;
+};
 export type PayrollEntry = {
   userId: number;
   salary: string;
   food: string;
   /** Older saved snapshots predate this allowance and mean zero, never a live default. */
   other?: string;
-  /** Version 1 / missing retains historical basic-only deductions. */
-  calculationVersion?: 1 | 2;
+  /** Version 1 = legacy basic-only; 2 = gross deduction + basic overtime; 3 = Saudi Labor Law Art. 107. */
+  calculationVersion?: 1 | 2 | 3;
   /** Explicit monthly input, independent of recorded daily attendance. */
   monthlySummary?: { overtimeHours: number; absenceDays: number };
   attendancePolicyReview?: true;
   /** Captured factory overtime multiplier in percent for attendance drafts. */
   overtimeRatePercent?: 125 | 150 | 175 | 200;
+  /** Frozen Factory Settings constants captured at calculation time for v3 snapshots. */
+  ruleSnapshot?: PayrollRuleSnapshot;
+  /** Audited manual rewards (extra overtime hours) and deductions (extra absence days/hours). */
+  adjustments?: PayrollAdjustment[];
   days: PayrollDay[];
 };
 export type PayrollTotals = {
   overtimeMinutes: number;
   deductionMinutes: number;
+  baseOvertimeMinutes?: number;
+  rewardOvertimeMinutes?: number;
+  baseDeductionMinutes?: number;
+  manualDeductionMinutes?: number;
+  dailyBasicHours?: number;
+  monthlyDays?: number;
   overtime: string;
   deduction: string;
   net: string;
@@ -56,15 +91,30 @@ export type SalaryProfile = {
 };
 export type EmployeeSalary = PayrollEmployee & { active: boolean; profile: SalaryProfile | null };
 export type SalaryRegister = { employees: EmployeeSalary[] };
+export type PayrollSalaryField = "salary" | "food" | "other";
+export type PayrollSalaryFieldDiff = {
+  field: PayrollSalaryField;
+  entryAmount: string;
+  currentAmount: string;
+};
+export type PayrollSalaryMismatch = {
+  userId: number;
+  fields: PayrollSalaryFieldDiff[];
+};
 export type PayrollMonth = {
   month: string;
   revision: number;
   status: "draft" | "approved";
+  canApprove?: boolean;
   canReopen: boolean;
+  ruleDefaults?: PayrollRuleSnapshot & { configured: boolean };
+  configIssues?: PayrollConfigIssue[];
   reviews: PayrollReview[];
   employees: PayrollEmployee[];
   /** Suggestions for new entries only. Saved entries always own their amounts. */
   salaryDefaults?: Record<string, SalaryProfile>;
+  /** Informational comparison between month entries and current salary register; never auto-mutates. */
+  salaryMismatches?: PayrollSalaryMismatch[];
   entries: PayrollEntry[];
   totals: Record<string, PayrollTotals>;
 };
@@ -86,6 +136,18 @@ export type PayrollPayslip = Pick<PayrollMonth, "month" | "revision" | "status">
   entry: PayrollEntry;
   totals: PayrollTotals;
 };
+/** Committed employee-scoped payslips for bulk ZIP export; excludes previews, salary defaults, and review history. */
+export type PayrollPayslipsBatch = Pick<PayrollMonth, "month" | "revision" | "status"> & {
+  count: number;
+  payslips: PayrollPayslip[];
+};
+/** Summary of one approved payroll month available to the signed-in employee only. */
+export type SelfPayslipSummary = {
+  month: string;
+  revision: number;
+  status: "approved";
+  net: string;
+};
 export type PayrollChange = { userId: number; date: string | null; before: string; after: string };
 export type PayrollPreview = {
   id: string;
@@ -94,5 +156,57 @@ export type PayrollPreview = {
   entries: PayrollEntry[];
   totals: Record<string, PayrollTotals>;
   changes: PayrollChange[];
+  configIssues?: PayrollConfigIssue[];
   expiresAt: string;
 };
+
+function parsePayrollMoneyCents(value: string | undefined, defaultWhenMissing: boolean): bigint | null {
+  if (value === undefined) return defaultWhenMissing ? 0n : null;
+  const trimmed = value.trim();
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(trimmed);
+  if (!match) return null;
+  const whole = match[1];
+  const fraction = (match[2] ?? "").padEnd(2, "0");
+  return BigInt(whole) * 100n + BigInt(fraction);
+}
+
+function formatPayrollMoneyCents(cents: bigint): string {
+  return `${cents / 100n}.${String(cents % 100n).padStart(2, "0")}`;
+}
+
+/**
+ * Compares saved/draft payroll entry salary components against current salary register profiles.
+ * Missing `other` in legacy snapshots means 0.00 (never the current profile value).
+ * Purely informational: never mutates entries or triggers recalculation.
+ */
+export function findPayrollSalaryMismatches(
+  entries: PayrollEntry[],
+  salaryDefaults?: Record<string, SalaryProfile>,
+): PayrollSalaryMismatch[] {
+  if (!salaryDefaults || !entries.length) return [];
+  const mismatches: PayrollSalaryMismatch[] = [];
+  const fieldsToCheck: Array<{ field: PayrollSalaryField; defaultWhenMissing: boolean }> = [
+    { field: "salary", defaultWhenMissing: false },
+    { field: "food", defaultWhenMissing: false },
+    { field: "other", defaultWhenMissing: true },
+  ];
+  for (const entry of entries) {
+    const profile = salaryDefaults[String(entry.userId)];
+    if (!profile) continue;
+    const diffs: PayrollSalaryFieldDiff[] = [];
+    for (const { field, defaultWhenMissing } of fieldsToCheck) {
+      const entryCents = parsePayrollMoneyCents(entry[field], defaultWhenMissing);
+      const currentCents = parsePayrollMoneyCents(profile[field], defaultWhenMissing);
+      if (entryCents === null || currentCents === null || entryCents === currentCents) continue;
+      diffs.push({
+        field,
+        entryAmount: formatPayrollMoneyCents(entryCents),
+        currentAmount: formatPayrollMoneyCents(currentCents),
+      });
+    }
+    if (diffs.length > 0) {
+      mismatches.push({ userId: entry.userId, fields: diffs });
+    }
+  }
+  return mismatches;
+}

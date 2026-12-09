@@ -1,1 +1,7 @@
 /generated-artifacts/
+.cache/
+.config/
+.local/
+.pythonlibs/
+logs/
+

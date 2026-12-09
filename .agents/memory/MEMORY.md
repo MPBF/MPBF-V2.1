@@ -128,8 +128,10 @@
 - [Mobile layout viewport](mobile-layout-viewport.md) — emulated mobile innerWidth may expand around overflow and falsely pass width checks; compare the layout viewport too.
 - [Live-language validation](live-language-validation.md) — resolve existing validation messages at render time; language switches preserve draft values and selected IDs, not old localized labels.
 - [Legacy WhatsApp callback](whatsapp-legacy-callback.md) — user identified m.modplastic.com as the previous system; moving its receiver requires an approved handover.
-- [Monthly payroll policy](monthly-payroll-policy.md) — daily eight-hour basis, basic salary ÷ 30, overtime × 1.5; actual attendance, manual entry and monthly import.
+- [Monthly payroll policy](monthly-payroll-policy.md) — Article 107 for new payroll; preserve seven-hour attendance entitlement, audited additive adjustments and frozen historical snapshots.
 - [Searchable payroll PDFs](payroll-searchable-pdf.md) — local conversion and matching font metrics; verify downloaded Arabic text with both Poppler and PDF.js.
 - [ExcelJS tail rows](exceljs-tail-rows.md) — end-of-sheet spliceRows may silently retain rows; verify fixture contents or explicitly clear row values.
 - [Error logging privacy](error-logging-privacy.md) — project errors require fixed-field diagnostic projection, not message scrubbing; only recognized codes and server-generated traces.
 - [SQL console batches](replit-sql-console-batches.md) — manual console wraps selected statements in a transaction; omit explicit BEGIN/COMMIT and run the whole batch.
+- [Factory settings boundaries](factory-settings-boundaries.md) — reject linked-site removal rather than widening shift access; inactive legacy options must not appear effective.
+- [Daily GPS accuracy policy](daily-gps-accuracy-policy.md) — user approved unifying GPS accuracy on new geofenced daily sessions in a separate task; keep distance separate and grandfather open sessions.

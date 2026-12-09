@@ -72,8 +72,10 @@ beforeAll(async () => {
   }
   await pool.query(`INSERT INTO shift_definitions(id,name_ar,start_time,end_time,geofence_enabled) VALUES('day','نهاري','08:00','16:00',false),('night','ليلي','19:00','03:00',false);
     INSERT INTO user_shift_assignments(user_id,shift_id,assigned_at) VALUES(1,'day','2026-01-01T00:00:00Z');`);
-  for (const file of ["0032_daily_attendance_sessions.sql", "0033_attendance_policy_effective_date.sql"])
+  for (const file of ["0032_daily_attendance_sessions.sql", "0033_attendance_policy_effective_date.sql", "0036_attendance_correction_audit.sql"])
     await pool.query(readFileSync("migrations/" + file, "utf8"));
+  await pool.query(`ALTER TABLE attendance_events ADD COLUMN site_id text, ADD COLUMN site_name text,
+    ADD COLUMN site_distance_meters numeric;`);
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => {
     const role = req.get("x-test-role");
@@ -85,8 +87,21 @@ beforeAll(async () => {
   server = await new Promise<Server>(resolve => { const instance = app.listen(0, "127.0.0.1", () => resolve(instance)); });
   url = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}/workbook`;
 });
+test("HR management alone cannot correct punches or commit attendance imports", async () => {
+  for (const path of ["/preview?month=2026-11", "/commit"]) {
+    const response = await fetch(url + path, { method: "POST", headers: { "x-test-role": "manage_hr" } });
+    expect(response.status).toBe(403);
+  }
+  for (const [path, method] of [
+    ["/attendance-corrections", "POST"], ["/attendance-corrections/bulk", "POST"],
+    ["/attendance-events", "POST"], ["/attendance-events/1", "PUT"],
+  ]) {
+    const response = await fetch(url.replace("/workbook", "/hr") + path, { method, headers: { "x-test-role": "manage_hr" } });
+    expect(response.status).toBe(403);
+  }
+});
 beforeEach(async () => {
-  await pool.query(`TRUNCATE attendance_events,attendance_sessions RESTART IDENTITY;
+  await pool.query(`TRUNCATE attendance_events,attendance_sessions,attendance_correction_logs RESTART IDENTITY;
     INSERT INTO attendance_sessions(user_id,shift_assignment_id,shift_id,shift_date,shift_start_at,shift_end_at,window_start_at,window_end_at,expected_minutes,check_in_at,check_out_at) VALUES
       (1,1,'day','2026-11-01','2026-11-01T08:00+03','2026-11-01T16:00+03','2026-11-01T07:45+03','2026-11-01T16:15+03',450,'2026-11-01T08:00+03','2026-11-01T16:00+03'),
       (1,1,'night','2026-11-30','2026-11-30T19:00+03','2026-12-01T03:00+03','2026-11-30T18:45+03','2026-12-01T03:15+03',450,'2026-11-30T19:00+03','2026-12-01T03:00+03');

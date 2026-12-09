@@ -1,4 +1,4 @@
-import { shift_definitions, system_settings, user_shift_assignments } from "@shared/schema";
+import { shift_definitions, user_shift_assignments } from "@shared/schema";
 import { and, desc, eq, gt, isNull, lte, or } from "drizzle-orm";
 import { attendanceDay, type AttendanceBreakMode, type AttendancePolicy } from "../shared/attendance-calculation";
 import { readAttendancePolicy, WEEKLY_REST_DAYS, type ShiftOverridePriority } from "./attendance-policy";
@@ -132,9 +132,8 @@ export function scheduledShift(
 }
 
 export async function readWeeklyRestDay(reader: Pick<typeof db, "select">) {
-  const [setting] = await reader.select({ value: system_settings.setting_value }).from(system_settings)
-    .where(eq(system_settings.setting_key, "weekly_holiday_day"));
-  const day = (WEEKLY_REST_DAYS as readonly string[]).indexOf(setting?.value ?? "");
+  const policy = await readAttendancePolicy(reader);
+  const day = (WEEKLY_REST_DAYS as readonly string[]).indexOf(policy.weeklyRestDay);
   return day < 0 ? 5 : day;
 }
 

@@ -9,9 +9,15 @@ Add an HR tab named «مسير الرواتب الشهري» supporting actual-a
 
 **How to apply:** Keep payroll inputs separate from original attendance records. The earlier restriction against introducing monetary payroll is superseded for this requested feature.
 
-Net salary is basic salary + food allowance + other monthly allowances + overtime pay − absence deduction. Divide basic salary by 30 to value a day; the overtime monetary rate retains the eight-hour divisor and 1.5 multiplier. Calculate each day separately, not by netting hours across the month. Deduct partial-day shortfall as well as full-day absence. The later daily-session approval supersedes the original assumption that a full attended day requires eight net work hours.
+Net salary is basic salary + food allowance + other monthly allowances + overtime pay − absence deduction. Current new payroll must apply Saudi Labor Law Article 107: total actual hourly wage plus the configured basic-hourly premium (at least 50%), using Factory Settings daily basic hours and a 30-day month. Historical saved calculations retain their original formula. Calculate attendance shortfall daily rather than netting it against overtime, and deduct absence only once.
 
-**Why:** The user explicitly selected a monthly salary, daily calculation, a 30-day divisor, and an overtime multiplier of 1.5.
+**Why:** The user originally selected the monthly/daily basis and later explicitly requested Article 107 and Factory Settings constants for new payroll, without changing historical snapshots.
+
+Manual rewards are extra overtime hours; manual deductions are extra absence days or hours. They add to, rather than replace, reconciled attendance and require a reason and acting-user audit. Recalculating a draft must retain these adjustments. Approval freezes inputs and rules; approval and reopening require permissions separate from payroll editing.
+
+**Why:** The user explicitly requested these financial adjustment and approval boundaries.
+
+**How to apply:** Do not model rewards as arbitrary currency, silently replace attendance with manual quantities, or recompute approved snapshots using newer factory constants.
 
 The original assigned-shift workday rule is superseded by the owner's final daily-session instructions: attendance no longer requires a shift assignment. See the approved policy in `docs/daily-attendance-sessions.md`.
 

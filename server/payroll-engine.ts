@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
 import type { PayrollChange, PayrollDay, PayrollEntry, PayrollTotals } from "@shared/payroll";
-import { calculateMonthlySummary } from "../shared/payroll-summary";
+import { calculateMonthlySummary, calculatePayrollQuantities } from "../shared/payroll-summary";
 
 export function payrollError(message: string, status = 400): never {
   throw Object.assign(new Error(message), { status });
@@ -44,7 +44,23 @@ export const entriesSchema = z.array(z.object({
   other: money.optional(),
   attendancePolicyReview: z.literal(true).optional(),
   overtimeRatePercent: z.union([z.literal(125), z.literal(150), z.literal(175), z.literal(200)]).optional(),
-  calculationVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+   calculationVersion: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+   ruleSnapshot: z.object({
+     monthlyDays: z.literal(30), dailyBasicHours: z.number().int().min(4).max(12),
+     overtimeMultiplier: z.number().finite().min(1).max(3),
+     weeklyRestDay: z.string().optional(), restDayOvertimeEnabled: z.boolean().optional(),
+     configured: z.boolean().optional(),
+   }).strict().optional(),
+   adjustments: z.array(z.object({
+     id: z.string().uuid(), type: z.enum(["reward_overtime", "deduction_absence"]),
+     amount: monthlyNumber(744).refine(value => value > 0), unit: z.enum(["hours", "days"]),
+     reason: z.string().trim().min(1).max(1000), actorId: z.number().int().positive(),
+     actorName: z.string().max(200).nullable().optional(), createdAt: z.string().datetime(),
+   }).strict().superRefine((adjustment, ctx) => {
+     if ((adjustment.type === "reward_overtime" && adjustment.unit !== "hours") ||
+         (adjustment.unit === "days" && adjustment.amount > 30))
+       ctx.addIssue({ code: "custom", message: "Invalid adjustment unit or quantity." });
+   })).max(100).optional(),
   monthlySummary: z.object({
     overtimeHours: monthlyNumber(744),
     absenceDays: monthlyNumber(30),
@@ -91,7 +107,8 @@ export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTot
     if (!totals) payrollError("Invalid monthly payroll summary.");
     return totals;
   }
-  let overtimeMinutes = 0, deductionMinutes = 0;
+   let overtimeMinutes = 0, deductionMinutes = 0;
+   const dayMinutes = entry.calculationVersion === 3 ? (entry.ruleSnapshot?.dailyBasicHours ?? 8) * 60 : 480;
   const days = new Map(entry.days.map(day => [day.date, day]));
   let pending = 0;
   for (const date of monthDays(month)) {
@@ -101,15 +118,16 @@ export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTot
       if (day.attendanceTotals) {
         overtimeMinutes += day.attendanceTotals.overtimeMinutes;
         if (day.scheduled !== false && day.attendanceTotals.basicTargetMinutes > 0)
-          deductionMinutes += 480 * day.attendanceTotals.shortfallMinutes / day.attendanceTotals.basicTargetMinutes;
+           deductionMinutes += dayMinutes * day.attendanceTotals.shortfallMinutes / day.attendanceTotals.basicTargetMinutes;
       } else {
-        overtimeMinutes += Math.max(0, day.minutes! - 480);
-        if (day.scheduled !== false) deductionMinutes += Math.max(0, 480 - day.minutes!);
+         overtimeMinutes += Math.max(0, day.minutes! - dayMinutes);
+         if (day.scheduled !== false) deductionMinutes += Math.max(0, dayMinutes - day.minutes!);
       }
     }
-    if (day.status === "absent" || day.status === "unpaid_leave") deductionMinutes += 480;
+     if (day.status === "absent" || day.status === "unpaid_leave") deductionMinutes += dayMinutes;
   }
-  // Exact integer cents × rational rate. Round only monthly components, not hours.
+   if (entry.calculationVersion === 3) return calculatePayrollQuantities(entry, overtimeMinutes, deductionMinutes, pending);
+   // Exact integer cents × rational rate. Round only monthly components, not hours.
   const basic = cents(entry.salary), food = cents(entry.food), other = cents(entry.other ?? "0");
   const deductionBase = entry.calculationVersion === 2 ? basic + food + other : basic;
   const overtime = roundRatio(basic * BigInt(Math.round(overtimeMinutes * 1_000_000)) *
@@ -140,7 +158,13 @@ export function payrollChanges(before: PayrollEntry[], after: PayrollEntry[]): P
   const old = new Map(before.map(entry => [entry.userId, entry]));
   for (const entry of after) {
     const previous = old.get(entry.userId);
-    if (!isDeepStrictEqual(previous?.monthlySummary ?? null, entry.monthlySummary ?? null) ||
+     if (!isDeepStrictEqual(previous?.adjustments ?? [], entry.adjustments ?? []) ||
+         !isDeepStrictEqual(previous?.ruleSnapshot, entry.ruleSnapshot)) changes.push({
+       userId: entry.userId, date: null,
+       before: JSON.stringify({ adjustments: previous?.adjustments ?? [], ruleSnapshot: previous?.ruleSnapshot }),
+       after: JSON.stringify({ adjustments: entry.adjustments ?? [], ruleSnapshot: entry.ruleSnapshot }),
+     });
+     if (!isDeepStrictEqual(previous?.monthlySummary ?? null, entry.monthlySummary ?? null) ||
         (previous?.calculationVersion ?? 1) !== (entry.calculationVersion ?? 1) ||
         (previous?.overtimeRatePercent ?? 150) !== (entry.overtimeRatePercent ?? 150)) changes.push({
       userId: entry.userId, date: null,
@@ -202,7 +226,8 @@ export function mergeAttendance(before: PayrollEntry[], actual: PayrollEntry[], 
     // Monthly imported totals are manual financial input, not inferred daily records.
     if (previous?.monthlySummary && !replaceManual) return previous;
     const oldDays = new Map(previous?.days.map(day => [day.date, day]) ?? []);
-    return { ...entry, monthlySummary: undefined, calculationVersion: 2 as const, days: entry.days.map(day => {
+    return { ...entry, adjustments: previous?.adjustments ?? entry.adjustments, monthlySummary: undefined,
+      calculationVersion: entry.calculationVersion ?? 2 as const, days: entry.days.map(day => {
       const prev = oldDays.get(day.date);
       return !replaceManual && prev && prev.source !== "attendance" ? prev : day;
     }) };

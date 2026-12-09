@@ -1,6 +1,6 @@
 import i18n, { intlLocale, localizedName, translate } from "../i18n";
 import { hrApi as api } from "../lib/hr-api";
-import { Check, ClipboardList, Clock3, Edit3, FileSpreadsheet, MapPin, Plus, Power, Search, ShieldAlert, Trash2, UserRoundCheck, UsersRound, X } from "lucide-react";
+import { Check, ClipboardList, Clock3, Edit3, Eye, FileDown, FileSpreadsheet, MapPin, Plus, Power, Printer, Search, ShieldAlert, Trash2, UserRoundCheck, UsersRound, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useAccessibleDialog } from "../lib/use-accessible-dialog";
 
@@ -137,8 +137,8 @@ const shiftName = (shift: Shift) => localizedName(shift.name_ar, shift.name_en, 
 const sectionName = (employee: Employee) => localizedName(employee.section_name_ar || employee.section_name, employee.section_name_en);
 const timeStamp = (value: string | null) => value ? new Intl.DateTimeFormat(intlLocale(), { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Riyadh" }).format(new Date(value)) : translate("مستمرة");
 
-export default function HumanResources({ canReviewRequests, canManageHr = true, canViewPayroll = false, canManagePayroll = false }: {
-  canReviewRequests: boolean; canManageHr?: boolean; canViewPayroll?: boolean; canManagePayroll?: boolean;
+export default function HumanResources({ canReviewRequests, canManageHr = true, canViewPayroll = false, canManagePayroll = false, canCorrectAttendance = false }: {
+  canReviewRequests: boolean; canManageHr?: boolean; canViewPayroll?: boolean; canManagePayroll?: boolean; canCorrectAttendance?: boolean;
 }) {
   const isEn = i18n.language === "en";
   const tx = (ar: string, en: string) => isEn ? en : ar;
@@ -174,6 +174,11 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
   }, [canManageHr]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const update = () => { void load(); setRefreshToken(token => token + 1); };
+    window.addEventListener("attendance:updated", update);
+    return () => window.removeEventListener("attendance:updated", update);
+  }, [load]);
   useEffect(() => {
     if (!canManageHr && tab !== "payroll") setTab("payroll");
     else if (!canViewPayroll && tab === "payroll") setTab("shifts");
@@ -318,6 +323,35 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
     if (mode === "fixed_deducted") return tx("خصم استراحة ثابتة عند اكتمال الدوام", "Fixed break deducted at full shift");
     return tx("استراحة مدفوعة ضمن الحد", "Paid within break limit");
   };
+  const exportShifts = async (action: "preview" | "print" | "pdf") => {
+    setBusy("shift-report"); setError("");
+    const previewWindow = (action === "preview" ? window.open("about:blank", "_blank") : undefined) || undefined;
+    if (action === "preview" && !previewWindow) { setBusy(""); setError(tx("اسمح بالنوافذ المنبثقة لفتح المعاينة.", "Allow pop-ups to open the preview.")); return; }
+    try {
+      const report = {
+        language: isEn ? "en" as const : "ar" as const,
+        title: tx("دليل الورديات", "Shift register"),
+        month: riyadhToday(),
+        filters: [tx("النطاق: جميع الورديات المعروضة، النشطة والمتوقفة", "Scope: all displayed shifts, active and inactive")],
+        headers: [tx("الوردية", "Shift"), tx("الجدول", "Schedule"), tx("التكليف والمواقع", "Assignments & sites"), tx("الاستراحات والإضافي", "Breaks & overtime")],
+        columnWidths: [24, 19, 25, 32],
+        rows: data.shifts.map(shift => ({
+          nameAr: shift.name_ar || shift.id, nameEn: shift.name_en || shift.id,
+          section: shift.id, worked: "", days: 0, absent: 0, incomplete: 0, overtime: "",
+          cells: [
+            `${shift.id}\n${shift.is_active ? tx("نشطة", "Active") : tx("متوقفة", "Inactive")}\n${tx("المكلفون", "Assigned")}: ${shift.assigned_users}`,
+            `${shift.start_time}–${shift.end_time}\n${tx("إغلاق الدورة", "Cutoff")}: ${shift.cutoff_time || "—"}\n${tx("الانصراف المتوقع", "Expected out")}: ${shift.expected_checkout_time || "—"}\n${tx("السماح المبكر", "Early allowance")}: ${shift.early_checkin_minutes} ${tx("د", "m")} · ${tx("المتأخر", "Late")}: ${shift.late_checkout_minutes} ${tx("د", "m")}`,
+            `${shiftSitesSummary(shift)}\n${tx("مواقع مرتبطة", "Sites")}: ${shift.allowed_site_ids?.length || tx("كل المواقع", "All sites")}`,
+            `${breakModeLabel(shift.break_mode)}\n${tx("الاستراحة", "Break")}: ${shift.break_minutes} ${tx("د", "m")} (${shift.break_window_start || "—"}–${shift.break_window_end || "—"})\n${shift.overtime_enabled === false ? tx("الإضافي: معطل", "Overtime: off") : `${tx("الإضافي حتى", "Overtime up to")} ${shift.overtime_max_minutes ?? 240} ${tx("د", "m")} · ${shift.overtime_multiplier ?? data.factoryPolicy?.overtimeMultiplier ?? 1.5}×`}`,
+          ],
+        })),
+      };
+      const module = await import("../lib/hr-monthly-report");
+      if (action === "pdf") await module.downloadMonthlyPdf(report);
+      else await module.printMonthlyReport(report, previewWindow, action === "print");
+    } catch (cause) { previewWindow?.close(); setError((cause as Error).message); }
+    finally { setBusy(""); }
+  };
 
   return <div className={`hr-page${tab === "payroll" ? " hr-page-payroll" : ""}`} dir={document.documentElement.dir}>
     <PageHero kicker={translate("الموارد البشرية · التشغيل")} title={translate("الموارد البشرية")} description="إدارة الورديات والحضور والتقارير والمخالفات من مركز واحد." onRefresh={() => { void load(); setRefreshToken((token) => token + 1); }} refreshing={loading || !!busy} />
@@ -347,9 +381,14 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
           <span>{translate("تعريفات التشغيل")}</span>
           <h3>{translate("الورديات الحالية")}</h3>
         </div>
-        <button className="hr-primary" type="button" onClick={() => openShiftEditor(null)}>
-          <Plus size={17} />{" "}{translate("إضافة وردية")}
-        </button>
+        <div className="hr-export-actions">
+          <button type="button" disabled={loading || !!busy} onClick={() => void exportShifts("preview")}><Eye size={16} /> {tx("معاينة", "Preview")}</button>
+          <button type="button" disabled={loading || !!busy} onClick={() => void exportShifts("print")}><Printer size={16} /> {tx("طباعة", "Print")}</button>
+          <button type="button" disabled={loading || !!busy} onClick={() => void exportShifts("pdf")}><FileDown size={16} /> PDF</button>
+          <button className="hr-primary" type="button" onClick={() => openShiftEditor(null)}>
+            <Plus size={17} />{" "}{translate("إضافة وردية")}
+          </button>
+        </div>
       </div>
       {data.factoryPolicy && <p className="muted-text" style={{ marginBottom: 12 }}>
         {tx(
@@ -432,6 +471,7 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
         shifts={data.shifts}
         factorySites={data.factorySites}
         refreshToken={refreshToken}
+        canCorrectAttendance={canCorrectAttendance}
       />
     )}
     </div>

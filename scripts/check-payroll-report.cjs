@@ -6,6 +6,7 @@ const fs = require("node:fs/promises");
 const { spawn, execFileSync } = require("node:child_process");
 const WebSocket = require("ws");
 const path = require("node:path");
+const JSZip = require("jszip");
 
 (async () => {
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -48,9 +49,10 @@ const path = require("node:path");
       import Payroll from './client/src/pages/MonthlyPayroll';
       import i18n from './client/src/i18n';
       import * as report from './client/src/lib/payroll-report';
+      import * as attendanceReports from './client/src/lib/hr-monthly-report';
       const en=new URLSearchParams(location.search).has('en');
       await i18n.changeLanguage(en?'en':'ar');
-      window.lang=en?'en':'ar';window.report=report;
+      window.lang=en?'en':'ar';window.report=report;window.attendanceReports=attendanceReports;
       const logo='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#18563a"/><text x="8" y="45" fill="white" font-size="20">MPBF</text></svg>');
       window.branding={companyNameAr:'مصنع أكياس البلاستيك الحديث',companyNameEn:'Modern Plastic Bag Factory',logoSrc:logo};
       window.fixture=(count,pending=false)=>({month:'2026-11',revision:3,status:'draft',canReopen:false,reviews:[],
@@ -66,7 +68,12 @@ const path = require("node:path");
         if(String(url).startsWith('/fonts/'))return nativeFetch(url,options);
         window.requests.push(String(url));
         if(String(url).includes('public-branding')) return {ok:true,json:async()=>branding};
-        if((String(url).endsWith('/report')||String(url).includes('/payslips/'))&&window.failReport)return {ok:false,status:403,json:async()=>({message:en?'You do not have payroll permission.':'لا تملك صلاحية مسير الرواتب.'})};
+        if((String(url).endsWith('/report')||String(url).includes('/payslips'))&&window.failReport)return {ok:false,status:403,json:async()=>({message:en?'You do not have payroll permission.':'لا تملك صلاحية مسير الرواتب.'})};
+        if(String(url).includes('/payslips?')){
+          const reqMonth=/\\/payroll\\/(\\d{4}-\\d{2})\\/payslips/.exec(String(url))?.[1]||saved.month;
+          const payslips=saved.entries.map((entry,idx)=>({month:reqMonth,revision:saved.revision,status:saved.status,employee:saved.employees[idx],entry,totals:saved.totals[entry.userId]}));
+          return {ok:true,json:async()=>({month:reqMonth,revision:saved.revision,status:saved.status,count:payslips.length,payslips})};
+        }
         if(String(url).includes('/payslips/'))return {ok:true,json:async()=>({...slip(),revision:saved.revision,entry:saved.entries[0],totals:saved.totals[1]})};
         return {ok:true,json:async()=>structuredClone(saved)};
       };
@@ -106,10 +113,12 @@ const path = require("node:path");
     });
     ws = new WebSocket(address); await new Promise(resolve => ws.once("open", resolve));
     let serial = 0, session; const pending = new Map();
+    let dialogAccept = true; const dialogMessages = [];
     ws.on("message", raw => {
       const message = JSON.parse(raw);
       if (message.method === "Page.javascriptDialogOpening") {
-        void send("Page.handleJavaScriptDialog", { accept: true }, message.sessionId);
+        dialogMessages.push(message.params?.message || "");
+        void send("Page.handleJavaScriptDialog", { accept: dialogAccept }, message.sessionId);
       }
       if (!message.id) return;
       const request = pending.get(message.id); pending.delete(message.id);
@@ -171,7 +180,7 @@ const path = require("node:path");
         assert.ok(result.layout.centered && result.layout.bold, "both employee names are centered and bold");
         assert.deepEqual(result.layout.widths, [26, 14, 10, 12, 12, 12, 14], "seven tailored columns total 100 percent");
         assert.ok(result.layout.absence.includes("0.25"), "absence days appear below deduction including fractions");
-        assert.ok(Math.abs(result.layout.height - 200 * 96 / 25.4) < 1, "report uses 200mm between reduced vertical margins");
+        assert.ok(Math.abs(result.layout.height - 277 * 96 / 25.4) < 1, "report uses 277mm within portrait margins");
         assert.equal(result.pages.reduce((sum, page) => sum + page.rows, 0), count);
         assert.ok(result.pages.every(page => page.rows > 0 && page.fits && page.logo && page.headers === 7), "rows/headers/footers fit");
         // Actual browser PDFs at EVERY measured boundary, not just continuous print CSS.
@@ -183,7 +192,7 @@ const path = require("node:path");
         await fs.writeFile(filename, Buffer.from(pdf.data, "base64"));
         const info = execFileSync("pdfinfo", [filename], { encoding: "utf8" });
         const size = info.match(/Page size:\s+([\d.]+) x ([\d.]+)/);
-        assert.ok(size && Math.abs(+size[1] - 841.89) < 1 && Math.abs(+size[2] - 595.28) < 1, "A4 landscape");
+        assert.ok(size && Math.abs(+size[1] - 595.28) < 1 && Math.abs(+size[2] - 841.89) < 1, "A4 portrait");
         const texts = execFileSync("pdftotext", ["-layout", filename, "-"], { encoding: "utf8" }).split("\f").filter(text => text.trim());
         assert.equal(+info.match(/Pages:\s+(\d+)/)[1], result.pages.length, "no physical blank/orphan pages");
         assert.equal(texts.length, result.pages.length);
@@ -207,7 +216,7 @@ const path = require("node:path");
         assert.ok(downloadedInfo, "download completed");
         assert.equal(+downloadedInfo.match(/Pages:\s+(\d+)/)[1], texts.length, "download preserves measured page boundaries");
         const downloadSize = downloadedInfo.match(/Page size:\s+([\d.]+) x ([\d.]+)/);
-        assert.ok(Math.abs(+downloadSize[1] - 841.89) < 1 && Math.abs(+downloadSize[2] - 595.28) < 1);
+        assert.ok(Math.abs(+downloadSize[1] - 595.28) < 1 && Math.abs(+downloadSize[2] - 841.89) < 1);
         const extracted = execFileSync("pdftotext", ["-layout", downloaded, "-"], { encoding: "utf8" })
           .replace(/[\u200e\u200f\u202a-\u202e]/g, "").normalize("NFKC");
         const extractedPages = extracted.split("\f").filter(text => text.trim());
@@ -237,12 +246,74 @@ const path = require("node:path");
         // PDF geometry, not only DOM geometry: no text can cross the paper edge.
         const bbox = execFileSync("pdftotext", ["-bbox", downloaded, "-"], { encoding: "utf8" });
         for (const match of bbox.matchAll(/<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)"/g)) {
-          assert.ok(+match[1] >= 26 && +match[2] >= 13 && +match[3] <= 816 && +match[4] <= 582, "downloaded text fits reduced vertical and unchanged side margins");
+          assert.ok(+match[1] >= 26 && +match[2] >= 26 && +match[3] <= 570 && +match[4] <= 816, "downloaded text fits portrait margins");
         }
         const images = execFileSync("pdfimages", ["-list", downloaded], { encoding: "utf8" });
         assert.ok(!/\s(?:image|smask)\s+(?:[1-9]\d{3,})\s/.test(images), "no full-page raster text");
         await fs.rename(downloaded, path.join(output, `downloaded-${language}-${count}.pdf`));
         console.log("PASS", language, count, "rows", texts.length, "physical pages");
+      }
+      for (const tab of ["Shifts", "Daily", "Period"]) {
+        for (const count of [1, 9, 40]) {
+          const prepared = await evaluate(`(async()=>{
+            const n=${count}, columns=${tab === "Daily" ? 6 : 4};
+            window.attendanceFixture={language:lang,title:${JSON.stringify(tab)}+' الحضور',month:'2026-11',
+              filters:['القسم: الاختبار','الحالة: الحضور','Search: synthetic only'],
+              headers:Array.from({length:columns},(_,i)=>'العنوان Header '+i),
+              columnWidths:columns===6?[24,14,19,13,14,16]:[26,19,24,31],
+              rows:Array.from({length:n},(_,i)=>({
+                nameAr:'الموظف التجريبي '+(i+1),nameEn:'Worker '+String(i+1).padStart(3,'0'),
+                section:'اختبار',worked:'7:00',days:1,absent:0,incomplete:0,overtime:'2:00',
+                cells:Array.from({length:columns},(_,c)=>c===0?'Department verification '+(i+1):'الحضور الفعلي\\nIn 07:00 · Out 15:00\\nOvertime 02:00\\nالتزام 100%')
+              }))};
+            const p=await attendanceReports.prepareMonthlyReport(attendanceFixture,branding);
+            const result={html:p.frame.contentDocument.documentElement.outerHTML,pages:p.pages.map(page=>({
+              rows:page.querySelectorAll('tbody tr').length,
+              fits:page.querySelector('table').getBoundingClientRect().bottom+8<=page.querySelector('footer').getBoundingClientRect().top,
+              text:page.textContent,headers:page.querySelectorAll('thead th').length,
+              overflow:[...page.querySelectorAll('td,th')].some(cell=>cell.scrollWidth>cell.clientWidth+1)
+            }))};p.dispose();return result;
+          })()`);
+          assert.equal(prepared.pages.reduce((n, p) => n + p.rows, 0), count, "filtered attendance rows exported exactly once");
+          assert.ok(prepared.pages.every(page => page.fits && !page.overflow && page.headers === (tab === "Daily" ? 6 : 4)));
+          assert.ok(prepared.pages.every(page => page.text.includes("Search: synthetic only") && page.text.includes("Modern Plastic Bag Factory")));
+          assert.ok(prepared.pages[0].text.includes("Department verification"), "first grouped cell retains section and metadata");
+          const tree = await send("Page.getFrameTree", {}, printSession);
+          await send("Page.setDocumentContent", { frameId: tree.frameTree.frame.id, html: prepared.html }, printSession);
+          await evaluate("document.fonts.ready", printSession);
+          const printed = await send("Page.printToPDF", { preferCSSPageSize: true, printBackground: true }, printSession);
+          const printedName = path.join(output, `hr-${tab}-${language}-${count}-print.pdf`);
+          await fs.writeFile(printedName, Buffer.from(printed.data, "base64"));
+          const printInfo = execFileSync("pdfinfo", [printedName], { encoding: "utf8" });
+          assert.equal(+printInfo.match(/Pages:\s+(\d+)/)[1], prepared.pages.length, "no blank physical attendance pages");
+          const download = path.join(output, `${language === "en" ? "attendance" : "كشف-الحضور"}-2026-11.pdf`);
+          await fs.rm(download, { force: true });
+          await evaluate("attendanceReports.downloadMonthlyPdf(attendanceFixture)");
+          let bytes;
+          for (let retry = 0; retry < 100; retry++) {
+            try { bytes = await fs.readFile(download); break; } catch { await new Promise(resolve => setTimeout(resolve, 100)); }
+          }
+          assert.ok(bytes, "attendance PDF downloaded");
+          const info = execFileSync("pdfinfo", [download], { encoding: "utf8" });
+          assert.equal(+info.match(/Pages:\s+(\d+)/)[1], prepared.pages.length);
+          const size = info.match(/Page size:\s+([\d.]+) x ([\d.]+)/);
+          assert.ok(Math.abs(+size[1] - 595.28) < 1 && Math.abs(+size[2] - 841.89) < 1, "all HR tabs A4 portrait");
+          const text = execFileSync("pdftotext", ["-layout", download, "-"], { encoding: "utf8" }).normalize("NFKC");
+          assert.ok(text.includes("الموظف") && text.includes("التجريبي") && /Department\s+(?:[\u200e\u200f\u202a-\u202e]*\s*)?verification/.test(text), "searchable wrapped Arabic and first-cell metadata");
+          assert.equal((text.match(/Worker \d{3}/g) || []).length, count);
+          const parsed = await getDocument({ data: new Uint8Array(bytes), useSystemFonts: false }).promise;
+          for (let i = 1; i <= parsed.numPages; i++) {
+            const content = await (await parsed.getPage(i)).getTextContent();
+            const copied = content.items.map(item => item.str || "").join(" ").normalize("NFKC");
+            assert.ok(copied.includes("الموظف التجريبي") && copied.includes("Modern Plastic Bag Factory"), "searchable Arabic in PDF.js on every attendance page");
+          }
+          await parsed.destroy();
+          const bbox = execFileSync("pdftotext", ["-bbox", download, "-"], { encoding: "utf8" });
+          for (const match of bbox.matchAll(/<word xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)"/g))
+            assert.ok(+match[1] >= 26 && +match[2] >= 26 && +match[3] <= 570 && +match[4] <= 816, "HR PDF text fits portrait bounds");
+          await fs.rename(download, path.join(output, `hr-${tab}-${language}-${count}-download.pdf`));
+          console.log("PASS", tab, language, count, "rows", prepared.pages.length, "portrait pages");
+        }
       }
       await send("Page.bringToFront");
       const semantics = await evaluate(`(async()=>{
@@ -372,6 +443,69 @@ const path = require("node:path");
         finally{window.fetch=original;}
       })()`);
       assert.ok(failedFont, "font failure rejects and removes sensitive report frame");
+      // Bulk payslips ZIP: cancel confirmation -> no request, confirm -> full ZIP with searchable individual PDFs, failure -> no partial ZIP.
+      await evaluate("document.querySelector('.mp-supporting-tools').open=true;true");
+      const activeMonth = await evaluate("document.querySelector('.mp-month').value");
+      dialogAccept = false;
+      const dialogsBefore = dialogMessages.length;
+      const reqsBefore = await evaluate("window.requests.length");
+      await evaluate("document.querySelector('[data-testid=\"payroll-export-payslips-zip\"]').click();true");
+      await wait(`true`);
+      await new Promise(resolve => setTimeout(resolve, 150));
+      assert.equal(dialogMessages.length, dialogsBefore + 1, "bulk ZIP confirms scope and count before creation");
+      const confirmMsg = dialogMessages[dialogMessages.length - 1];
+      assert.ok(confirmMsg.includes(activeMonth) && confirmMsg.includes("2") && confirmMsg.includes("4"), "confirmation shows month, count, and revision");
+      assert.equal(await evaluate("window.requests.length"), reqsBefore, "cancelling confirmation makes no server request");
+      dialogAccept = true;
+      await evaluate("window.failReport=true;document.querySelector('[data-testid=\"payroll-export-payslips-zip\"]').click();true");
+      await wait("!!document.querySelector('[role=alert]')");
+      assert.ok(await evaluate("document.querySelector('[role=alert]').textContent.includes(" + JSON.stringify(language === "en" ? "payroll permission" : "صلاحية مسير الرواتب") + ")"), "permission error shown for bulk ZIP");
+      await evaluate("window.failReport=false;true");
+      // Verify generation error aborts without downloading a partial ZIP.
+      const bulkFailSafe = await evaluate(`(async()=>{
+        const p=fixture(2);
+        const batch={month:p.month,revision:p.revision,status:p.status,count:2,payslips:[
+          {month:p.month,revision:p.revision,status:p.status,employee:p.employees[0],entry:p.entries[0],totals:p.totals[1]},
+          {month:p.month,revision:p.revision,status:p.status,employee:{...p.employees[1],id:999},entry:p.entries[1],totals:p.totals[2]},
+        ]};
+        try{await report.downloadPayrollPayslipsZip(batch,lang);return false;}
+        catch(e){return Boolean(e&&e.message)&&document.querySelectorAll('iframe[data-hr-payroll-payslip]').length===0;}
+      })()`);
+      assert.ok(bulkFailSafe, "mismatched batch entry fails loudly without partial ZIP");
+      // Verify cancellation stops without downloading a ZIP.
+      const bulkCancelled = await evaluate(`(async()=>{
+        const p=fixture(2);
+        const batch={month:p.month,revision:p.revision,status:p.status,count:2,payslips:[
+          {month:p.month,revision:p.revision,status:p.status,employee:p.employees[0],entry:p.entries[0],totals:p.totals[1]},
+          {month:p.month,revision:p.revision,status:p.status,employee:p.employees[1],entry:p.entries[1],totals:p.totals[2]},
+        ]};
+        let calls=0;
+        const res=await report.downloadPayrollPayslipsZip(batch,lang,{isCancelled:()=>(++calls)>2});
+        return res.downloaded===false&&res.count===0&&document.querySelectorAll('iframe[data-hr-payroll-payslip]').length===0;
+      })()`);
+      assert.ok(bulkCancelled, "cancelled bulk ZIP aborts cleanly without downloading");
+      // Now run actual bulk ZIP download from UI and inspect the downloaded ZIP archive.
+      await evaluate("window.saved={...fixture(2),revision:4};document.querySelector('[data-testid=\"payroll-export-payslips-zip\"]').click();true");
+      const zipPath = path.join(output, `payslips-${activeMonth}-r4-${language}.zip`);
+      for (let retry = 0; retry < 150; retry++) {
+        try { const st = await fs.stat(zipPath); if (st.size > 2000) break; } catch {}
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      await wait("![...document.querySelectorAll('[data-testid=\"payroll-export-payslips-zip\"]')][0].disabled");
+      assert.ok(await evaluate("document.querySelector('.mp-alert.success')?.textContent?.includes('2')"), "success notice reports downloaded payslip count");
+      const zip = await JSZip.loadAsync(await fs.readFile(zipPath));
+      const zipEntries = Object.keys(zip.files).sort();
+      assert.deepEqual(zipEntries, [
+        `payslip-${activeMonth}-1-r4-${language}.pdf`,
+        `payslip-${activeMonth}-2-r4-${language}.pdf`,
+      ], "ZIP contains one PDF per saved employee");
+      const slip1Path = path.join(temp, `zip-slip-1-${language}.pdf`);
+      const slip2Path = path.join(temp, `zip-slip-2-${language}.pdf`);
+      await fs.writeFile(slip1Path, await zip.files[zipEntries[0]].async("nodebuffer"));
+      await fs.writeFile(slip2Path, await zip.files[zipEntries[1]].async("nodebuffer"));
+      await checkPayslipDownload(slip1Path, language, activeMonth !== "2026-11");
+      const slip2Text = execFileSync("pdftotext", ["-layout", slip2Path, "-"], { encoding: "utf8" }).replace(/[\u200e\u200f\u202a-\u202e]/g, "").normalize("NFKC");
+      assert.ok(slip2Text.includes("Employee 002") && !slip2Text.includes("Employee 001") && slip2Text.includes("2,735.27 SAR"), "second ZIP payslip is isolated to employee 2");
       if (language === "ar") {
         await rowAction(0);
         await wait("!!document.querySelector('.mp-detail input[type=number]')");
@@ -386,6 +520,7 @@ const path = require("node:path");
         await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape" });
         await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape" });
         assert.ok(await evaluate("(()=>{const buttons=[...document.querySelectorAll('.mp-supporting-tools button')].filter(b=>/طباعة المسير|PDF/.test(b.textContent));return buttons.length===2&&buttons.every(b=>b.disabled)})()"), "unsaved edit disables both exports");
+        assert.equal(await evaluate("document.querySelector('[data-testid=\"payroll-export-payslips-zip\"]').disabled"), true, "unsaved edit disables bulk payslips ZIP");
       }
       for (let retry = 0; retry < 100; retry++) {
         const files = (await fs.readdir(output)).filter(name => /^(payroll|مسير-الرواتب)-/.test(name) && name.endsWith(".pdf"));

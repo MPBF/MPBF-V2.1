@@ -17,11 +17,13 @@ import { requireAuth, requirePermission } from "./auth";
 import { db } from "./db";
 import { readScheduledShift, readWeeklyRestDay, shiftAllowsAction } from "./scheduled-attendance";
 import { dailyBreakScope } from "./hr-single-break";
-import { readAttendanceEffectiveDate, readAttendancePolicy, enforceAttendanceLocation, resolveShiftAllowedSites } from "./attendance-policy";
+import { readAttendanceEffectiveDate, readAttendancePolicy, enforceAttendanceLocation, resolveShiftAllowedSites, sessionGpsAccuracyPolicy } from "./attendance-policy";
 import { expireAttendanceForUser, reconcileAttendanceSessions } from "./attendance-session-expiry";
 import { attendanceDay, attendanceDeadline } from "../shared/attendance-calculation";
 import { requestInput, reviewInput } from "./self-service-inputs";
 import { monthlyAttendanceStatuses, riyadhCalendarDay } from "./self-attendance-history";
+import { readOwnPayrollPayslip, readOwnPayrollPayslips } from "./payroll-store";
+import { arabicPayrollError } from "./payroll-errors";
 import {
   attendanceSessionSummary,
   canRecordAttendance,
@@ -220,6 +222,9 @@ router.get("/attendance", handle(async (req, res) => {
     included: Boolean(profile?.included && !profile?.systemUser),
     exceptions: exceptions.map(exception => exception.day),
   });
+  const currentSessionAccuracy = currentSession
+    ? sessionGpsAccuracyPolicy(currentSession, policy)
+    : null;
   res.json({
     ...dayHistory,
     events: events.map((event) => ({
@@ -248,6 +253,8 @@ router.get("/attendance", handle(async (req, res) => {
       incomplete: currentSession.check_out_at === null,
       sessionStatus: currentSession.session_status,
       windowEndAt: currentSession.window_end_at,
+      gpsAccuracyEnforced: currentSessionAccuracy!.enforceAccuracy,
+      gpsAccuracyThresholdMeters: currentSessionAccuracy!.accuracyThresholdMeters,
     } : null,
     unresolvedIncompleteSession: unresolvedIncompleteSession ? {
       id: unresolvedIncompleteSession.id,
@@ -282,7 +289,8 @@ router.post("/attendance", handle(async (req, res) => {
         throw httpError("التسجيل خارج نافذة حضور الوردية", 409, "OUTSIDE_CHECKIN_WINDOW");
       const occurrence = scheduled?.canCheckIn ? scheduled : undefined;
       const shiftAllowedSites = occurrence ? await resolveShiftAllowedSites(tx, occurrence.id, policy) : undefined;
-      const matchedSite = enforceAttendanceLocation(policy, input, shiftAllowedSites);
+      const gpsAccuracyEnforced = Boolean(occurrence || shiftAllowedSites || policy.scheduledAttendance || policy.geofenceEnabled);
+      const matchedSite = enforceAttendanceLocation(policy, input, shiftAllowedSites, undefined, gpsAccuracyEnforced);
       const shiftDate = occurrence?.day ?? attendanceDay(now);
       const existing = await tx.select({ id: attendance_sessions.id })
         .from(attendance_sessions)
@@ -312,12 +320,14 @@ router.post("/attendance", handle(async (req, res) => {
         policy_snapshot: occurrence ? {
           ...occurrence.policy,
           gpsAccuracyThresholdMeters: policy.gpsAccuracyThresholdMeters,
+          gpsAccuracyEnforced,
           ...(shiftAllowedSites ? { allowedSites: shiftAllowedSites } : {}),
         } : {
           maxSessionMinutes: policy.maxSessionMinutes,
           basicWindowMinutes: policy.basicWindowMinutes,
           basicBreakMinutes: policy.basicBreakMinutes,
           gpsAccuracyThresholdMeters: policy.gpsAccuracyThresholdMeters,
+          gpsAccuracyEnforced,
         },
       }).returning({ id: attendance_sessions.id, check_in_at: attendance_sessions.check_in_at });
       await tx.insert(attendance_events).values({
@@ -352,11 +362,13 @@ router.post("/attendance", handle(async (req, res) => {
       throw httpError("لا توجد جلسة حضور نشطة. الانصراف المفقود يحتاج تصحيحًا إداريًا", 409, "NO_OPEN_SESSION");
     }
 
+    const sessionAccuracy = sessionGpsAccuracyPolicy(session, policy);
     const matchedSite = enforceAttendanceLocation(
       policy,
       input,
       session.policy_snapshot?.allowedSites ?? session.policy_snapshot?.shiftLocation,
-      session.policy_snapshot?.gpsAccuracyThresholdMeters,
+      sessionAccuracy.accuracyThresholdMeters,
+      sessionAccuracy.enforceAccuracy,
     );
 
     const sessionEvents = await tx.select({ id: attendance_events.id, action: attendance_events.action })
@@ -692,5 +704,56 @@ router.post("/admin/violations", admin, handle(async (req, res) => {
   });
   res.status(201).json(created);
 }));
+
+// Employee self-service payslips: identity comes strictly from the session without granting view_payroll.
+function rejectUnexpectedPayslipQuery(req: Request) {
+  if (Object.keys(req.query).length === 0) return;
+  const english = req.get("Accept-Language")?.startsWith("en");
+  throw httpError(
+    english ? "Invalid payslip request parameters." : "معاملات طلب قسيمة الراتب غير مسموح بها.",
+    400,
+  );
+}
+
+router.get("/payslips", handle(async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  rejectUnexpectedPayslipQuery(req);
+  const payslips = await readOwnPayrollPayslips(req.user!.id);
+  res.json({ payslips });
+}));
+
+router.get("/payslips/:month", handle(async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  rejectUnexpectedPayslipQuery(req);
+  const english = req.get("Accept-Language")?.startsWith("en");
+  let slip;
+  try {
+    slip = await readOwnPayrollPayslip(req.user!.id, req.params.month);
+  } catch (error) {
+    const cause = error as Error & { status?: number };
+    if (cause.status && cause.status < 500) {
+      return res.status(cause.status).json({
+        message: english ? cause.message : arabicPayrollError(cause.message),
+      });
+    }
+    throw error;
+  }
+  if (!slip) {
+    return res.status(404).json({
+      message: english
+        ? "No approved payslip is available for this month."
+        : "لا توجد قسيمة راتب معتمدة متاحة لك في هذا الشهر.",
+    });
+  }
+  return res.json(slip);
+}));
+
+router.all("/payslips/*", (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  const english = req.get("Accept-Language")?.startsWith("en");
+  res.status(404).json({
+    message: english ? "Payslip endpoint was not found." : "مسار قسيمة الراتب غير موجود.",
+  });
+});
 
 export default router;

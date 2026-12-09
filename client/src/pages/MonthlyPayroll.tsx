@@ -5,9 +5,11 @@ import { hrApi } from "../lib/hr-api";
 import { PayrollPreview } from "../components/payroll/PayrollPreview";
 import { PayrollRosterEntry, type PayrollAddDraft } from "../components/payroll/PayrollRosterEntry";
 import { PayrollRowActions } from "../components/payroll/PayrollRowActions";
+import { PayrollAdjustmentForm } from "../components/payroll/PayrollAdjustmentForm";
+import { PayrollSalaryMismatchAlert, salaryFieldLabel } from "../components/payroll/PayrollSalaryMismatchAlert";
 import { calculateMonthlySummary } from "../../../shared/payroll-summary";
 import { openPayrollPrintPreview } from "../lib/payroll-print-preview";
-import type { PayrollDay, PayrollDayStatus, PayrollEmployee, PayrollEntry, PayrollMonth, PayrollPayslip, PayrollPreview as PayrollPreviewData, PayrollTotals } from "../../../shared/payroll";
+import { findPayrollSalaryMismatches, type PayrollDay, type PayrollDayStatus, type PayrollEmployee, type PayrollEntry, type PayrollMonth, type PayrollPayslip, type PayrollPayslipsBatch, type PayrollPreview as PayrollPreviewData, type PayrollTotals } from "../../../shared/payroll";
 import "./monthly-payroll.css";
 
 type DayRow = PayrollDay & { input: string; virtual: boolean };
@@ -65,9 +67,11 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const [supportOpen, setSupportOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
+  const [zipProgress, setZipProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [reopenReason, setReopenReason] = useState("");
+  const [adjustmentTarget, setAdjustmentTarget] = useState<{ userId: number; type: "reward_overtime" | "deduction_absence" } | null>(null);
   const [upload, setUpload] = useState<File | null>(null);
   const [dayInputs, setDayInputs] = useState<Record<string, string>>({});
   const [refreshNonce, setRefreshNonce] = useState(0);
@@ -76,8 +80,8 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const lastRefreshToken = useRef(refreshToken);
   const dirty = draft !== null;
   const addFormDirty = addRows.some((row) => !!row.search.trim() || row.selectedId !== null || row.overtime !== "" || row.absence !== "");
-  const protectedDraft = dirty || !!preview || Object.keys(dayInputs).length > 0 || addFormDirty;
-  const awaitingPolicyApproval = data?.entries.some(entry => entry.attendancePolicyReview);
+  const protectedDraft = dirty || !!preview || Object.keys(dayInputs).length > 0 || addFormDirty || !!adjustmentTarget;
+  const awaitingPolicyApproval = !!data?.configIssues?.length || data?.entries.some(entry => entry.calculationVersion !== 3);
   const canManage = managePermission && data?.status !== "approved";
 
   useEffect(() => { onDirtyChange?.(protectedDraft); return () => onDirtyChange?.(false); }, [protectedDraft, onDirtyChange]);
@@ -97,7 +101,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
 
   const languageHeaders = () => ({ "Content-Type": "application/json", "Accept-Language": language || "en" });
   const fetchPayroll = useCallback(async (targetMonth: string, id: number) => {
-    setLoading(true); setBusy(""); setError(""); setNotice(""); setData(null);
+    setLoading(true); setBusy(""); setZipProgress(null); setError(""); setNotice(""); setData(null);
     try {
       const result = await hrApi<PayrollMonth>(`/payroll/${encodeURIComponent(targetMonth)}`, { headers: { "Content-Type": "application/json", "Accept-Language": i18n.language || "en" } });
       if (requestId.current !== id || currentMonth.current !== targetMonth) return;
@@ -130,6 +134,14 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const peopleById = useMemo(() => new Map((data?.employees || []).map((person) => [person.id, person])), [data?.employees]);
   // The preview is authoritative while visible; drafts remain intact if it is cancelled.
   const entries = preview?.entries || draft || data?.entries || [];
+  const salaryMismatches = useMemo(
+    () => findPayrollSalaryMismatches(entries, data?.salaryDefaults),
+    [entries, data?.salaryDefaults],
+  );
+  const salaryMismatchByUser = useMemo(
+    () => new Map(salaryMismatches.map((item) => [item.userId, item])),
+    [salaryMismatches],
+  );
   useEffect(() => {
     setAddRows((current) => normalizeAddRows(current, entries.length));
   }, [entries.length, normalizeAddRows]);
@@ -137,7 +149,8 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     const input = monthlyInputs[entry.userId];
     if (input) {
       if (!decimalInputValid(input.overtime, 744) || !decimalInputValid(input.absence, 30)) return null;
-      return calculateMonthlySummary({ ...entry, calculationVersion: 2, monthlySummary: { overtimeHours: Number(input.overtime), absenceDays: Number(input.absence) } });
+      return calculateMonthlySummary({ ...entry, calculationVersion: 3, ruleSnapshot: data?.ruleDefaults,
+        monthlySummary: { overtimeHours: Number(input.overtime), absenceDays: Number(input.absence) } });
     }
     if (entry.monthlySummary) return calculateMonthlySummary(entry);
     return null;
@@ -168,7 +181,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     preserveAddDrafts = false,
     savedEntries: PayrollEntry[] = data?.entries || [],
   ) => {
-    setDayInputs({}); setMonthlyInputs({}); setUpload(null);
+    setDayInputs({}); setMonthlyInputs({}); setUpload(null); setAdjustmentTarget(null);
     if (preserveAddDrafts) {
       const savedIds = new Set(savedEntries.map((entry) => entry.userId));
       setAddRows((current) => normalizeAddRows(
@@ -196,7 +209,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   };
   const changeMonth = (next: string) => {
     if (!next || next === month) return;
-    if (busy === "commit" || busy === "approve" || busy === "reopen") return;
+    if (busy === "commit" || busy === "approve" || busy === "reopen" || busy === "payslips-zip") return;
     if (protectedDraft && !window.confirm(tx("لديك تعديلات غير محفوظة. هل تريد تجاهلها والانتقال إلى شهر آخر؟", "You have unsaved changes. Discard them and switch months?"))) return;
     requestId.current++; currentMonth.current = next;
     setDraft(null); setPreview(null); setPreviewSource(null); setSelectedId(null); setDetailsOpen(false); setError(""); setNotice(""); clearTransient(); setMonth(next);
@@ -221,8 +234,11 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     if (!draft) ensureDraft();
     const existing = entries.find((item) => item.userId === userId);
     const initial = monthlyInputs[userId] || {
-      overtime: existing?.monthlySummary ? String(existing.monthlySummary.overtimeHours) : "",
-      absence: existing?.monthlySummary ? String(existing.monthlySummary.absenceDays) : "",
+      overtime: existing?.monthlySummary ? String(existing.monthlySummary.overtimeHours)
+        : existing ? String(Math.round((totalsFor(existing)?.baseOvertimeMinutes ?? totalsFor(existing)?.overtimeMinutes ?? 0) / 60 * 100) / 100) : "",
+      absence: existing?.monthlySummary ? String(existing.monthlySummary.absenceDays)
+        : existing ? String(Math.round((totalsFor(existing)?.baseDeductionMinutes ?? totalsFor(existing)?.deductionMinutes ?? 0) /
+          ((existing.ruleSnapshot?.dailyBasicHours ?? 8) * 60) * 100) / 100) : "",
     };
     setMonthlyInputs((current) => ({ ...current, [userId]: { ...initial, [field]: value } }));
     setDraft((current) => current || cloneEntries(data?.entries || []));
@@ -239,7 +255,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const createPreview = async (kind: "attendance" | "manual", importMode = false) => {
     if (!canManage || !data || busy) return;
     if (kind === "attendance" && (entries.length > 0 || protectedDraft) &&
-        !window.confirm(tx("استيراد الحضور سيستبدل بيانات الجدول وتعديلاته بمجاميع الشهر من الحضور اليومي. لن يتغير المحفوظ حتى تأكيد الحفظ. متابعة؟", "Attendance import replaces the table and its edits with this month's daily attendance totals. Saved payroll is unchanged until confirmed saving. Continue?"))) return;
+        !window.confirm(tx("إعادة الحساب تستورد الحضور المصالح للشهر وتحافظ على المكافآت والخصومات الموثقة. تُستبدل مدخلات الأيام والملخص اليدوي بعد الحفظ فقط. متابعة؟", "Recalculate from reconciled monthly attendance, preserving audited rewards and deductions. Day edits and manual monthly summaries are replaced only after saving. Continue?"))) return;
     if (kind === "manual" && !draft) { setError(tx("لا توجد تعديلات يدوية لمعاينتها.", "There are no manual changes to preview.")); return; }
     if (kind === "manual") {
       const incomplete = Object.entries(monthlyInputs).find(([, input]) => !decimalInputValid(input.overtime, 744) || !decimalInputValid(input.absence, 30));
@@ -272,9 +288,8 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
         body: JSON.stringify({ revision: data.revision, kind, ...(kind === "manual" ? { entries: manualEntries } : { replaceManual: true }) }),
       });
       if (requestId.current !== request || currentMonth.current !== requestMonth) return;
-      if (kind === "attendance") {
-        setNotice(tx("يمكن حفظ بيانات الحضور كمسودة. اعتماد المسير المبني على الورديات يتطلب اعتماد سياسة الرواتب.", "Attendance can be saved as a draft. Shift-based payroll requires payroll policy approval."));
-      }
+      if (kind === "attendance") setNotice(tx("حُسب الحضور المصالح وفق المادة 107؛ التعديلات الموثقة محفوظة. راجع الأيام المعلقة قبل الاعتماد.",
+        "Reconciled attendance calculated using Article 107; audited adjustments retained. Review pending days before approval."));
       setPreview(body); setPreviewSource(kind);
     } catch (cause) {
       if (requestId.current === request && currentMonth.current === requestMonth) setError((cause as Error).message || tx("تعذر إنشاء المعاينة.", "Could not create preview."));
@@ -317,7 +332,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   };
   const changeApproval = async (action: "approve" | "reopen") => {
     if (!data || busy || protectedDraft) return;
-    if (action === "approve" && (!canManage || !savedReady || awaitingPolicyApproval)) return;
+    if (action === "approve" && (!data.canApprove || !savedReady || awaitingPolicyApproval)) return;
     if (action === "reopen" && (!data.canReopen || !reopenReason.trim())) return;
     if (!window.confirm(action === "approve"
       ? tx("اعتماد المسير المحفوظ وإقفاله؟ ستُمنع جميع التعديلات حتى إعادة فتح مصرح بها.", "Approve and lock the saved payroll? All changes will be blocked until authorized reopening.")
@@ -354,7 +369,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       if (requestId.current === request && currentMonth.current === targetMonth) setError((cause as Error).message || tx("تعذر تنزيل النموذج.", "Could not download the template."));
     } finally { if (requestId.current === request && currentMonth.current === targetMonth) setBusy(""); }
   };
-  const exportSaved = async (kind: "print" | "pdf") => {
+  const exportSaved = async (kind: "print" | "direct" | "pdf") => {
     if (busy || loading || protectedDraft || !data?.entries.length || data.revision < 1) return;
     const request = requestId.current, targetMonth = month, languageCode = ar ? "ar" : "en";
     let previewWindow: Window | undefined;
@@ -367,7 +382,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       ]);
       if (requestId.current !== request || currentMonth.current !== targetMonth) { previewWindow?.close(); return; }
       setData(saved);
-      if (kind === "print") await report.printPayrollReport(saved, languageCode, previewWindow);
+      if (kind !== "pdf") await report.printPayrollReport(saved, languageCode, previewWindow, kind === "direct");
       else await report.downloadPayrollPdf(saved, languageCode);
     } catch (cause) {
       previewWindow?.close();
@@ -417,6 +432,63 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       if (requestId.current === request && currentMonth.current === targetMonth) setError((cause as Error).message || tx("تعذر تجهيز قسيمة الراتب.", "Could not prepare the payslip."));
     } finally { if (requestId.current === request && currentMonth.current === targetMonth) setBusy(""); }
   };
+  const exportPayslipsZip = async () => {
+    if (busy || loading || protectedDraft || !data || data.revision < 1 || !data.entries.length) return;
+    const targetMonth = month;
+    const targetRevision = data.revision;
+    const targetCount = data.entries.length;
+    const statusText = data.status === "approved"
+      ? tx("معتمد / مقفل", "Approved / locked")
+      : tx("مسودة محفوظة / غير معتمد", "Saved draft / unapproved");
+    if (!window.confirm(tx(
+      `تنزيل جميع قسائم الشهر ${targetMonth} في ملف ZIP واحد؟\nالنطاق: المسير المحفوظ فقط (المراجعة ${number.format(targetRevision)} · ${statusText})، دون إرسال للموظفين أو تحويلات بنكية.\nالعدد: ${number.format(targetCount)} قسيمة PDF فردية.`,
+      `Download all payslips for ${targetMonth} in one ZIP archive?\nScope: saved payroll only (Revision ${number.format(targetRevision)} · ${statusText}), with no employee delivery or bank transfers.\nCount: ${number.format(targetCount)} individual PDF payslips.`,
+    ))) return;
+    const request = requestId.current;
+    const languageCode = ar ? "ar" : "en";
+    setBusy("payslips-zip");
+    setZipProgress({ done: 0, total: targetCount });
+    setError("");
+    setNotice("");
+    try {
+      const [batch, report] = await Promise.all([
+        hrApi<PayrollPayslipsBatch>(
+          `/payroll/${encodeURIComponent(targetMonth)}/payslips?revision=${encodeURIComponent(String(targetRevision))}`,
+          { headers: languageHeaders() },
+        ),
+        import("../lib/payroll-report"),
+      ]);
+      if (requestId.current !== request || currentMonth.current !== targetMonth) return;
+      if (batch.month !== targetMonth || batch.revision !== targetRevision || batch.payslips.length !== targetCount) {
+        throw new Error(tx(
+          "تغير المسير المحفوظ أو عدد الموظفين منذ التأكيد. حدّث الشهر ثم أعد المحاولة.",
+          "Saved payroll or employee count changed since confirmation. Reload the month and try again.",
+        ));
+      }
+      const result = await report.downloadPayrollPayslipsZip(batch, languageCode, {
+        isCancelled: () => requestId.current !== request || currentMonth.current !== targetMonth,
+        onProgress: (done, total) => {
+          if (requestId.current === request && currentMonth.current === targetMonth) {
+            setZipProgress({ done, total });
+          }
+        },
+      });
+      if (!result.downloaded || requestId.current !== request || currentMonth.current !== targetMonth) return;
+      setNotice(tx(
+        `تم تنزيل ${number.format(result.count)} قسيمة راتب في ملف ZIP للشهر ${targetMonth} (المراجعة ${number.format(targetRevision)}).`,
+        `Downloaded ${number.format(result.count)} payslips in a ZIP archive for ${targetMonth} (Revision ${number.format(targetRevision)}).`,
+      ));
+    } catch (cause) {
+      if (requestId.current === request && currentMonth.current === targetMonth) {
+        setError((cause as Error).message || tx("تعذر إنشاء ملف ZIP لقسائم الرواتب.", "Could not create the payslips ZIP archive."));
+      }
+    } finally {
+      if (requestId.current === request && currentMonth.current === targetMonth) {
+        setBusy("");
+        setZipProgress(null);
+      }
+    }
+  };
 
   const updateAddRow = (key: string, field: keyof Omit<PayrollAddDraft, "key">, value: string | number | null | boolean) => {
     setAddRows((current) => normalizeAddRows(
@@ -463,6 +535,27 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     setSelectedId(userId); setError(""); setNotice("");
   };
   const updateEntryField = (userId: number, field: "salary" | "food" | "other", value: string) => updateEntry(userId, (entry) => ({ ...entry, [field]: value }));
+  const openAdjustment = (userId: number, type: "reward_overtime" | "deduction_absence") => {
+    if (!canManage || busy || preview) return;
+    if (protectedDraft || !data?.entries.some(entry => entry.userId === userId)) {
+      setError(tx("احفظ المسودة أو ألغها قبل إضافة تعديل موثق.", "Save or discard the draft before adding an audited adjustment.")); return;
+    }
+    setAdjustmentTarget({ userId, type }); setError("");
+  };
+  const previewAdjustment = async (amount: number, unit: "days" | "hours", reason: string) => {
+    if (!adjustmentTarget || !data || busy) return;
+    const request = requestId.current, targetMonth = month;
+    setBusy("adjustment"); setError("");
+    try {
+      const result = await hrApi<PayrollPreviewData>(`/payroll/${encodeURIComponent(month)}/adjustment-preview`, {
+        method: "POST", headers: languageHeaders(),
+        body: JSON.stringify({ revision: data.revision, ...adjustmentTarget, amount, unit, reason }),
+      });
+      if (requestId.current !== request || currentMonth.current !== targetMonth) return;
+      setPreview(result); setPreviewSource("manual"); setAdjustmentTarget(null);
+    } catch (cause) { if (requestId.current === request) setError((cause as Error).message); }
+    finally { if (requestId.current === request) setBusy(""); }
+  };
 
   const parseMinutes = (value: string): number | null | undefined => {
     const input = value.trim();
@@ -502,10 +595,18 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       days: tx("الأيام التاريخية المحتفظ بها", "Retained historical days"), monthlySummary: tx("ملخص الشهر", "Monthly summary"),
       overtimeHours: tx("ساعات الإضافي", "Overtime hours"), absenceDays: tx("أيام الغياب", "Absence days"),
       calculationVersion: tx("قاعدة خصم الغياب", "Absence deduction basis"), date: tx("التاريخ", "Date"),
+      adjustments: tx("التعديلات المالية الموثقة", "Audited payroll adjustments"),
+      ruleSnapshot: tx("ثوابت المصنع المجمدة", "Frozen factory rules"), type: tx("النوع", "Type"),
+      amount: tx("الكمية", "Quantity"), unit: tx("الوحدة", "Unit"), reason: tx("السبب", "Reason"),
+      actorId: tx("المستخدم المنفذ", "Acting user"), createdAt: tx("التوقيت", "Time"),
+      dailyBasicHours: tx("ساعات الأساس اليومية", "Daily basic hours"), monthlyDays: tx("أيام الشهر الحسابي", "Payroll monthly days"),
+      overtimeMultiplier: tx("معامل علاوة الأساسي", "Basic wage premium factor"),
       status: tx("الحالة", "Status"), minutes: tx("الدقائق", "Minutes"), source: tx("المصدر", "Source"), note: tx("الملاحظة", "Note"),
     };
     const renderValue = (value: unknown, key?: string): string => {
-      if (key === "calculationVersion") return value === 2 ? tx("الأساسي وجميع البدلات", "Base and all allowances") : tx("الأساسي فقط (تاريخي)", "Base only (historical)");
+      if (key === "calculationVersion") return value === 3 ? tx("المادة 107", "Article 107") : value === 2 ? tx("الأساسي وجميع البدلات", "Base and all allowances") : tx("الأساسي فقط (تاريخي)", "Base only (historical)");
+      if (key === "type") return value === "reward_overtime" ? tx("مكافأة بساعات إضافي", "Reward as overtime") : tx("خصم غياب إضافي", "Added absence deduction");
+      if (key === "unit") return value === "days" ? tx("أيام", "Days") : tx("ساعات", "Hours");
       if (key === "status" && typeof value === "string" && statuses.includes(value as PayrollDayStatus)) return statusLabel(value as PayrollDayStatus, ar);
       if (key === "source" && typeof value === "string") return value === "attendance" ? tx("حضور", "Attendance") : value === "import" ? tx("استيراد", "Import") : tx("يدوي", "Manual");
       if (key === "minutes") return value === null || value === undefined ? tx("غير محدد", "Not specified") : `${number.format(Number(value))} ${tx("دقيقة", "min")}`;
@@ -548,10 +649,10 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
         </div>
         <div className="mp-toolbar-actions">
           <label className="mp-field">{tx("الشهر", "Payroll month")}
-            <input aria-label={tx("شهر مسير الرواتب", "Payroll month")} className="mp-month" type="month" value={month} disabled={busy === "commit" || busy === "approve" || busy === "reopen"} onChange={(event) => changeMonth(event.target.value)} />
+            <input aria-label={tx("شهر مسير الرواتب", "Payroll month")} className="mp-month" type="month" value={month} disabled={busy === "commit" || busy === "approve" || busy === "reopen" || busy === "payslips-zip"} onChange={(event) => changeMonth(event.target.value)} />
           </label>
           <button type="button" data-testid="payroll-attendance-import" className="mp-btn mp-btn-secondary" disabled={!canManage || !!busy || loading || !!preview} onClick={() => void createPreview("attendance")}>
-            <RefreshCw size={15} aria-hidden="true" />{busy === "preview" ? tx("جارٍ الاستيراد…", "Importing…") : tx("استيراد سجلات الحضور", "Import attendance records")}
+             <RefreshCw size={15} aria-hidden="true" />{busy === "preview" ? tx("جارٍ الحساب…", "Calculating…") : tx("حساب من الحضور", "Calculate from attendance")}
           </button>
           <button type="button" data-testid="payroll-clear" className="mp-btn" disabled={!canManage || !!busy || loading || !!preview} onClick={emptyTable}>
             <Trash2 size={15} aria-hidden="true" />{tx("إفراغ", "Clear")}
@@ -568,6 +669,20 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
         <span>{tx("أيام الحضور = 30 − أيام الغياب، وليست عدد البصمات الفعلية.", "Attendance days = 30 − absence days; this is not a count of clock stamps.")}</span>
       </div>
       {error && <div className="mp-alert error" role="alert">{error}</div>}
+      {(preview?.configIssues ?? data?.configIssues ?? []).map((issue, index) => <div key={index} className="mp-alert warning" role="status">
+        {issue.userId ? `ID ${issue.userId}: ` : ""}{ar ? issue.messageAr : issue.messageEn}
+      </div>)}
+      {data && <PayrollSalaryMismatchAlert
+        mismatches={salaryMismatches}
+        approved={data.status === "approved"}
+        tx={tx}
+        number={number}
+        money={money}
+        employeeName={(userId) => {
+          const employee = peopleById.get(userId);
+          return employee ? employeeName(employee) : `${tx("موظف", "Employee")} ${number.format(userId)}`;
+        }}
+      />}
       {notice && <div className="mp-alert success" role="status">{notice}</div>}
       {needsRecalc && <div className="mp-alert warning" role="status">{tx("المبالغ أدناه مسودة فورية وغير محفوظة؛ استخدم «حفظ» لمعاينة الحساب على الخادم.", "Values below are an instant, unsaved draft. Use “Save” to request the server preview.")}</div>}
 
@@ -587,7 +702,15 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           }}><Upload size={15} aria-hidden="true" />{tx("استيراد", "Import")}</button>
           <button type="button" data-testid="payroll-add-employee-opener" className="mp-btn" disabled={!canManage || !!busy || loading} onClick={() => document.querySelector<HTMLInputElement>('[data-testid="payroll-employee-search"]')?.focus()}><Users size={15} aria-hidden="true" />{tx("إضافة موظف", "Add employee")}</button>
           <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("print")}><Printer size={15} aria-hidden="true" />{busy === "print" ? tx("جارٍ التجهيز…", "Preparing…") : tx("طباعة المسير المحفوظ", "Print saved payroll")}</button>
+           <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("direct")}><Printer size={15} aria-hidden="true" />{tx("طباعة مباشرة A4", "Direct A4 print")}</button>
           <button type="button" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1} onClick={() => void exportSaved("pdf")}><FileDown size={15} aria-hidden="true" />{busy === "pdf" ? tx("جارٍ التجهيز…", "Preparing…") : tx("تنزيل PDF", "Download PDF")}</button>
+          <button type="button" data-testid="payroll-export-payslips-zip" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1}
+            title={tx("ينزّل قسائم جميع الموظفين في المسير المحفوظ كملفات PDF فردية داخل ملف ZIP دون إرسال أو تحويلات بنكية.", "Downloads payslips for all employees in the saved payroll as individual PDF files inside a ZIP archive, without sending or bank transfers.")}
+            onClick={() => void exportPayslipsZip()}><FileDown size={15} aria-hidden="true" />{busy === "payslips-zip"
+              ? (zipProgress
+                ? tx(`جارٍ تجهيز القسائم (${number.format(zipProgress.done)} / ${number.format(zipProgress.total)})…`, `Preparing payslips (${number.format(zipProgress.done)} / ${number.format(zipProgress.total)})…`)
+                : tx("جارٍ تجهيز ملف ZIP…", "Preparing ZIP…"))
+              : tx("تنزيل قسائم الشهر (ZIP)", "Download month payslips (ZIP)")}</button>
           <button type="button" data-testid="payroll-export-excel" className="mp-btn" disabled={loading || !!busy || protectedDraft || !data?.entries.length || data.revision < 1}
             title={tx("يصدّر المراجعة المحفوظة فقط، وليس نموذج الإدخال أو المعاينة.", "Exports the saved revision only, not the input template or preview.")}
             onClick={() => void exportExcel()}><FileDown size={15} aria-hidden="true" />{busy === "excel" ? tx("جارٍ التنزيل…", "Downloading…") : tx("تصدير المسير المحفوظ Excel", "Export saved payroll Excel")}</button>
@@ -596,7 +719,8 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           <div className="mp-section-head"><div><span className="mp-eyebrow">{tx("إجراءات غير يومية", "SUPPORTING ACTIONS")}</span><h3>{tx("استيراد استبدالي", "Replacement import")}</h3>
             <p>{tx("المعاينة تعرض فقط الموظفين الصالحين في الملف، وتكشف من سيضاف أو يتغير أو يزال قبل التأكيد.", "The preview includes only populated valid file employees and identifies additions, updates, and removals before confirmation.")}</p>
           </div></div>
-          <p className="mp-supporting-note">{tx("الإضافي = الأساسي ÷ 30 ÷ 8 × الساعات × 1.5. خصم الغياب = الأساسي والبدلات ÷ 30 × أيام الغياب.", "Overtime = base ÷ 30 ÷ 8 × hours × 1.5. Absence deduction = base and allowances ÷ 30 × absence days.")}</p>
+           <p className="mp-supporting-note">{tx("المادة 107: الإضافي = (أجر الساعة الإجمالي + علاوة الأساسي للساعة من إعدادات المصنع) × الساعات. خصم الغياب مرة واحدة من الأساسي والبدلات.",
+             "Article 107: overtime = (total hourly wage + configured basic hourly premium) × hours. Absence is deducted once from basic and allowances.")}</p>
           <div className="mp-add-row">
             <label className="mp-field">{tx("ملف Excel للاستبدال", "Excel replacement file")}
               <input id="mp-import-file" data-testid="payroll-import-file" aria-label={tx("ملف Excel للاستيراد", "Excel file for replacement import")} type="file" accept=".xlsx" disabled={!!busy} onChange={(event) => { setUpload(event.target.files?.[0] || null); setPreview(null); setPreviewSource(null); setError(""); }} />
@@ -639,11 +763,16 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
                   const name = employeeName(person), rowTotals = totalsFor(entry), input = setEntrySummaryInputs(entry);
                   const currentMonthly = preview ? undefined : monthlyInputs[entry.userId];
                   const hasCalculation = !!rowTotals && !(currentMonthly && (!decimalInputValid(input.overtime, 744) || !decimalInputValid(input.absence, 30)));
-                  const otHours = currentMonthly ? input.overtime : entry.monthlySummary ? String(entry.monthlySummary.overtimeHours) : "";
-                  const absenceDays = currentMonthly ? input.absence : entry.monthlySummary ? String(entry.monthlySummary.absenceDays) : "";
+                   const baseOt = rowTotals?.baseOvertimeMinutes ?? rowTotals?.overtimeMinutes;
+                   const baseAbsence = rowTotals?.baseDeductionMinutes ?? rowTotals?.deductionMinutes;
+                   const dayMinutes = (entry.ruleSnapshot?.dailyBasicHours ?? 8) * 60;
+                   const otHours = currentMonthly ? input.overtime : entry.monthlySummary ? String(entry.monthlySummary.overtimeHours) : baseOt == null ? "" : String(Math.round(baseOt / 60 * 100) / 100);
+                   const absenceDays = currentMonthly ? input.absence : entry.monthlySummary ? String(entry.monthlySummary.absenceDays) : baseAbsence == null ? "" : String(Math.round(baseAbsence / dayMinutes * 100) / 100);
                   const attendDays = currentMonthly ? decimalInputValid(input.absence, 30) ? number.format(30 - Number(input.absence)) : "—"
-                    : entry.monthlySummary ? number.format(30 - entry.monthlySummary.absenceDays) : "—";
+                     : rowTotals ? number.format(30 - rowTotals.deductionMinutes / dayMinutes)
+                       : entry.monthlySummary ? number.format(30 - entry.monthlySummary.absenceDays) : "—";
                   const noSavedEmployee = !data.entries.some((saved) => saved.userId === entry.userId);
+                  const rowMismatch = salaryMismatchByUser.get(entry.userId);
                   const exportReason = preview ? tx("القسائم لا تصدر من معاينة غير محفوظة.", "Payslips cannot be exported from an uncommitted preview.")
                     : protectedDraft ? tx("القسائم متاحة بعد حفظ المسودة أو إلغائها.", "Payslips are available after saving or discarding the draft.")
                       : data.revision < 1 || noSavedEmployee ? tx("لا توجد قسيمة محفوظة لهذا الموظف بعد.", "There is no saved payslip for this employee yet.") : "";
@@ -654,6 +783,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
                         <div className="mp-employee-inline">
                         <div className="mp-employee-identity"><span className="mp-name">{name}</span>
                         <small className="mp-sub">ID {number.format(entry.userId)}</small>
+                        {rowMismatch && <small className="mp-mismatch-tag" data-testid={`payroll-row-mismatch-${entry.userId}`}>{tx("يختلف عن سجل الرواتب", "Differs from salary register")}</small>}
                         {!!rowTotals?.pending && <small className="mp-field-error">{tx("أيام للمراجعة", "Days to review")}: {number.format(rowTotals.pending)}</small>}
                         </div>
                         <div className="mp-row-controls"><PayrollRowActions employee={name} ar={ar} disabled={loading || !!busy || protectedDraft || data.revision < 1 || noSavedEmployee} exportReason={exportReason}
@@ -663,11 +793,15 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
                       </th>
                       <td className="mp-numeric"><span className="mp-money" title={!entry.monthlySummary && !currentMonthly ? tx("لا تحويل تلقائي للسجل اليومي التاريخي", "Legacy daily records are not converted automatically") : undefined}>{attendDays}</span></td>
                       <td><input data-testid={`payroll-row-overtime-${entry.userId}`} className="mp-inline-input" aria-label={`${tx("ساعات إضافي", "Overtime hours")} — ${name}`} aria-invalid={!!currentMonthly && !decimalInputValid(input.overtime, 744)} aria-describedby={currentMonthly && !decimalInputValid(input.overtime, 744) ? `mp-ot-error-${entry.userId}` : undefined} type="number" min="0" max="744" step="0.01" inputMode="decimal" value={otHours}
-                        disabled={!canManage || !!busy || !!preview} onChange={(event) => handleMonthlyInput(entry.userId, "overtime", event.target.value)} />
-                        {currentMonthly && !decimalInputValid(input.overtime, 744) && <small id={`mp-ot-error-${entry.userId}`} className="mp-field-error">{tx("أدخل قيمة من 0 إلى 744؛ الخانة الفارغة ليست صفرًا.", "Enter 0–744; blank is not zero.")}</small>}</td>
+                         disabled={!canManage || !!busy || !!preview || !entry.monthlySummary} onChange={(event) => handleMonthlyInput(entry.userId, "overtime", event.target.value)} />
+                         {currentMonthly && !decimalInputValid(input.overtime, 744) && <small id={`mp-ot-error-${entry.userId}`} className="mp-field-error">{tx("أدخل قيمة من 0 إلى 744؛ الخانة الفارغة ليست صفرًا.", "Enter 0–744; blank is not zero.")}</small>}
+                         {!!rowTotals?.rewardOvertimeMinutes && <small>{tx("الإجمالي", "Total")}: {number.format(rowTotals.overtimeMinutes / 60)}</small>}
+                         {canManage && <button className="mp-btn" type="button" disabled={!!busy || !!preview} onClick={() => openAdjustment(entry.userId, "reward_overtime")}>{tx("+ مكافأة", "+ Reward")}</button>}</td>
                       <td><input data-testid={`payroll-row-absence-${entry.userId}`} className="mp-inline-input" aria-label={`${tx("أيام غياب", "Absence days")} — ${name}`} aria-invalid={!!currentMonthly && !decimalInputValid(input.absence, 30)} aria-describedby={currentMonthly && !decimalInputValid(input.absence, 30) ? `mp-absence-error-${entry.userId}` : undefined} type="number" min="0" max="30" step="0.01" inputMode="decimal" value={absenceDays}
-                        disabled={!canManage || !!busy || !!preview} onChange={(event) => handleMonthlyInput(entry.userId, "absence", event.target.value)} />
-                        {currentMonthly && !decimalInputValid(input.absence, 30) && <small id={`mp-absence-error-${entry.userId}`} className="mp-field-error">{tx("أدخل قيمة من 0 إلى 30؛ الخانة الفارغة ليست صفرًا.", "Enter 0–30; blank is not zero.")}</small>}</td>
+                         disabled={!canManage || !!busy || !!preview || !entry.monthlySummary} onChange={(event) => handleMonthlyInput(entry.userId, "absence", event.target.value)} />
+                         {currentMonthly && !decimalInputValid(input.absence, 30) && <small id={`mp-absence-error-${entry.userId}`} className="mp-field-error">{tx("أدخل قيمة من 0 إلى 30؛ الخانة الفارغة ليست صفرًا.", "Enter 0–30; blank is not zero.")}</small>}
+                         {!!rowTotals?.manualDeductionMinutes && <small>{tx("الإجمالي", "Total")}: {number.format(rowTotals.deductionMinutes / dayMinutes)}</small>}
+                         {canManage && <button className="mp-btn" type="button" disabled={!!busy || !!preview} onClick={() => openAdjustment(entry.userId, "deduction_absence")}>{tx("+ خصم", "+ Deduction")}</button>}</td>
                       <td className="mp-numeric"><span className="mp-money">{hasCalculation ? money(rowTotals?.overtime) : "—"}</span></td>
                       <td className="mp-numeric mp-net-cell"><strong className="mp-money">{hasCalculation ? money(rowTotals?.net) : "—"}</strong></td>
                     </tr>
@@ -696,12 +830,15 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           </>}
       </section>
 
-      {data && <section className="mp-section" aria-label={tx("حالة الاعتماد وسجل المراجعات", "Approval and review history")}>
+       {adjustmentTarget && <PayrollAdjustmentForm key={`${adjustmentTarget.userId}-${adjustmentTarget.type}`} ar={ar}
+         employee={employeeName(peopleById.get(adjustmentTarget.userId)!)} type={adjustmentTarget.type} busy={!!busy}
+         onSubmit={(amount, unit, reason) => void previewAdjustment(amount, unit, reason)} onCancel={() => setAdjustmentTarget(null)} />}
+       {data && <section className="mp-section" aria-label={tx("حالة الاعتماد وسجل المراجعات", "Approval and review history")}>
         <div className="mp-section-head">
           <div><h3>{data.status === "approved" ? tx("المسير معتمد ومقفل", "Payroll approved and locked") : tx("المسير مفتوح للتعديل", "Payroll open for editing")}
             </h3><p>{tx("الحفظ لا يعتمد المسير تلقائيًا. الاعتماد لا يغيّر القيم المالية أو الحضور.", "Saving does not approve payroll. Approval changes neither amounts nor attendance.")}</p></div>
-          {awaitingPolicyApproval && <p role="status">{tx("اعتماد هذه المسودة بانتظار اعتماد سياسة الرواتب.", "This draft is pending payroll policy approval.")}</p>}
-          {canManage && <button type="button" className="mp-btn primary" disabled={!!busy || protectedDraft || !savedReady || !data.entries.length || awaitingPolicyApproval} onClick={() => void changeApproval("approve")}>
+           {awaitingPolicyApproval && data.status !== "approved" && <p role="status">{tx("راجع ثوابت المصنع وأعد الحساب وفق المادة 107 قبل الاعتماد.", "Review factory rules and recalculate using Article 107 before approval.")}</p>}
+           {data.canApprove && data.status !== "approved" && <button type="button" className="mp-btn primary" disabled={!!busy || protectedDraft || !savedReady || !data.entries.length || awaitingPolicyApproval} onClick={() => void changeApproval("approve")}>
             <ShieldCheck size={15} aria-hidden="true" />{busy === "approve" ? tx("جارٍ الاعتماد…", "Approving…") : tx("اعتماد وإقفال المسير", "Approve and lock payroll")}
           </button>}
           {data.status === "approved" && data.canReopen && <div className="mp-actions">
@@ -734,8 +871,32 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
           <button type="button" className="mp-btn" onClick={(event) => { event.preventDefault(); setSelectedId(null); setDetailsOpen(false); }}>{tx("إغلاق التفاصيل", "Close details")} <X size={14} aria-hidden="true" /></button>
         </summary>
         <div className="mp-detail-content">
+          {!!selectedEntry.adjustments?.length && <section aria-label={tx("سجل المكافآت والخصومات", "Rewards and deductions audit")}>
+            <h4>{tx("التعديلات المضافة المحفوظة", "Saved added adjustments")}</h4>
+            {selectedEntry.adjustments.map(adjustment => <p key={adjustment.id}>
+              {adjustment.type === "reward_overtime" ? tx("مكافأة", "Reward") : tx("خصم", "Deduction")}:
+              {" "}{number.format(adjustment.amount)} {adjustment.unit === "days" ? tx("يوم", "days") : tx("ساعة", "hours")}
+              {" · "}{adjustment.reason}{" · "}{tx("بواسطة", "By")} ID {adjustment.actorId}{" · "}
+              {new Intl.DateTimeFormat(intlLocale(), { calendar: "gregory", dateStyle: "medium", timeStyle: "short" }).format(new Date(adjustment.createdAt))}
+            </p>)}
+          </section>}
           <p className="mp-locked-note">{tx("هذا المسار الداعم يحرر سجلات الأيام يدويًا. التعديل اليومي لا يغير سجل الحضور الأصلي.", "This supporting view edits day records manually. Daily edits do not change the source attendance record.")}</p>
           {selectedEntry.monthlySummary && <p className="mp-locked-note">{tx("لهذا الموظف ملخص شهري؛ سجلات الأيام التاريخية محفوظة ولا تدخل في هذا الحساب.", "This employee uses a monthly summary. Historical day records are retained and excluded from this calculation.")}</p>}
+          {salaryMismatchByUser.has(selectedEntry.userId) && <div className="mp-alert warning mp-salary-mismatch-detail" role="status" data-testid="payroll-detail-salary-mismatch">
+            <strong>{tx("مقارنة مع سجل الرواتب الحالي (دون تعديل تلقائي)", "Comparison with current salary register (no automatic change)")}</strong>
+            <div className="mp-salary-mismatch-diffs">
+              {salaryMismatchByUser.get(selectedEntry.userId)!.fields.map((diff) => (
+                <span key={diff.field} className="mp-salary-mismatch-chip">
+                  <b>{salaryFieldLabel(diff.field, tx)}:</b>{" "}
+                  <span>{tx("في المسير", "In payroll")}</span>{" "}
+                  <span className="mp-money">{money(diff.entryAmount)}</span>
+                  <span aria-hidden="true"> · </span>
+                  <span>{tx("في سجل الرواتب", "In salary register")}</span>{" "}
+                  <span className="mp-money">{money(diff.currentAmount)}</span>
+                </span>
+              ))}
+            </div>
+          </div>}
           <fieldset disabled={!canManage || !!busy || !!preview}>
             <div className="mp-employee-fields">
               <label className="mp-field">{tx("الراتب الأساسي الشهري", "Monthly base salary")}<input type="number" min="0" step="0.01" value={selectedEntry.salary} disabled={!canManage} onChange={(event) => updateEntryField(selectedId!, "salary", event.target.value)} /></label>
