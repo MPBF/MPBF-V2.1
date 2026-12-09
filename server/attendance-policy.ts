@@ -83,6 +83,7 @@ export const attendancePolicyInput = z.object({
   basicBreakMinutes: z.number().int().min(0).max(240),
   scheduledAttendance: z.boolean().optional(),
   sites: z.array(siteInput).max(30).optional(),
+  gpsAccuracyEnforced: z.boolean().optional(),
   gpsAccuracyThresholdMeters: z.number().int().min(20).max(1000).optional(),
   weeklyRestDay: z.enum(WEEKLY_REST_DAYS).optional(),
   dailyBasicHours: z.number().int().min(4).max(12).optional(),
@@ -158,6 +159,7 @@ export async function readAttendancePolicy(reader: Pick<typeof db, "select"> = d
       return {
         ...parsed.data,
         sites: normalizeFactorySites(parsed.data.sites),
+        gpsAccuracyEnforced: parsed.data.gpsAccuracyEnforced ?? true,
         gpsAccuracyThresholdMeters: parsed.data.gpsAccuracyThresholdMeters ?? ATTENDANCE_LOCATION_MAX_ACCURACY,
         weeklyRestDay: parsed.data.weeklyRestDay ?? settingsRestDay,
         dailyBasicHours: parsed.data.dailyBasicHours ?? DEFAULT_SAUDI_BASIC_HOURS,
@@ -176,6 +178,7 @@ export async function readAttendancePolicy(reader: Pick<typeof db, "select"> = d
     centerLat: null as number | null,
     centerLng: null as number | null,
     radiusMeters: DEFAULT_SITE_RADIUS_METERS,
+    gpsAccuracyEnforced: true,
     gpsAccuracyThresholdMeters: ATTENDANCE_LOCATION_MAX_ACCURACY,
     weeklyRestDay: settingsRestDay,
     dailyBasicHours: DEFAULT_SAUDI_BASIC_HOURS,
@@ -270,12 +273,14 @@ export function sessionGpsAccuracyPolicy(
     shift_id: string;
     policy_snapshot: AttendancePolicy | null;
   } | null | undefined,
-  policy: Pick<Awaited<ReturnType<typeof readAttendancePolicy>>, "scheduledAttendance" | "geofenceEnabled" | "gpsAccuracyThresholdMeters">,
+  policy: Pick<Awaited<ReturnType<typeof readAttendancePolicy>>, "scheduledAttendance" | "geofenceEnabled" | "gpsAccuracyThresholdMeters"> & {
+    gpsAccuracyEnforced?: boolean;
+  },
 ): { enforceAccuracy: boolean; accuracyThresholdMeters: number } {
   const defaultThreshold = policy.gpsAccuracyThresholdMeters ?? ATTENDANCE_LOCATION_MAX_ACCURACY;
   if (!session) {
     return {
-      enforceAccuracy: Boolean(policy.scheduledAttendance || policy.geofenceEnabled),
+      enforceAccuracy: (policy.gpsAccuracyEnforced ?? true) && Boolean(policy.scheduledAttendance || policy.geofenceEnabled),
       accuracyThresholdMeters: defaultThreshold,
     };
   }
@@ -326,7 +331,7 @@ export function enforceAttendanceLocation(
         status: 409, code: "INVALID_GEOFENCE",
       });
     }
-    const enforceAccuracy = enforceAccuracyOverride ?? true;
+    const enforceAccuracy = enforceAccuracyOverride ?? (policy.gpsAccuracyEnforced ?? true);
     if (enforceAccuracy && input.accuracy > accuracyLimit) {
       throw Object.assign(new Error(`دقة الموقع المطلوبة ${accuracyLimit} متر أو أفضل`), {
         status: 403, code: "LOW_LOCATION_ACCURACY",
@@ -359,7 +364,7 @@ export function enforceAttendanceLocation(
   if (!openSites.length) {
     throw Object.assign(new Error("إعداد نطاق الحضور غير مكتمل"), { status: 409, code: "INVALID_GEOFENCE" });
   }
-  const enforceAccuracy = enforceAccuracyOverride ?? true;
+  const enforceAccuracy = enforceAccuracyOverride ?? (policy.gpsAccuracyEnforced ?? true);
   if (enforceAccuracy && input.accuracy > accuracyLimit) {
     throw Object.assign(new Error(`دقة الموقع المطلوبة ${accuracyLimit} متر أو أفضل`), {
       status: 403, code: "LOW_LOCATION_ACCURACY",

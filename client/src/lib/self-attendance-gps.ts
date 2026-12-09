@@ -9,6 +9,7 @@ export type AttendanceGpsSession = {
 export type AttendanceGpsPolicy = {
   scheduledAttendance?: boolean;
   geofenceEnabled?: boolean;
+  gpsAccuracyEnforced?: boolean;
   gpsAccuracyThresholdMeters?: number;
 };
 
@@ -28,7 +29,7 @@ export function effectiveSessionGpsPolicy(
     ?? ATTENDANCE_LOCATION_MAX_ACCURACY;
   const enforceAccuracy = openSession?.gpsAccuracyEnforced !== undefined
     ? openSession.gpsAccuracyEnforced
-    : Boolean(policy?.scheduledAttendance || policy?.geofenceEnabled);
+    : (policy?.gpsAccuracyEnforced ?? true) && Boolean(policy?.scheduledAttendance || policy?.geofenceEnabled);
   return { enforceAccuracy, accuracyThresholdMeters };
 }
 

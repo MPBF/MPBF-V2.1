@@ -23,6 +23,7 @@ type FactorySite = {
 
 type FactoryPolicySummary = {
   scheduledAttendance: boolean;
+  gpsAccuracyEnforced?: boolean;
   gpsAccuracyThresholdMeters: number;
   weeklyRestDay: string;
   dailyBasicHours: number;
@@ -392,8 +393,8 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
       </div>
       {data.factoryPolicy && <p className="muted-text" style={{ marginBottom: 12 }}>
         {tx(
-          `المرجع المركزي من إدارة المصنع: ${data.factorySites.length} موقع معتمد · دقة GPS ≤ ${data.factoryPolicy.gpsAccuracyThresholdMeters} م · معامل الإضافي ${data.factoryPolicy.overtimeMultiplier}x · الوضع: ${data.factoryPolicy.scheduledAttendance ? "ورديات مجدولة" : "جلسات يومية مفتوحة"}.`,
-          `Factory Administration defaults: ${data.factorySites.length} approved site(s) · GPS accuracy ≤ ${data.factoryPolicy.gpsAccuracyThresholdMeters} m · Overtime ${data.factoryPolicy.overtimeMultiplier}x · Mode: ${data.factoryPolicy.scheduledAttendance ? "Scheduled shifts" : "Open daily sessions"}.`,
+          `المرجع المركزي من إدارة المصنع: ${data.factorySites.length} موقع معتمد · ${data.factoryPolicy.gpsAccuracyEnforced === false ? "دقة GPS غير مشروطة" : `دقة GPS ≤ ${data.factoryPolicy.gpsAccuracyThresholdMeters} م`} · معامل الإضافي ${data.factoryPolicy.overtimeMultiplier}x · الوضع: ${data.factoryPolicy.scheduledAttendance ? "ورديات مجدولة" : "جلسات يومية مفتوحة"}.`,
+          `Factory Administration defaults: ${data.factorySites.length} approved site(s) · ${data.factoryPolicy.gpsAccuracyEnforced === false ? "GPS accuracy not enforced" : `GPS accuracy ≤ ${data.factoryPolicy.gpsAccuracyThresholdMeters} m`} · Overtime ${data.factoryPolicy.overtimeMultiplier}x · Mode: ${data.factoryPolicy.scheduledAttendance ? "Scheduled shifts" : "Open daily sessions"}.`,
         )}
       </p>}
       <div className="hr-shift-grid">{data.shifts.map((shift) => <article className={`hr-shift-card ${shift.is_active ? "" : "inactive"}`} key={shift.id}>

@@ -18,3 +18,8 @@ session snapshot so open pre-change sessions finish under their original rule,
 keep distance independent (never add accuracy to radius or add a geofence
 bypass), preserve historical attendance and payroll, and use synthetic GPS
 readings in all tests.
+
+Update (2026-12-09): The user requested flexibility for desktop/computer
+check-ins and explicitly chose adding a Factory Settings toggle
+(`gpsAccuracyEnforced`, default `true`) to turn GPS accuracy enforcement on or
+off while keeping site-radius checks and per-session snapshot freezing intact.
