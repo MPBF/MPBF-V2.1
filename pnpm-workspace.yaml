@@ -53,5 +53,6 @@ overrides:
   source-map-js: 1.2.2
   tedious@20: 20.3.7
   three-stdlib>fflate: 0.6.11
+  unzipper: 0.12.5
   uuid: 14.0.2
   ws@8: 8.23.1
