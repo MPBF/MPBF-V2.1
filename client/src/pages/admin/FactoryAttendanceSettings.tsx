@@ -506,7 +506,7 @@ export default function FactoryAttendanceSettings({ refreshToken }: { refreshTok
               {label("دقة قراءة GPS المطلوبة (متر)", "Required GPS reading accuracy (m)")}
               <input required type="number" min={20} max={1000} step={1} disabled={loading || saving} value={settings.gpsAccuracyThresholdMeters}
                 onChange={event => updateSettings({ gpsAccuracyThresholdMeters: event.target.value })} />
-              <small className="cell-sub">{label("للمسار المجدول فقط؛ لا يُستخدم مع الجلسات اليومية المفتوحة. مستقل عن نطاق كل موقع.", "Scheduled path only; not used for open daily sessions. Independent from each site's radius.")}</small>
+              <small className="cell-sub">{label("يُطبّق على الورديات المجدولة والجلسات اليومية الجديدة عند تفعيل الموقع، وتحتفظ الجلسة المفتوحة بقاعدتها وحدها عند البدء. مستقل عن نطاق كل موقع.", "Applies to scheduled shifts and new geofenced daily sessions; open sessions keep the rule and threshold frozen at check-in. Independent from each site's radius.")}</small>
             </label>
             <div className="wide settings-legacy-setting">
               <strong>{label("إعداد قديم: احتساب إضافي في يوم الراحة", "Legacy setting: rest-day overtime")}</strong>

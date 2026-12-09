@@ -1,12 +1,17 @@
 import { AlertCircle, ArrowDownLeft, ArrowUpLeft, Check, Clock3, Coffee, FilePlus2, Fingerprint, LogIn, LogOut, MessageCircle, Navigation, Play, Send, ShieldAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
-import { ATTENDANCE_LOCATION_MAX_ACCURACY } from "@shared/attendance-calculation";
 import PageHero from "../components/PageHero";
 import i18n, { intlLocale, translate, translateError } from "../i18n";
 import { NetworkRequestError, resilientFetch } from "../lib/resilient-fetch";
 import { formatNumber } from "../lib/format-number";
 import { attendanceCalendarDate, groupAttendanceEventsByDay, type AttendanceDayStatus } from "../lib/self-attendance-days";
+import {
+  effectiveSessionGpsPolicy,
+  formatSessionGpsAccuracyBadge,
+  locateAttendancePosition,
+  runAttendancePunch,
+} from "../lib/self-attendance-gps";
 import "./user-dashboard.css";
 
 type AttendanceAction = "check_in" | "break_start" | "break_end" | "check_out";
@@ -30,7 +35,7 @@ type ActiveShift = {
   centerLng?: number | null;
 };
 type SessionPolicy = { scheduledAttendance?: boolean; sites?: { radiusMeters: number }[]; gpsAccuracyThresholdMeters?: number; maxSessionMinutes: number; basicWindowMinutes: number; basicBreakMinutes: number; geofenceEnabled: boolean; centerLat: number | null; centerLng: number | null; radiusMeters: number | null; configured: boolean };
-type CurrentSession = { id: number; shiftDate?: string; accountingDay?: string; accountingday?: string; incomplete?: boolean; sessionStatus?: "open" | "completed" | "missing_checkout"; startedAt?: string | null; startAt?: string | null; start?: string | null; checkInAt?: string | null; windowEndAt?: string | null; endedAt?: string | null; end?: string | null };
+type CurrentSession = { id: number; shiftDate?: string; accountingDay?: string; accountingday?: string; incomplete?: boolean; sessionStatus?: "open" | "completed" | "missing_checkout"; startedAt?: string | null; startAt?: string | null; start?: string | null; checkInAt?: string | null; windowEndAt?: string | null; endedAt?: string | null; end?: string | null; gpsAccuracyEnforced?: boolean; gpsAccuracyThresholdMeters?: number };
 type AttendanceData = { events: AttendanceEvent[]; dayStatuses?: AttendanceDayStatus[]; absenceAssessmentBlocked?: boolean; status: "out" | "working" | "break"; month: string; daysPresent: number; currentSession?: CurrentSession | null; unresolvedIncompleteSession?: { id: number; shiftDate: string } | null; activeShift: ActiveShift | null; withinShiftWindow: boolean; allowedActions?: string[]; policy?: SessionPolicy; serverNow: string; workedSeconds: number; sessionStartedAt: string | null; actionTimes: Partial<Record<AttendanceAction, string>> };
 
 class ApiError extends Error {
@@ -111,56 +116,27 @@ const leaveRangeLabel = (start?: string | null, end?: string | null) => {
 };
 
 async function locate(accuracyLimit?: number) {
-  const geolocation = navigator.geolocation;
-  if (!geolocation) throw new Error(translate("المتصفح لا يدعم تحديد الموقع. لا يمكن تسجيل الحضور من هذا الجهاز."));
-  const options = { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 };
-  const first = await new Promise<GeolocationCoordinates>((resolve, reject) => {
-    geolocation.getCurrentPosition(
-      ({ coords }) => resolve(coords),
-      (error) => reject(new Error(error.code === error.PERMISSION_DENIED
-        ? translate("يجب السماح بالوصول إلى الموقع لتسجيل هذا الإجراء.")
-        : error.code === error.TIMEOUT
-          ? translate("تعذر تحديد الموقع في الوقت المحدد. حاول مرة أخرى في مكان مفتوح.")
-          : translate("تعذر تحديد الموقع. تحقق من إعدادات الموقع ثم أعد المحاولة."))),
-      options,
-    );
+  return locateAttendancePosition({
+    geolocation: navigator.geolocation,
+    accuracyLimit,
+    messages: {
+      unsupported: translate("المتصفح لا يدعم تحديد الموقع. لا يمكن تسجيل الحضور من هذا الجهاز."),
+      permissionDenied: translate("يجب السماح بالوصول إلى الموقع لتسجيل هذا الإجراء."),
+      timeout: translate("تعذر تحديد الموقع في الوقت المحدد. حاول مرة أخرى في مكان مفتوح."),
+      unavailable: translate("تعذر تحديد الموقع. تحقق من إعدادات الموقع ثم أعد المحاولة."),
+      missingAccuracy: localized(
+        "المتصفح لم يرسل دقة الموقع. حاول من جهاز يدعم تحديد الموقع.",
+        "The browser did not provide location accuracy. Try a device with location services.",
+      ),
+      lowAccuracy: (measuredMeters) => {
+        const measured = new Intl.NumberFormat(intlLocale()).format(measuredMeters);
+        return localized(
+          "لم تُسجّل الحركة لأن دقة قراءة جهازك " + measured + " متر. جرّب قرب نافذة أو من هاتف داخل الموقع المعتمد ثم أعد المحاولة.",
+          "This action was not recorded because your device reported " + measured + " m accuracy. Try near a window or use a phone at the approved site, then retry.",
+        );
+      },
+    },
   });
-  const validAccuracy = (value: number) => Number.isFinite(value) && value >= 0;
-  let best = first;
-  if (accuracyLimit !== undefined && (!validAccuracy(first.accuracy) || first.accuracy > accuracyLimit)
-      && typeof geolocation.watchPosition === "function") {
-    best = await new Promise<GeolocationCoordinates>(resolve => {
-      let watchId: number | undefined;
-      let settled = false;
-      let current = first;
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(timer);
-        if (watchId !== undefined) geolocation.clearWatch(watchId);
-        resolve(current);
-      };
-      const timer = window.setTimeout(finish, 10_000);
-      watchId = geolocation.watchPosition(({ coords }) => {
-        if (!validAccuracy(coords.accuracy)) return;
-        if (!validAccuracy(current.accuracy) || coords.accuracy < current.accuracy) current = coords;
-        if (coords.accuracy <= accuracyLimit) finish();
-      }, finish, options);
-      if (settled) geolocation.clearWatch(watchId);
-    });
-  }
-  if (!validAccuracy(best.accuracy)) {
-    throw new Error(localized("المتصفح لم يرسل دقة الموقع. حاول من جهاز يدعم تحديد الموقع.",
-      "The browser did not provide location accuracy. Try a device with location services."));
-  }
-  if (accuracyLimit !== undefined && best.accuracy > accuracyLimit) {
-    const measured = new Intl.NumberFormat(intlLocale()).format(Math.ceil(best.accuracy));
-    throw new ApiError(localized(
-      "دقة قراءة جهازك " + measured + " متر. جرّب قرب نافذة أو من هاتف داخل الموقع المعتمد ثم أعد المحاولة.",
-      "Your device reported " + measured + " m accuracy. Try near a window or use a phone at the approved site, then retry.",
-    ), 403, "LOW_LOCATION_ACCURACY");
-  }
-  return { latitude: best.latitude, longitude: best.longitude, accuracy: best.accuracy };
 }
 
 export default function UserDashboard({ user }: { user: DashboardUser }) {
@@ -269,20 +245,28 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
     [attendance?.events, attendance?.dayStatuses, attendance?.absenceAssessmentBlocked],
   );
 
+  const effectiveGpsPolicy = effectiveSessionGpsPolicy(attendance?.currentSession, attendance?.policy);
+
   const registerAttendance = async (action: AttendanceAction) => {
     setBusy(action); setError(""); setErrorTitle(""); setNotice("");
-    const accuracyThreshold = attendance?.policy?.gpsAccuracyThresholdMeters ?? ATTENDANCE_LOCATION_MAX_ACCURACY;
     try {
-      const location = await locate(attendance?.policy?.scheduledAttendance ? accuracyThreshold : undefined);
-      await post("/attendance", { action, ...location });
-      setNotice(translate("تم {{action}} بنجاح بعد التحقق من الموقع.", { action: translate(actionNames[action]) }));
-      await load(true);
-    } catch (cause) {
-      const apiError = cause as ApiError;
-      setError(apiError.message);
-      if (apiError.code === "LOW_LOCATION_ACCURACY") setErrorTitle(localized(`دقة الموقع المطلوبة ${accuracyThreshold} متر أو أفضل`, `Location accuracy of ${accuracyThreshold} m or better is required`));
-      else if (apiError.code === "OUTSIDE_GEOFENCE") setErrorTitle(translate("تعذر تسجيل الحضور من هذا الموقع"));
-      else if (apiError.code === "INVALID_GEOFENCE") setErrorTitle(localized("إعداد الموقع المعتمد غير مكتمل", "Approved site configuration is incomplete"));
+      const outcome = await runAttendancePunch({
+        action,
+        currentSession: attendance?.currentSession,
+        policy: attendance?.policy,
+        locate,
+        post,
+        localized,
+        outsideGeofenceTitle: translate("تعذر تسجيل الحضور من هذا الموقع"),
+        onSuccess: async () => {
+          setNotice(translate("تم {{action}} بنجاح بعد التحقق من الموقع.", { action: translate(actionNames[action]) }));
+          await load(true);
+        },
+      });
+      if (!outcome.ok) {
+        setError(outcome.error);
+        if (outcome.errorTitle) setErrorTitle(outcome.errorTitle);
+      }
     } finally {
       setBusy("");
     }
@@ -368,6 +352,12 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
   const factorySites = attendance?.policy?.sites ?? [];
   const locationRadius = factorySites.length === 1 ? factorySites[0].radiusMeters
     : factorySites.length > 1 ? null : attendance?.policy?.radiusMeters ?? attendance?.activeShift?.radiusMeters;
+  const sessionGpsAccuracyBadge = formatSessionGpsAccuracyBadge(
+    effectiveGpsPolicy,
+    geofenceConfigured,
+    formatNumber,
+    localized,
+  );
   const canRecord = Boolean(attendance?.withinShiftWindow &&
     (attendance?.allowedActions !== undefined || geofenceConfigured));
   const missingDay = currentMissingCheckout
@@ -407,6 +397,9 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
                       <span>{localized("نطاق", "Radius")} {formatNumber(locationRadius)} {localized("م", "m")}</span>}
                     {!attendance?.policy?.scheduledAttendance && geofenceConfigured && geofenceEnabled && factorySites.length > 1 &&
                       <span>{formatNumber(factorySites.length)} {localized("مواقع معتمدة", "approved sites")}</span>}
+                    {sessionGpsAccuracyBadge && (
+                      <span data-testid="session-gps-accuracy-limit">{sessionGpsAccuracyBadge}</span>
+                    )}
                   </div>
                   <div className="self-shift-geofence">
                     <span className="self-shift-badge">

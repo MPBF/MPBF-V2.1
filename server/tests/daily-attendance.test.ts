@@ -24,7 +24,7 @@ import self from "../self-service";
 import hr from "../hr";
 import factory from "../factory-attendance";
 import { assertAttendanceReleaseReady } from "../attendance-release-readiness";
-import { enforceAttendanceLocation, readAttendanceEffectiveDate, readAttendancePolicy } from "../attendance-policy";
+import { enforceAttendanceLocation, readAttendanceEffectiveDate, readAttendancePolicy, sessionGpsAccuracyPolicy } from "../attendance-policy";
 import { auditConflictingDays } from "../../client/src/lib/hr-audit-hours";
 import { groupAttendanceEvents } from "../../client/src/lib/hr-audit-grouping";
 import { reconcileAttendanceSessions } from "../attendance-session-expiry";
@@ -97,7 +97,7 @@ beforeAll(async () => {
   });
   app.use("/self", self); app.use("/hr", hr); app.use("/factory-attendance", factory);
   app.use((error: any, _req: express.Request, res: express.Response, _next: express.NextFunction) =>
-    res.status(error.status ?? 500).json({ message: error.message }));
+    res.status(error.status ?? 500).json({ message: error.message, ...(error.code ? { code: error.code } : {}) }));
   server = app.listen(0, "127.0.0.1");
   await new Promise<void>(resolve => server.once("listening", resolve));
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -118,16 +118,29 @@ test("configured attendance passes the read-only release gate", async () => {
   await expect(assertAttendanceReleaseReady()).resolves.toBeUndefined();
 });
 
-test("GPS accuracy review characterizes daily, scheduled and constrained location rules without changing them", async () => {
+test("GPS accuracy rules unify geofenced daily, scheduled and constrained sessions while supporting grandfathered overrides", async () => {
   const current = { ...await readAttendancePolicy(), gpsAccuracyThresholdMeters: 200 };
   const site = { id: "synthetic", name: "Synthetic site", latitude: 24, longitude: 46, radiusMeters: 200 };
   const configured = { ...current, sites: [site], scheduledAttendance: false };
   const inside = { ...location, accuracy: 201 };
   const outside = { latitude: 25, longitude: 46, accuracy: 5 };
-  expect(enforceAttendanceLocation(configured, inside)?.id).toBe(site.id);
+
+  // New geofenced daily sessions enforce accuracy and keep distance independent.
+  for (const accuracy of [199, 200]) {
+    expect(enforceAttendanceLocation(configured, { ...location, accuracy })?.id).toBe(site.id);
+  }
+  expect(() => enforceAttendanceLocation(configured, inside)).toThrow(
+    expect.objectContaining({ status: 403, code: "LOW_LOCATION_ACCURACY" }),
+  );
+  // Grandfathered override allows weak accuracy inside the site, but never bypasses distance.
+  expect(enforceAttendanceLocation(configured, inside, undefined, 200, false)?.id).toBe(site.id);
+  expect(() => enforceAttendanceLocation(configured, outside, undefined, 200, false)).toThrow(
+    expect.objectContaining({ status: 403, code: "OUTSIDE_GEOFENCE" }),
+  );
   expect(() => enforceAttendanceLocation(configured, outside)).toThrow(
     expect.objectContaining({ status: 403, code: "OUTSIDE_GEOFENCE" }),
   );
+
   for (const constrained of [false, true]) {
     const checked = { ...configured, scheduledAttendance: !constrained };
     const sites = constrained ? [site] : undefined;
@@ -150,26 +163,178 @@ test("GPS accuracy review characterizes daily, scheduled and constrained locatio
   expect(() => enforceAttendanceLocation({ ...configured, configured: false }, location)).toThrow(
     expect.objectContaining({ status: 409, code: "INVALID_GEOFENCE" }),
   );
+
+  // sessionGpsAccuracyPolicy preserves pre-change open daily sessions and honors frozen snapshots.
+  expect(sessionGpsAccuracyPolicy(
+    { shift_id: "daily-session", policy_snapshot: { ...DEFAULT_ATTENDANCE_POLICY, gpsAccuracyThresholdMeters: 200 } },
+    { scheduledAttendance: true, geofenceEnabled: true, gpsAccuracyThresholdMeters: 100 },
+  )).toEqual({ enforceAccuracy: false, accuracyThresholdMeters: 200 });
+  expect(sessionGpsAccuracyPolicy(
+    { shift_id: "daily-session", policy_snapshot: { ...DEFAULT_ATTENDANCE_POLICY, gpsAccuracyThresholdMeters: 200, gpsAccuracyEnforced: true } },
+    { scheduledAttendance: false, geofenceEnabled: true, gpsAccuracyThresholdMeters: 100 },
+  )).toEqual({ enforceAccuracy: true, accuracyThresholdMeters: 200 });
 });
 
-test("daily GPS review preserves weak-reading behavior for all four actions and never bypasses distance checks", async () => {
-  const savedPolicy = { ...policy, scheduledAttendance: false, gpsAccuracyThresholdMeters: 200 };
+test("grandfathered open daily session completes break and checkout with weak GPS while new daily sessions reject weak readings without writing events or touching payroll", async () => {
+  const savedPolicy = { ...policy, scheduledAttendance: false, geofenceEnabled: true, gpsAccuracyThresholdMeters: 200 };
   await pool.query("UPDATE system_settings SET setting_value=$1 WHERE setting_key='attendance_session_policy'",
     [JSON.stringify(savedPolicy)]);
   const payrollBefore = (await pool.query("SELECT * FROM payroll_months ORDER BY month")).rows;
-  for (const [index, action] of ["check_in", "break_start", "break_end", "check_out"].entries()) {
-    const before = (await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows;
-    // Even a weak reading cannot expand the configured radius.
-    expect((await punch(action, { latitude: 25, accuracy: 500 })).status).toBe(403);
-    expect((await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows).toEqual(before);
-    expect((await punch(action, { accuracy: 500 })).status).toBe(200);
-    const events = (await pool.query("SELECT action,accuracy::text FROM attendance_events ORDER BY id")).rows;
-    expect(events).toHaveLength(index + 1);
-    expect(events[index]).toEqual({ action, accuracy: "500.00" });
+
+  // 1. Pre-change open daily session (no gpsAccuracyEnforced in policy_snapshot, even though threshold was saved).
+  const legacyStart = new Date(Date.now() - 60 * 60_000);
+  const legacyId = await createSession(1, legacyStart);
+  await pool.query(
+    "UPDATE attendance_sessions SET policy_snapshot = $1::jsonb WHERE id = $2",
+    [JSON.stringify({ ...DEFAULT_ATTENDANCE_POLICY, gpsAccuracyThresholdMeters: 200 }), legacyId],
+  );
+  const legacyState = await (await fetch(`${base}/self/attendance`, { headers })).json() as any;
+  expect(legacyState.currentSession.gpsAccuracyEnforced).toBe(false);
+  expect(legacyState.currentSession.gpsAccuracyThresholdMeters).toBe(200);
+
+  // Even a grandfathered session still rejects outside-site readings without saving an event.
+  const eventsBeforeOutside = (await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows;
+  const outsideReject = await punch("break_start", { latitude: 25, accuracy: 500 });
+  expect(outsideReject.status).toBe(403);
+  expect(outsideReject.body.code).toBe("OUTSIDE_GEOFENCE");
+  expect((await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows).toEqual(eventsBeforeOutside);
+
+  // Grandfathered session completes break_start, break_end, and check_out with weak GPS readings (500m > 200m).
+  for (const action of ["break_start", "break_end", "check_out"] as const) {
+    const res = await punch(action, { accuracy: 500 });
+    expect(res.status).toBe(200);
   }
-  const { rows: [session] } = await pool.query("SELECT session_status,policy_snapshot FROM attendance_sessions");
-  expect(session.session_status).toBe("completed");
-  expect(session.policy_snapshot.gpsAccuracyThresholdMeters).toBe(200);
+  const { rows: [legacyClosed] } = await pool.query("SELECT session_status FROM attendance_sessions WHERE id=$1", [legacyId]);
+  expect(legacyClosed.session_status).toBe("completed");
+  expect((await pool.query("SELECT * FROM payroll_months ORDER BY month")).rows).toEqual(payrollBefore);
+
+  // 2. New geofenced daily session (user 2) rejects weak readings on all four actions with no persisted rejected events.
+  const user2Headers = { "content-type": "application/json", "x-user": "2" };
+  const punch2 = async (action: string, extra = {}) => {
+    const response = await fetch(`${base}/self/attendance`, {
+      method: "POST", headers: user2Headers,
+      body: JSON.stringify({ action, ...location, ...extra }),
+    });
+    return { status: response.status, body: await response.json() as any };
+  };
+
+  for (const [index, action] of (["check_in", "break_start", "break_end", "check_out"] as const).entries()) {
+    const eventsBefore = (await pool.query("SELECT * FROM attendance_events WHERE user_id=2 ORDER BY id")).rows;
+    const sessionsBefore = (await pool.query("SELECT * FROM attendance_sessions WHERE user_id=2 ORDER BY id")).rows;
+
+    // Weak reading inside site is rejected with 403 LOW_LOCATION_ACCURACY and writes nothing.
+    const weak = await punch2(action, { accuracy: 201 });
+    expect(weak.status).toBe(403);
+    expect(weak.body.code).toBe("LOW_LOCATION_ACCURACY");
+    expect((await pool.query("SELECT * FROM attendance_events WHERE user_id=2 ORDER BY id")).rows).toEqual(eventsBefore);
+    expect((await pool.query("SELECT * FROM attendance_sessions WHERE user_id=2 ORDER BY id")).rows).toEqual(sessionsBefore);
+
+    // Outside site with good GPS accuracy is rejected with 403 OUTSIDE_GEOFENCE and writes nothing.
+    const far = await punch2(action, { latitude: 25, accuracy: 5 });
+    expect(far.status).toBe(403);
+    expect(far.body.code).toBe("OUTSIDE_GEOFENCE");
+    expect((await pool.query("SELECT * FROM attendance_events WHERE user_id=2 ORDER BY id")).rows).toEqual(eventsBefore);
+
+    // Boundary reading (accuracy === 200) inside site succeeds.
+    expect((await punch2(action, { accuracy: 200 })).status).toBe(200);
+    const eventsAfter = (await pool.query("SELECT action,accuracy::text FROM attendance_events WHERE user_id=2 ORDER BY id")).rows;
+    expect(eventsAfter).toHaveLength(index + 1);
+    expect(eventsAfter[index]).toEqual({ action, accuracy: "200.00" });
+  }
+
+  const { rows: [newSession] } = await pool.query("SELECT session_status,policy_snapshot FROM attendance_sessions WHERE user_id=2");
+  expect(newSession.session_status).toBe("completed");
+  expect(newSession.policy_snapshot.gpsAccuracyThresholdMeters).toBe(200);
+  expect(newSession.policy_snapshot.gpsAccuracyEnforced).toBe(true);
+  expect((await pool.query("SELECT * FROM payroll_months ORDER BY month")).rows).toEqual(payrollBefore);
+});
+
+test("toggling factory mode or changing GPS accuracy threshold mid-session honors the frozen session snapshot", async () => {
+  const site = { id: "site-transition", name: "Synthetic Factory", latitude: 24, longitude: 46, radiusMeters: 200 };
+  const saveFactory = (body: Record<string, unknown>) => fetch(`${base}/factory-attendance`, {
+    method: "PUT", headers: adminHeaders, body: JSON.stringify({ sites: [site], ...body }),
+  });
+  const payrollBefore = (await pool.query("SELECT * FROM payroll_months ORDER BY month")).rows;
+
+  // Case A: Pre-change open daily session stays grandfathered even if factory switches to scheduled mode and tightens threshold to 50m.
+  expect((await saveFactory({ scheduledAttendance: false, gpsAccuracyThresholdMeters: 200 })).status).toBe(200);
+  const legacyId = await createSession(1, new Date(Date.now() - 30 * 60_000));
+  await pool.query(
+    "UPDATE attendance_sessions SET policy_snapshot = $1::jsonb WHERE id = $2",
+    [JSON.stringify({ ...DEFAULT_ATTENDANCE_POLICY, gpsAccuracyThresholdMeters: 200 }), legacyId],
+  );
+  expect((await saveFactory({ scheduledAttendance: true, gpsAccuracyThresholdMeters: 50 })).status).toBe(200);
+
+  const legacyView = await (await fetch(`${base}/self/attendance`, { headers })).json() as any;
+  expect(legacyView.currentSession.gpsAccuracyEnforced).toBe(false);
+  expect(legacyView.currentSession.gpsAccuracyThresholdMeters).toBe(200);
+  expect((await punch("break_start", { accuracy: 500 })).status).toBe(200);
+  expect((await punch("break_end", { accuracy: 500 })).status).toBe(200);
+  expect((await punch("check_out", { accuracy: 500 })).status).toBe(200);
+
+  // Case B: New geofenced daily session freezes threshold=200 & enforced=true; tightening to 100 or loosening to 500 mid-session does not alter it.
+  expect((await saveFactory({ scheduledAttendance: false, gpsAccuracyThresholdMeters: 200 })).status).toBe(200);
+  const user2Headers = { "content-type": "application/json", "x-user": "2" };
+  const punch2 = async (action: string, extra = {}) => {
+    const response = await fetch(`${base}/self/attendance`, {
+      method: "POST", headers: user2Headers,
+      body: JSON.stringify({ action, ...location, ...extra }),
+    });
+    return { status: response.status, body: await response.json() as any };
+  };
+
+  expect((await punch2("check_in", { accuracy: 180 })).status).toBe(200);
+  // Switch factory to scheduledAttendance=true AND tighten GPS threshold from 200m to 100m.
+  expect((await saveFactory({ scheduledAttendance: true, gpsAccuracyThresholdMeters: 100 })).status).toBe(200);
+  const tightenedView = await (await fetch(`${base}/self/attendance`, { headers: user2Headers })).json() as any;
+  expect(tightenedView.policy.gpsAccuracyThresholdMeters).toBe(100);
+  expect(tightenedView.currentSession.gpsAccuracyEnforced).toBe(true);
+  expect(tightenedView.currentSession.gpsAccuracyThresholdMeters).toBe(200);
+
+  // 150m exceeds new 100m setting, but is allowed by the frozen 200m snapshot.
+  expect((await punch2("break_start", { accuracy: 150 })).status).toBe(200);
+  // 201m exceeds the frozen 200m snapshot and is rejected without writing an event.
+  const eventsBeforeReject = (await pool.query("SELECT * FROM attendance_events WHERE user_id=2 ORDER BY id")).rows;
+  const rejectedBreakEnd = await punch2("break_end", { accuracy: 201 });
+  expect(rejectedBreakEnd.status).toBe(403);
+  expect(rejectedBreakEnd.body.code).toBe("LOW_LOCATION_ACCURACY");
+  expect((await pool.query("SELECT * FROM attendance_events WHERE user_id=2 ORDER BY id")).rows).toEqual(eventsBeforeReject);
+
+  // Now loosen factory threshold to 500m and switch back to daily mode; frozen 200m still applies.
+  expect((await saveFactory({ scheduledAttendance: false, gpsAccuracyThresholdMeters: 500 })).status).toBe(200);
+  const stillRejected = await punch2("break_end", { accuracy: 250 });
+  expect(stillRejected.status).toBe(403);
+  expect(stillRejected.body.code).toBe("LOW_LOCATION_ACCURACY");
+  expect((await punch2("break_end", { accuracy: 200 })).status).toBe(200);
+  expect((await punch2("check_out", { accuracy: 200 })).status).toBe(200);
+
+  // Case C: Scheduled shift session freezes threshold=150 & enforced=true; switching factory to daily mode and 500m mid-session still honors 150m.
+  expect((await saveFactory({ scheduledAttendance: true, gpsAccuracyThresholdMeters: 150 })).status).toBe(200);
+  await pool.query(`INSERT INTO user_shift_assignments(user_id,shift_id,assigned_at)
+    VALUES (99,'factory-night','2027-01-01T00:00:00+03:00')`);
+  const adminPunch = async (action: string, extra = {}) => {
+    const response = await fetch(`${base}/self/attendance`, {
+      method: "POST", headers: adminHeaders,
+      body: JSON.stringify({ action, ...location, ...extra }),
+    });
+    return { status: response.status, body: await response.json() as any };
+  };
+  jest.useFakeTimers({ doNotFake: ["nextTick", "queueMicrotask", "setImmediate", "clearImmediate",
+    "setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "hrtime"] });
+  try {
+    jest.setSystemTime(new Date("2027-01-02T20:00:00+03:00"));
+    expect((await adminPunch("check_in", { accuracy: 150 })).status).toBe(200);
+    expect((await saveFactory({ scheduledAttendance: false, gpsAccuracyThresholdMeters: 500 })).status).toBe(200);
+    jest.setSystemTime(new Date("2027-01-03T07:00:00+03:00"));
+    const scheduledReject = await adminPunch("check_out", { accuracy: 200 });
+    expect(scheduledReject.status).toBe(403);
+    expect(scheduledReject.body.code).toBe("LOW_LOCATION_ACCURACY");
+    expect((await adminPunch("check_out", { accuracy: 150 })).status).toBe(200);
+  } finally {
+    jest.useRealTimers();
+    await pool.query("DELETE FROM user_shift_assignments WHERE user_id=99");
+  }
+
   expect((await pool.query("SELECT * FROM payroll_months ORDER BY month")).rows).toEqual(payrollBefore);
 });
 

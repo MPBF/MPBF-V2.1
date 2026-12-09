@@ -18,7 +18,7 @@ hours, rest days or overtime settings. Existing values are not migrated on load.
 | `overtimeMultiplier` | Scheduled-shift snapshot default | Advanced attendance policy |
 | `maxDailyOvertimeHours` | Scheduled-shift overtime cap default | Advanced attendance policy |
 | `shiftOverridePriority` | Shift-specific sites, breaks and overtime defaults | Advanced attendance policy |
-| `gpsAccuracyThresholdMeters` | Scheduled/shift-constrained geofence path | Advanced attendance policy |
+| `gpsAccuracyThresholdMeters` | Scheduled shifts and new geofenced daily sessions (frozen per session snapshot) | Advanced attendance policy |
 | `weekly_holiday_day`, `overtime_factor` | Compatibility; overtime factor is also read by explicit payroll attendance import | Transactional mirrors, not separate factory form fields |
 | `restDayOvertimeEnabled` / `enable_holiday_overtime` | No active calculation consumer | Read-only legacy value, retained unchanged |
 
