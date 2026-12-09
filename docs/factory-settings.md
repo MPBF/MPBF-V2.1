@@ -23,6 +23,9 @@ hours, rest days or overtime settings. Existing values are not migrated on load.
 | `restDayOvertimeEnabled` / `enable_holiday_overtime` | No active calculation consumer | Read-only legacy value, retained unchanged |
 
 The open daily-session basis and saved financial calculations are unchanged.
+For the reviewed GPS accuracy difference, synthetic examples, employee impact
+and the approval-gated proposal, see
+[Attendance GPS accuracy review](attendance-gps-accuracy-review.md).
 Saving factory settings does not recalculate stored payroll, rewrite attendance
 movements, update frozen session snapshots or change company-profile legacy
 hours. Policy labels distinguish scheduled-shift options from daily sessions.

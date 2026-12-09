@@ -24,7 +24,7 @@ import self from "../self-service";
 import hr from "../hr";
 import factory from "../factory-attendance";
 import { assertAttendanceReleaseReady } from "../attendance-release-readiness";
-import { readAttendanceEffectiveDate, readAttendancePolicy } from "../attendance-policy";
+import { enforceAttendanceLocation, readAttendanceEffectiveDate, readAttendancePolicy } from "../attendance-policy";
 import { auditConflictingDays } from "../../client/src/lib/hr-audit-hours";
 import { groupAttendanceEvents } from "../../client/src/lib/hr-audit-grouping";
 import { reconcileAttendanceSessions } from "../attendance-session-expiry";
@@ -116,6 +116,61 @@ afterAll(async () => {
 
 test("configured attendance passes the read-only release gate", async () => {
   await expect(assertAttendanceReleaseReady()).resolves.toBeUndefined();
+});
+
+test("GPS accuracy review characterizes daily, scheduled and constrained location rules without changing them", async () => {
+  const current = { ...await readAttendancePolicy(), gpsAccuracyThresholdMeters: 200 };
+  const site = { id: "synthetic", name: "Synthetic site", latitude: 24, longitude: 46, radiusMeters: 200 };
+  const configured = { ...current, sites: [site], scheduledAttendance: false };
+  const inside = { ...location, accuracy: 201 };
+  const outside = { latitude: 25, longitude: 46, accuracy: 5 };
+  expect(enforceAttendanceLocation(configured, inside)?.id).toBe(site.id);
+  expect(() => enforceAttendanceLocation(configured, outside)).toThrow(
+    expect.objectContaining({ status: 403, code: "OUTSIDE_GEOFENCE" }),
+  );
+  for (const constrained of [false, true]) {
+    const checked = { ...configured, scheduledAttendance: !constrained };
+    const sites = constrained ? [site] : undefined;
+    for (const accuracy of [199, 200]) {
+      expect(enforceAttendanceLocation(checked, { ...location, accuracy }, sites)?.id).toBe(site.id);
+    }
+    expect(() => enforceAttendanceLocation(checked, inside, sites)).toThrow(
+      expect.objectContaining({ status: 403, code: "LOW_LOCATION_ACCURACY" }),
+    );
+    // A saved threshold wins over the current setting for subsequent actions.
+    expect(enforceAttendanceLocation(checked, inside, sites, 250)?.id).toBe(site.id);
+    expect(() => enforceAttendanceLocation(checked, { ...location, accuracy: 251 }, sites, 250)).toThrow(
+      expect.objectContaining({ code: "LOW_LOCATION_ACCURACY" }),
+    );
+    expect(() => enforceAttendanceLocation(checked, outside, sites)).toThrow(
+      expect.objectContaining({ code: "OUTSIDE_GEOFENCE" }),
+    );
+  }
+  expect(enforceAttendanceLocation({ ...configured, geofenceEnabled: false }, outside)).toBeNull();
+  expect(() => enforceAttendanceLocation({ ...configured, configured: false }, location)).toThrow(
+    expect.objectContaining({ status: 409, code: "INVALID_GEOFENCE" }),
+  );
+});
+
+test("daily GPS review preserves weak-reading behavior for all four actions and never bypasses distance checks", async () => {
+  const savedPolicy = { ...policy, scheduledAttendance: false, gpsAccuracyThresholdMeters: 200 };
+  await pool.query("UPDATE system_settings SET setting_value=$1 WHERE setting_key='attendance_session_policy'",
+    [JSON.stringify(savedPolicy)]);
+  const payrollBefore = (await pool.query("SELECT * FROM payroll_months ORDER BY month")).rows;
+  for (const [index, action] of ["check_in", "break_start", "break_end", "check_out"].entries()) {
+    const before = (await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows;
+    // Even a weak reading cannot expand the configured radius.
+    expect((await punch(action, { latitude: 25, accuracy: 500 })).status).toBe(403);
+    expect((await pool.query("SELECT * FROM attendance_events ORDER BY id")).rows).toEqual(before);
+    expect((await punch(action, { accuracy: 500 })).status).toBe(200);
+    const events = (await pool.query("SELECT action,accuracy::text FROM attendance_events ORDER BY id")).rows;
+    expect(events).toHaveLength(index + 1);
+    expect(events[index]).toEqual({ action, accuracy: "500.00" });
+  }
+  const { rows: [session] } = await pool.query("SELECT session_status,policy_snapshot FROM attendance_sessions");
+  expect(session.session_status).toBe("completed");
+  expect(session.policy_snapshot.gpsAccuracyThresholdMeters).toBe(200);
+  expect((await pool.query("SELECT * FROM payroll_months ORDER BY month")).rows).toEqual(payrollBefore);
 });
 
 test("factory policy keeps minimum permissions, revision conflicts, compatibility keys and financial snapshots intact", async () => {
