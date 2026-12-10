@@ -103,7 +103,7 @@ export async function resolveUser(userId: number): Promise<AuthenticatedUser | n
 }
 
 export async function populateUser(req: Request, _res: Response, next: NextFunction) {
-  if (req.session.userId) {
+  if (req.session?.userId) {
     try {
       const user = await resolveUser(req.session.userId);
       if (user) {

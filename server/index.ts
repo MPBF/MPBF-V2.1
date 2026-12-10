@@ -37,6 +37,8 @@ app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: false, limit: "10mb" }));
 app.use("/api/notifications/bridge",createWhatsAppBridge(pool as unknown as Database));
 
+app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+
 const PgSession = connectPgSimple(session);
 const sessionStore = new PgSession({
   pool: sessionPool as any,
@@ -45,22 +47,29 @@ const sessionStore = new PgSession({
   pruneSessionInterval: 60 * 60,
 });
 
-app.use(
-  session({
-    store: sessionStore,
-    secret: process.env.SESSION_SECRET || (isProduction ? (() => { throw new Error("SESSION_SECRET must be set in production"); })() : "development-session-secret"),
-    name: "plastic-bag-session",
-    resave: false,
-    saveUninitialized: false,
-    rolling: true,
-    cookie: {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: isProduction,
-      maxAge: 30 * 24 * 60 * 60 * 1000,
-    },
-  }),
-);
+const sessionMiddleware = session({
+  store: sessionStore,
+  secret: process.env.SESSION_SECRET || (isProduction ? (() => { throw new Error("SESSION_SECRET must be set in production"); })() : "development-session-secret"),
+  name: "plastic-bag-session",
+  resave: false,
+  saveUninitialized: false,
+  rolling: true,
+  cookie: {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isProduction,
+    maxAge: 30 * 24 * 60 * 60 * 1000,
+  },
+});
+
+const PUBLIC_STATELESS_API_PATHS = new Set(["/health", "/public-branding"]);
+
+app.use("/api", (req, res, next) => {
+  if ((req.method === "GET" || req.method === "HEAD") && PUBLIC_STATELESS_API_PATHS.has(req.path)) {
+    return next();
+  }
+  return sessionMiddleware(req, res, next);
+});
 
 app.use("/api", populateUser);
 app.use("/api", enforcePasswordChange);

@@ -41,7 +41,7 @@ import {
   system_settings,
   users,
 } from "@shared/schema";
-import { db, pool } from "./db";
+import { db, pool, withDbRetry } from "./db";
 import { nextCategoryId } from "./category-id";
 import { nextItemId } from "./item-id";
 import { nextSectionId } from "./section-id";
@@ -653,28 +653,63 @@ router.use("/database-backups", databaseBackups);
 router.use("/notifications", createNotificationsRouter());
 router.use("/integrations", createIntegrationRouter());
 router.use("/integration/v1", createScopedApiRouter());
+type PublicBrandingPayload = {
+  companyNameAr: string;
+  companyNameEn: string;
+  logoSrc: string;
+  defaultLanguage: "ar" | "en";
+};
+const PUBLIC_BRANDING_CACHE_TTL_MS = 60_000;
+let publicBrandingCache: { data: PublicBrandingPayload; expiresAt: number } | null = null;
+let publicBrandingInFlight: Promise<PublicBrandingPayload> | null = null;
+
+function invalidatePublicBrandingCache() {
+  publicBrandingCache = null;
+  publicBrandingInFlight = null;
+}
+
+async function loadPublicBranding(): Promise<PublicBrandingPayload> {
+  const now = Date.now();
+  if (publicBrandingCache && publicBrandingCache.expiresAt > now) {
+    return publicBrandingCache.data;
+  }
+  if (!publicBrandingInFlight) {
+    publicBrandingInFlight = withDbRetry(async () => {
+      const [profiles, settings] = await Promise.all([
+        db.select().from(company_profile).limit(1),
+        db
+          .select({ setting_key: system_settings.setting_key, setting_value: system_settings.setting_value })
+          .from(system_settings)
+          .where(eq(system_settings.setting_key, "company_logo_data_url"))
+          .limit(1),
+      ]);
+      const profile = profiles[0] ?? null;
+      const logoSetting = settings[0]?.setting_value;
+      const logoSrc = typeof logoSetting === "string" && logoSetting.trim()
+        ? logoSetting.trim()
+        : typeof profile?.logo_url === "string" && profile.logo_url.trim()
+          ? profile.logo_url.trim()
+          : "";
+      const data: PublicBrandingPayload = {
+        companyNameAr: profile?.name_ar || profile?.name || "MPBF",
+        companyNameEn: profile?.name || profile?.name_ar || "PLASTIC MANUFACTURING",
+        logoSrc,
+        defaultLanguage: profile?.default_language === "en" ? "en" : "ar",
+      };
+      publicBrandingCache = { data, expiresAt: Date.now() + PUBLIC_BRANDING_CACHE_TTL_MS };
+      return data;
+    }, { label: "public-branding" }).finally(() => {
+      publicBrandingInFlight = null;
+    });
+  }
+  return publicBrandingInFlight;
+}
+
 router.get("/public-branding", async (_req, res, next) => {
   try {
-    const profile = (await db.select().from(company_profile).limit(1))[0] ?? null;
-    const settings = await db
-      .select({ setting_key: system_settings.setting_key, setting_value: system_settings.setting_value })
-      .from(system_settings)
-      .where(eq(system_settings.setting_key, "company_logo_data_url"))
-      .limit(1);
-
-    const logoSetting = settings[0]?.setting_value;
-    const logoSrc = typeof logoSetting === "string" && logoSetting.trim()
-      ? logoSetting.trim()
-      : typeof profile?.logo_url === "string" && profile.logo_url.trim()
-        ? profile.logo_url.trim()
-        : "";
-
-    res.json({
-      companyNameAr: profile?.name_ar || profile?.name || "MPBF",
-      companyNameEn: profile?.name || profile?.name_ar || "PLASTIC MANUFACTURING",
-      logoSrc,
-      defaultLanguage: profile?.default_language === "en" ? "en" : "ar",
-    });
+    const branding = await loadPublicBranding();
+    res.set("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
+    res.json(branding);
   } catch (error) {
     next(error);
   }
@@ -1740,6 +1775,9 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
       }
       const body = parsed(schemas[path].strict(), input);
       const row: any[] = (await db.insert(table).values(body).returning()) as any;
+      if (path === "system-settings" && body.setting_key === "company_logo_data_url") {
+        invalidatePublicBrandingCache();
+      }
       res.status(201).json(row[0]);
     } catch (error) { next(error); }
   });
@@ -1785,6 +1823,9 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
           .set({ setting_value: input.setting_value, updated_at: new Date(), updated_by: req.user!.id })
           .where(eq(system_settings.id, key as number))
           .returning();
+        if (current[0].setting_key === "company_logo_data_url") {
+          invalidatePublicBrandingCache();
+        }
         return res.json(updated[0]);
       }
       if (path === "customer-products") {
@@ -2150,6 +2191,6 @@ router.get("/customers/:id/detail", businessRead, async (req, res, next) => {
 });
 
 router.get("/company-profile", settingsRead, async (_req, res, next) => { try { res.json((await db.select().from(company_profile).limit(1))[0] ?? null); } catch (e) { next(e); } });
-router.put("/company-profile", settingsRead, async (req, res, next) => { try { const body = parsed(insertCompanyProfileSchema.strict(), req.body); const existing = (await db.select({ id: company_profile.id }).from(company_profile).limit(1))[0]; const row = existing ? await db.update(company_profile).set(body).where(eq(company_profile.id, existing.id)).returning() : await db.insert(company_profile).values(body).returning(); res.json(row[0]); } catch (e) { next(e); } });
+router.put("/company-profile", settingsRead, async (req, res, next) => { try { const body = parsed(insertCompanyProfileSchema.strict(), req.body); const existing = (await db.select({ id: company_profile.id }).from(company_profile).limit(1))[0]; const row = existing ? await db.update(company_profile).set(body).where(eq(company_profile.id, existing.id)).returning() : await db.insert(company_profile).values(body).returning(); invalidatePublicBrandingCache(); res.json(row[0]); } catch (e) { next(e); } });
 
 export default router;
