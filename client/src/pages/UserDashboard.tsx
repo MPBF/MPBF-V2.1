@@ -42,7 +42,8 @@ type ActiveShift = {
 };
 type SessionPolicy = { scheduledAttendance?: boolean; sites?: { id?: string; name?: string; latitude?: number; longitude?: number; radiusMeters: number }[]; gpsAccuracyEnforced?: boolean; gpsAccuracyThresholdMeters?: number; maxSessionMinutes: number; basicWindowMinutes: number; basicBreakMinutes: number; geofenceEnabled: boolean; centerLat: number | null; centerLng: number | null; radiusMeters: number | null; configured: boolean };
 type CurrentSession = { id: number; shiftDate?: string; accountingDay?: string; accountingday?: string; incomplete?: boolean; sessionStatus?: "open" | "completed" | "missing_checkout"; startedAt?: string | null; startAt?: string | null; start?: string | null; checkInAt?: string | null; windowEndAt?: string | null; endedAt?: string | null; end?: string | null; gpsAccuracyEnforced?: boolean; gpsAccuracyThresholdMeters?: number };
-type AttendanceData = { events: AttendanceEvent[]; dayStatuses?: AttendanceDayStatus[]; absenceAssessmentBlocked?: boolean; status: "out" | "working" | "break"; month: string; daysPresent: number; currentSession?: CurrentSession | null; unresolvedIncompleteSession?: { id: number; shiftDate: string } | null; activeShift: ActiveShift | null; withinShiftWindow: boolean; allowedActions?: string[]; policy?: SessionPolicy; serverNow: string; workedSeconds: number; sessionStartedAt: string | null; actionTimes: Partial<Record<AttendanceAction, string>> };
+type AttendanceBlockReason = { code: string; messageAr: string; messageEn: string };
+type AttendanceData = { events: AttendanceEvent[]; dayStatuses?: AttendanceDayStatus[]; absenceAssessmentBlocked?: boolean; status: "out" | "working" | "break"; month: string; daysPresent: number; currentSession?: CurrentSession | null; unresolvedIncompleteSession?: { id: number; shiftDate: string } | null; activeShift: ActiveShift | null; withinShiftWindow: boolean; allowedActions?: string[]; checkInBlockReason?: AttendanceBlockReason | null; policy?: SessionPolicy; serverNow: string; workedSeconds: number; sessionStartedAt: string | null; actionTimes: Partial<Record<AttendanceAction, string>> };
 
 class ApiError extends Error {
   status: number;
@@ -602,14 +603,18 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
               document.getElementById("self-request-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
             }}>{localized("طلب تصحيح من الموارد البشرية", "Request HR correction")}</button>
           </div>}
-          {attendance && !attendance.withinShiftWindow && attendanceActions.length === 0 && !missingCheckout &&
-            <div className="self-window-warning" role="note"><Clock3 size={15} />{" "}
-              {localized("لا توجد حركة متاحة الآن. يعتمد السماح على حالة الجلسة وإعداد الموقع، وليس على وقت وردية ثابت.", "No attendance action is available right now. Eligibility depends on session state and location setup, not a fixed shift schedule.")}
-            </div>}
-          {attendance?.currentSession?.sessionStatus === "completed" && attendanceActions.length === 0 &&
-            <div className="self-window-warning" role="note"><Check size={15} />{" "}
-              {localized("اكتملت جلسة اليوم. لا يمكن تسجيل جلسة ثانية في اليوم المحاسبي نفسه.", "Today’s session is complete. A second session cannot be recorded on the same accounting day.")}
-            </div>}
+          {attendance && attendanceActions.length === 0 && !missingCheckout && (
+            <div className="self-window-warning" role="note" data-testid="attendance-block-reason">
+              {attendance.checkInBlockReason?.code === "SESSION_ALREADY_COMPLETED" || attendance.currentSession?.sessionStatus === "completed"
+                ? <Check size={15} />
+                : <Clock3 size={15} />}{" "}
+              {attendance.checkInBlockReason
+                ? localized(attendance.checkInBlockReason.messageAr, attendance.checkInBlockReason.messageEn)
+                : attendance.currentSession?.sessionStatus === "completed"
+                  ? localized("اكتملت جلسة اليوم. لا يمكن تسجيل جلسة ثانية في اليوم المحاسبي نفسه.", "Today’s session is complete. A second session cannot be recorded on the same accounting day.")
+                  : localized("لا توجد حركة متاحة الآن.", "No attendance action is available right now.")}
+            </div>
+          )}
           <div className="self-attendance-actions">
             {allAttendanceActions.map((action) => { const Icon = attendanceIcons[action]; return <div className={`self-attendance-action action-${action}`} key={action}><button
               className={`self-attendance-btn action-${action}`}

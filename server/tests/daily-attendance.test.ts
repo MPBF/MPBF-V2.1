@@ -88,6 +88,7 @@ beforeAll(async () => {
     await pool.query(readFileSync("migrations/0034_factory_attendance_shifts.sql", "utf8"));
     await pool.query(readFileSync("migrations/0035_unified_sites_and_shifts.sql", "utf8"));
     await pool.query(readFileSync("migrations/0036_attendance_correction_audit.sql", "utf8"));
+    await pool.query(readFileSync("migrations/0037_shift_late_checkin_minutes.sql", "utf8"));
   }
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => {
@@ -1146,5 +1147,69 @@ test("disabling geofenceEnabled in Factory Settings allows check-in and check-ou
     expect(checkOut.status).toBe(200);
   } finally {
     jest.useRealTimers();
+  }
+});
+
+test("shift late_checkin_minutes controls scheduled check-in window and checkInBlockReason explains why check-in is disabled", async () => {
+  await fetch(`${base}/factory-attendance`, {
+    method: "PUT",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      scheduledAttendance: true,
+      geofenceEnabled: false,
+      sites: [],
+    }),
+  });
+  await pool.query(
+    `INSERT INTO shift_definitions(id, name_ar, name_en, start_time, end_time, early_checkin_minutes, late_checkin_minutes, late_checkout_minutes, break_minutes, is_active)
+     VALUES('custom-late-window', 'وردية مرنة', 'Flexible shift', '19:00', '03:00', 60, 120, 180, 60, true)
+     ON CONFLICT (id) DO UPDATE SET late_checkin_minutes = 120, is_active = true`,
+  );
+  await pool.query("DELETE FROM user_shift_assignments WHERE user_id = 1");
+  await pool.query(
+    `INSERT INTO user_shift_assignments(user_id, shift_id, assigned_at) VALUES(1, 'custom-late-window', '2026-01-01T00:00:00Z')`,
+  );
+
+  jest.useFakeTimers({ doNotFake: ["nextTick", "queueMicrotask", "setImmediate", "clearImmediate",
+    "setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "hrtime"] });
+  try {
+    // 21:30 Riyadh = 2.5h after 19:00 -> blocked with default 120m allowance
+    jest.setSystemTime(new Date("2027-04-05T21:30:00+03:00"));
+    const blockedRes = await fetch(`${base}/self/attendance`, { headers });
+    const blocked = await blockedRes.json() as any;
+    expect(blocked.allowedActions).toEqual([]);
+    expect(blocked.checkInBlockReason?.code).toBe("OUTSIDE_CHECKIN_WINDOW");
+    expect(blocked.checkInBlockReason?.messageAr).toContain("18:00");
+    expect(blocked.checkInBlockReason?.messageAr).toContain("21:00");
+
+    // Raise late_checkin_minutes to 240 (4h -> until 23:00) via HR shift update API
+    const updateRes = await fetch(`${base}/hr/shifts/custom-late-window`, {
+      method: "PUT",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        name_ar: "وردية مرنة",
+        name_en: "Flexible shift",
+        start_time: "19:00",
+        end_time: "03:00",
+        early_checkin_minutes: 60,
+        late_checkin_minutes: 240,
+        late_checkout_minutes: 180,
+        break_minutes: 60,
+        is_active: true,
+      }),
+    });
+    expect(updateRes.status).toBe(200);
+    const updatedShift = await updateRes.json() as any;
+    expect(updatedShift.late_checkin_minutes).toBe(240);
+
+    // At 21:30 Riyadh, check-in is now allowed and checkInBlockReason is null
+    const openRes = await fetch(`${base}/self/attendance`, { headers });
+    const open = await openRes.json() as any;
+    expect(open.allowedActions).toEqual(["check_in"]);
+    expect(open.checkInBlockReason).toBeNull();
+  } finally {
+    jest.useRealTimers();
+    await pool.query("DELETE FROM user_shift_assignments WHERE user_id = 1");
+    await pool.query("DELETE FROM shift_definitions WHERE id = 'custom-late-window'");
   }
 });
