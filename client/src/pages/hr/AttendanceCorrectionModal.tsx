@@ -120,10 +120,6 @@ export default function AttendanceCorrectionModal({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (duplicateActions.length > 0) return;
-    if (!reason.trim()) {
-      setError(tx("يرجى إدخال سبب التصحيح الإداري (إلزامي).", "Please enter a reason for this administrative correction."));
-      return;
-    }
     if (fields.some((entry) => entry.occurred_at && !isCompleteTime(entry.occurred_at))) {
       setError(tx("أكمل اختيار الساعة والدقيقة لكل وقت تم تغييره.", "Choose both hour and minute for every edited time."));
       return;
@@ -183,7 +179,6 @@ export default function AttendanceCorrectionModal({
   const canSubmit =
     !busy &&
     duplicateActions.length === 0 &&
-    reason.trim().length > 0 &&
     isCompleteTime(checkIn.occurred_at) &&
     !fields.some((entry) => entry.occurred_at && !isCompleteTime(entry.occurred_at)) &&
     !breakConflict;
@@ -327,15 +322,14 @@ export default function AttendanceCorrectionModal({
         <div className="hr-correction-reason-box">
           <label>
             <span>
-              {tx("سبب التصحيح الإداري (إلزامي)", "Reason for correction (required)")} <b aria-hidden="true">*</b>
+              {tx("سبب التصحيح الإداري (اختياري)", "Reason for correction (optional)")}
             </span>
             <textarea
-              required
               rows={2}
               maxLength={1000}
               value={reason}
               disabled={duplicateActions.length > 0 || busy}
-              placeholder={tx("مثال: نسيان بصمة الانصراف وتأكيد المشرف المباشر", "Example: Forgot to punch out, confirmed by shift supervisor")}
+              placeholder={tx("اختياري — مثال: نسيان بصمة الانصراف وتأكيد المشرف المباشر", "Optional — e.g. Forgot to punch out, confirmed by shift supervisor")}
               onChange={(e) => setReason(e.target.value)}
             />
           </label>
@@ -361,7 +355,7 @@ export default function AttendanceCorrectionModal({
                       <strong>{actor}</strong>
                       <time>{formatRiyadhDateTime(log.created_at)}</time>
                     </div>
-                    <p className="hr-audit-trail-reason">{log.reason}</p>
+                    {log.reason?.trim() ? <p className="hr-audit-trail-reason">{log.reason}</p> : null}
                     <div className="hr-audit-trail-diff">
                       <div>
                         <span>{tx("الأصل:", "Before:")}</span>{" "}
