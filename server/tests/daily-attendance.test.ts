@@ -578,10 +578,6 @@ test("authorized correction closes missing checkout, detects stale replay, leave
       { action: "check_out", occurred_at: end.toISOString() }] };
   const denied = await fetch(`${base}/hr/attendance-corrections`, { method: "POST", headers, body: JSON.stringify(body) });
   expect(denied.status).toBe(403);
-  const missingReason = await fetch(`${base}/hr/attendance-corrections`, {
-    method: "POST", headers: adminHeaders, body: JSON.stringify({ ...body, reason: "" }),
-  });
-  expect(missingReason.status).toBe(400);
   const corrected = await fetch(`${base}/hr/attendance-corrections`, { method: "POST", headers: adminHeaders, body: JSON.stringify(body) });
   expect(await corrected.json()).toEqual({ success: true });
   const logs = await (await fetch(`${base}/hr/attendance-corrections?user_id=1&shift_date=${attendanceDay(start)}`, { headers: adminHeaders })).json() as any[];
@@ -1225,7 +1221,7 @@ test("HR administrative correction allows saving incomplete records (check-in on
     }),
   });
 
-  // 1. Add a check-in-only record for a past date (no checkout) -> saved as missing_checkout
+  // 1. Add a check-in-only record for a past date (no checkout, blank optional reason) -> saved as missing_checkout
   const createPartial = await fetch(`${base}/hr/attendance-corrections`, {
     method: "POST",
     headers: adminHeaders,
@@ -1233,7 +1229,7 @@ test("HR administrative correction allows saving incomplete records (check-in on
       session_id: null,
       user_id: 2,
       shift_date: "2026-11-15",
-      reason: "إضافة حضور مبدئي بانتظار تأكيد وقت الانصراف",
+      reason: "",
       expected_events: [],
       events: [
         { action: "check_in", occurred_at: "2026-11-15T08:00:00+03:00" },

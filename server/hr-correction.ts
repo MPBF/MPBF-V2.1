@@ -16,7 +16,7 @@ const correctionBaseSchema = z.object({
   session_id: z.number().int().positive().nullable(),
   user_id: z.number().int().positive(),
   shift_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  reason: z.string().trim().min(1, "سبب التصحيح مطلوب").max(1000, "سبب التصحيح طويل جدًا"),
+  reason: z.string().trim().max(1000, "سبب التصحيح طويل جدًا").optional().default(""),
   expected_events: z.array(z.object({
     id: z.number().int().positive(),
     updated_at: z.string().datetime({ offset: true }),
@@ -42,7 +42,7 @@ export const correctionInput = correctionBaseSchema
 export type Correction = z.infer<typeof correctionInput>;
 
 const bulkItemInput = correctionBaseSchema.extend({
-  reason: z.string().trim().min(1).max(1000).optional(),
+  reason: z.string().trim().max(1000).optional(),
 }).strict()
   .refine(input => input.session_id == null || input.expected_events.length > 0, {
     message: "جلسة الحضور تتطلب الحركات الأصلية للتحقق من التعارض",
@@ -50,15 +50,12 @@ const bulkItemInput = correctionBaseSchema.extend({
   .refine(input => validShiftDate(input.shift_date), { message: "تاريخ السجل غير صالح" });
 
 export const bulkCorrectionInput = z.object({
-  reason: z.string().trim().min(1, "سبب التصحيح مطلوب").max(1000).optional(),
+  reason: z.string().trim().max(1000).optional(),
   corrections: z.array(bulkItemInput).min(1).max(100),
-}).strict().superRefine(({ reason, corrections }, ctx) => {
+}).strict().superRefine(({ corrections }, ctx) => {
   const keys = corrections.map((entry) => `${entry.user_id}:${entry.session_id == null ? entry.shift_date : `session:${entry.session_id}`}`);
   if (new Set(keys).size !== keys.length) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["corrections"], message: "لا يمكن تكرار السجل ضمن التصحيح الجماعي" });
-  }
-  if (corrections.some((entry) => !(entry.reason?.trim() || reason?.trim()))) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["reason"], message: "سبب التصحيح مطلوب" });
   }
 });
 type CorrectionTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -81,7 +78,6 @@ export function validateCorrection(input: Correction, current: StoredEvent[], no
       }
       seen.add(event.id);
     }
-    if (new Date(event.occurred_at) > now) conflict("لا يمكن تسجيل حركة حضور بتاريخ مستقبلي");
   }
   if (seen.size !== current.length) conflict("يجب الحفاظ على جميع حركات السجل أثناء التصحيح");
   if (input.events.filter((event) => event.action === "break_start").length > 1 ||
@@ -162,10 +158,7 @@ export async function correctAttendanceInTransaction(
     );
     const current = await tx.select().from(attendance_events).where(scope).orderBy(attendance_events.id);
     const reasonText = (input.reason ?? "").trim();
-    if (!validateOnly && source !== "workbook" && !reasonText) {
-      throw Object.assign(new Error("سبب التصحيح مطلوب"), { status: 400 });
-    }
-    const timeline = validateCorrection({ ...input, reason: reasonText || "workbook" }, current);
+    const timeline = validateCorrection({ ...input, reason: reasonText }, current);
     const checkIn = new Date(timeline[0].occurred_at);
     const lastEvent = timeline[timeline.length - 1];
     const hasCheckOut = lastEvent.action === "check_out";
@@ -329,7 +322,7 @@ export async function correctAttendanceInTransaction(
       session_id: session?.id ?? input.session_id,
       shift_date: input.shift_date,
       actor_id: actorId,
-      reason: reasonText || "استيراد تصحيحات كشف الحضور (Excel)",
+      reason: reasonText || (source === "workbook" ? "استيراد تصحيحات كشف الحضور (Excel)" : ""),
       original_events: originalSnapshot,
       corrected_events: correctedSnapshot,
       source,
