@@ -124,6 +124,7 @@ const factoryAttendanceUpdateInput = z.object({
   revision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   sites: z.array(siteInput).max(30),
   scheduledAttendance: z.boolean(),
+  geofenceEnabled: z.boolean().optional(),
   gpsAccuracyEnforced: z.boolean().optional(),
   gpsAccuracyThresholdMeters: z.number().int().min(20).max(1000).optional(),
   weeklyRestDay: z.enum(WEEKLY_REST_DAYS).optional(),
@@ -142,6 +143,7 @@ function presentPolicy(policy: Awaited<ReturnType<typeof readAttendancePolicy>>)
     configured: policy.configured,
     revision: attendancePolicyRevision(policy),
     scheduledAttendance: policy.scheduledAttendance ?? false,
+    geofenceEnabled: policy.geofenceEnabled,
     sites: effectiveFactorySites(policy),
     gpsAccuracyEnforced: policy.gpsAccuracyEnforced,
     gpsAccuracyThresholdMeters: policy.gpsAccuracyThresholdMeters,
@@ -165,8 +167,8 @@ router.get("/", async (_req, res, next) => {
 router.put("/", async (req, res, next) => {
   try {
     const { revision, ...update } = factoryAttendanceUpdateInput.parse(req.body);
-    if (update.scheduledAttendance && !update.sites.length) {
-      return res.status(400).json({ message: "أضف موقع حضور واحدًا على الأقل قبل تفعيل الورديات." });
+    if (update.scheduledAttendance && update.geofenceEnabled !== false && !update.sites.length) {
+      return res.status(400).json({ message: "أضف موقع حضور واحدًا على الأقل أو أوقف تقييد الموقع قبل الحفظ." });
     }
     // Missing IDs are new identities, not positions in a list. Positional IDs
     // could reuse a removed linked site's identity for an unrelated replacement.
@@ -207,10 +209,13 @@ router.put("/", async (req, res, next) => {
       const { configured: _configured, ...previous } = current;
       // Once the explicit site list is saved it is authoritative. Retaining
       // legacy center coordinates could silently resurrect a removed site.
+      const nextGeofenceEnabled = update.geofenceEnabled !== undefined
+        ? update.geofenceEnabled
+        : (update.scheduledAttendance || previous.geofenceEnabled);
       const value = attendancePolicyInput.parse({
         ...previous, ...update, sites: normalizedSites,
         centerLat: null, centerLng: null,
-        geofenceEnabled: update.scheduledAttendance || previous.geofenceEnabled,
+        geofenceEnabled: nextGeofenceEnabled,
       });
       const upsert = async (key: string, settingValue: string, settingType: string, description: string) => {
         await tx.insert(system_settings).values({

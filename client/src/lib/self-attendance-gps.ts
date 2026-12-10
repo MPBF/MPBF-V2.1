@@ -81,6 +81,7 @@ export function evaluateGeofenceStatus(
 
 export type AttendanceGpsSession = {
   sessionStatus?: "open" | "completed" | "missing_checkout";
+  geofenceEnabled?: boolean;
   gpsAccuracyEnforced?: boolean;
   gpsAccuracyThresholdMeters?: number;
 };
@@ -97,6 +98,15 @@ export type EffectiveSessionGpsPolicy = {
   accuracyThresholdMeters: number;
 };
 
+export function effectiveSessionGeofenceRequired(
+  currentSession: AttendanceGpsSession | null | undefined,
+  policy: AttendanceGpsPolicy | null | undefined,
+): boolean {
+  const openSession = currentSession?.sessionStatus === "open" ? currentSession : null;
+  if (typeof openSession?.geofenceEnabled === "boolean") return openSession.geofenceEnabled;
+  return policy?.geofenceEnabled !== false;
+}
+
 export function effectiveSessionGpsPolicy(
   currentSession: AttendanceGpsSession | null | undefined,
   policy: AttendanceGpsPolicy | null | undefined,
@@ -106,9 +116,10 @@ export function effectiveSessionGpsPolicy(
     openSession?.gpsAccuracyThresholdMeters
     ?? policy?.gpsAccuracyThresholdMeters
     ?? ATTENDANCE_LOCATION_MAX_ACCURACY;
+  const geofenceRequired = effectiveSessionGeofenceRequired(currentSession, policy);
   const enforceAccuracy = openSession?.gpsAccuracyEnforced !== undefined
     ? openSession.gpsAccuracyEnforced
-    : (policy?.gpsAccuracyEnforced ?? true) && Boolean(policy?.scheduledAttendance || policy?.geofenceEnabled);
+    : (policy?.gpsAccuracyEnforced ?? true) && geofenceRequired;
   return { enforceAccuracy, accuracyThresholdMeters };
 }
 
@@ -280,7 +291,7 @@ export async function runAttendancePunch<TAction extends string>(options: {
   currentSession: AttendanceGpsSession | null | undefined;
   policy: AttendanceGpsPolicy | null | undefined;
   locate: (accuracyLimit?: number) => Promise<{ latitude: number; longitude: number; accuracy: number }>;
-  post: (path: string, body: { action: TAction; latitude: number; longitude: number; accuracy: number }) => Promise<unknown>;
+  post: (path: string, body: { action: TAction; latitude?: number; longitude?: number; accuracy?: number }) => Promise<unknown>;
   onSuccess: () => Promise<void>;
   localized: (arabic: string, english: string) => string;
   outsideGeofenceTitle: string;
@@ -288,10 +299,15 @@ export async function runAttendancePunch<TAction extends string>(options: {
   | { ok: true; accuracyThreshold: number }
   | { ok: false; error: string; errorTitle: string; code?: string; accuracyThreshold: number; measuredAccuracyMeters?: number }
 > {
+  const geofenceRequired = effectiveSessionGeofenceRequired(options.currentSession, options.policy);
   const effective = effectiveSessionGpsPolicy(options.currentSession, options.policy);
   try {
-    const location = await options.locate(effective.enforceAccuracy ? effective.accuracyThresholdMeters : undefined);
-    await options.post("/attendance", { action: options.action, ...location });
+    if (!geofenceRequired) {
+      await options.post("/attendance", { action: options.action });
+    } else {
+      const location = await options.locate(effective.enforceAccuracy ? effective.accuracyThresholdMeters : undefined);
+      await options.post("/attendance", { action: options.action, ...location });
+    }
     await options.onSuccess();
     return { ok: true, accuracyThreshold: effective.accuracyThresholdMeters };
   } catch (cause) {

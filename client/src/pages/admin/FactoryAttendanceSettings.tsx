@@ -11,6 +11,7 @@ export type WeeklyRestDay = "sunday" | "monday" | "tuesday" | "wednesday" | "thu
 export type FactoryAttendanceSection = "all" | "locations" | "weekly-rest" | "policies" | "hidden";
 export type FactoryAttendanceSummary = {
   sitesCount: number;
+  geofenceEnabled: boolean;
   weeklyRestDay: WeeklyRestDay;
   overtimeMultiplier: string;
   scheduledAttendance: boolean;
@@ -21,6 +22,7 @@ type ShiftOverridePriority = "shift_overrides_factory" | "factory_only";
 type Site = { id?: string; clientKey?: string; name: string; latitude: string; longitude: string; radiusMeters: string };
 type Settings = {
   scheduledAttendance: boolean;
+  geofenceEnabled: boolean;
   sites: Site[];
   gpsAccuracyEnforced: boolean;
   gpsAccuracyThresholdMeters: string;
@@ -67,6 +69,7 @@ function fromResponse(value: any): LoadedSettings {
   return {
     settings: {
       scheduledAttendance: Boolean(value?.scheduledAttendance),
+      geofenceEnabled: value?.geofenceEnabled ?? true,
       sites: Array.isArray(value?.sites) ? value.sites.map((site: any, index: number) => ({
         ...(site.id ? { id: String(site.id) } : {}),
         clientKey: `saved-${site.id ? String(site.id) : index}`,
@@ -182,6 +185,7 @@ export default function FactoryAttendanceSettings({
     if (!settings || !onSummaryChange) return;
     onSummaryChange({
       sitesCount: approvedSites.length,
+      geofenceEnabled: settings.geofenceEnabled,
       weeklyRestDay: settings.weeklyRestDay,
       overtimeMultiplier: settings.overtimeMultiplier,
       scheduledAttendance: settings.scheduledAttendance,
@@ -330,6 +334,7 @@ export default function FactoryAttendanceSettings({
     try {
       const payload: Record<string, unknown> = {
         scheduledAttendance: snapshot.scheduledAttendance,
+        geofenceEnabled: snapshot.geofenceEnabled,
         sites: snapshot.sites.map(site => ({
           ...(site.id ? { id: site.id } : {}),
           name: site.name.trim(),
@@ -431,6 +436,25 @@ export default function FactoryAttendanceSettings({
     </div>}
     {settings && <form className="form-grid" onSubmit={save} aria-busy={loading || saving}>
       {showLocations && <>
+        <section className="wide settings-policy-card" aria-labelledby="geofence-mode-heading">
+          <div className="settings-policy-card-head">
+            <div>
+              <div className="eyebrow">{label("تقييد الموقع", "Location Restriction")}</div>
+              <h4 id="geofence-mode-heading">{label("نطاق تسجيل الحضور والانصراف", "Attendance location restriction")}</h4>
+              <p>{label("يمكنك إلغاء التقييد الجغرافي للسماح للموظفين بتسجيل الحضور والانصراف من أي موقع دون اشتراط نطاق المصنع.", "Disable location restriction to allow employees to check in and check out from any location without factory geofence checks.")}</p>
+            </div>
+          </div>
+          <label className="settings-toggle">
+            <input type="checkbox" checked={settings.geofenceEnabled} disabled={loading || saving}
+              data-testid="factory-geofence-enabled-toggle"
+              onChange={event => updateSettings({ geofenceEnabled: event.target.checked })} />
+            <span><strong>{label("تقييد الحضور والانصراف بمواقع المصنع المعتمدة", "Restrict check-in & check-out to approved factory sites")}</strong>
+              <small>{settings.geofenceEnabled
+                ? label("مفعّل — يجب أن يكون الموظف داخل نطاق أحد المواقع المعتمدة أدناه لتسجيل الحضور والانصراف.", "On — employees must be within one of the approved sites below to check in and out.")
+                : label("متوقف — يُسمح بتسجيل الحضور والانصراف من أي موقع دون اشتراط نطاق جغرافي أو قراءة GPS. الجلسات المفتوحة تحتفظ بقاعدتها عند البدء.", "Off — check-in and check-out are allowed from any location without geofence or GPS requirements. Open sessions keep the rule frozen at check-in.")}</small></span>
+          </label>
+        </section>
+
         <div className="wide settings-central-banner" role="note">
           <ShieldCheck size={18} aria-hidden="true" />
           <span>{label(
@@ -532,15 +556,17 @@ export default function FactoryAttendanceSettings({
             </div>
           </div>
           <label className="settings-toggle">
-            <input type="checkbox" checked={settings.gpsAccuracyEnforced} disabled={loading || saving}
+            <input type="checkbox" checked={settings.gpsAccuracyEnforced} disabled={loading || saving || !settings.geofenceEnabled}
               onChange={event => updateSettings({ gpsAccuracyEnforced: event.target.checked })} />
             <span><strong>{label("تفعيل شرط دقة قراءة GPS", "Enforce GPS reading accuracy")}</strong>
-              <small>{label("عند إيقافه، يُقبل التسجيل من الكمبيوتر أو الأجهزة ذات الدقة المنخفضة مع بقاء التحقق من نطاق الموقع. تحتفظ الجلسات المفتوحة بقاعدتها عند البدء.", "When off, check-ins from desktop browsers or low-accuracy readings are allowed while site-radius checks stay active. Open sessions keep the rule frozen at check-in.")}</small></span>
+              <small>{!settings.geofenceEnabled
+                ? label("لا يُطبّق حاليًا لأن التقييد الجغرافي متوقف (التسجيل مسموح من أي موقع).", "Not applied while location restriction is off (attendance is allowed from any location).")
+                : label("عند إيقافه، يُقبل التسجيل من الكمبيوتر أو الأجهزة ذات الدقة المنخفضة مع بقاء التحقق من نطاق الموقع. تحتفظ الجلسات المفتوحة بقاعدتها عند البدء.", "When off, check-ins from desktop browsers or low-accuracy readings are allowed while site-radius checks stay active. Open sessions keep the rule frozen at check-in.")}</small></span>
           </label>
           <div className="form-grid">
             <label className="field">
               {label("الحد الأقصى لدقة قراءة GPS (متر)", "Maximum GPS accuracy threshold (m)")}
-              <input required type="number" min={20} max={1000} step={1} disabled={loading || saving || !settings.gpsAccuracyEnforced} value={settings.gpsAccuracyThresholdMeters}
+              <input required type="number" min={20} max={1000} step={1} disabled={loading || saving || !settings.geofenceEnabled || !settings.gpsAccuracyEnforced} value={settings.gpsAccuracyThresholdMeters}
                 onChange={event => updateSettings({ gpsAccuracyThresholdMeters: event.target.value })} />
               <small className="cell-sub">{settings.gpsAccuracyEnforced
                 ? label("يُطبّق على الورديات المجدولة والجلسات اليومية الجديدة عند تفعيل الموقع، ومستقل عن نطاق كل موقع.", "Applies to scheduled shifts and new geofenced daily sessions; independent from each site's radius.")
@@ -666,7 +692,7 @@ export default function FactoryAttendanceSettings({
       {locationStatus && !editor && <p className="wide" role="status">{renderSettingsMessage(locationStatus, isEn)}</p>}
       {saved && <p className="success wide" role="status"><Check size={16} /> {label("تم حفظ إعدادات المصنع", "Factory settings saved")}</p>}
       <div className="wide settings-save-row">
-        <button type="submit" className="btn btn-primary" disabled={loading || saving || editor !== null || (settings.scheduledAttendance && !settings.sites.length)}>
+        <button type="submit" className="btn btn-primary" disabled={loading || saving || editor !== null || (settings.geofenceEnabled && settings.scheduledAttendance && !settings.sites.length)}>
           {saving ? label("جارٍ الحفظ…", "Saving…") : label("حفظ إعدادات الحضور والمواقع", "Save attendance & location settings")}
         </button>
         {settings && <button type="button" className="btn" disabled={saving || loading} onClick={() => void load(true)}><RotateCw size={15} /> {label("إعادة تحميل", "Reload")}</button>}

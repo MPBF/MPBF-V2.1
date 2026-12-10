@@ -96,7 +96,7 @@ export const attendancePolicyInput = z.object({
   centerLng: z.number().finite().min(-180).max(180).nullable(),
   radiusMeters: z.number().int().min(20).max(5000),
 }).strict().refine(validAttendancePolicy, { message: "يجب أن تكون مدة الجلسة أكبر من الدوام الأساسي، والدوام أكبر من الاستراحة" })
-  .refine(p => (!p.geofenceEnabled && !p.scheduledAttendance) || Boolean(p.sites?.length) ||
+  .refine(p => !p.geofenceEnabled || Boolean(p.sites?.length) ||
     (p.centerLat !== null && p.centerLng !== null),
     { message: "حدد إحداثيات نطاق الحضور المعتمد" });
 
@@ -233,7 +233,7 @@ export function sessionGpsAccuracyPolicy(
   const defaultThreshold = policy.gpsAccuracyThresholdMeters ?? ATTENDANCE_LOCATION_MAX_ACCURACY;
   if (!session) {
     return {
-      enforceAccuracy: (policy.gpsAccuracyEnforced ?? true) && Boolean(policy.scheduledAttendance || policy.geofenceEnabled),
+      enforceAccuracy: (policy.gpsAccuracyEnforced ?? true) && Boolean(policy.geofenceEnabled),
       accuracyThresholdMeters: defaultThreshold,
     };
   }
@@ -258,10 +258,11 @@ export function sessionGpsAccuracyPolicy(
 
 export function enforceAttendanceLocation(
   policy: Awaited<ReturnType<typeof readAttendancePolicy>>,
-  input: { latitude: number; longitude: number; accuracy: number },
+  input: { latitude?: number | null; longitude?: number | null; accuracy?: number | null },
   shiftConstraint?: ShiftLocation | AttendanceSiteSnapshot[],
   accuracyThresholdOverride?: number,
   enforceAccuracyOverride?: boolean,
+  geofenceEnabledOverride?: boolean,
 ): MatchedAttendanceSite | null {
   if (!policy.configured) {
     throw Object.assign(new Error("يجب اعتماد إعدادات الحضور ونطاق الموقع من إدارة المصنع أولًا"), {
@@ -275,69 +276,54 @@ export function enforceAttendanceLocation(
       ? [shiftConstraint]
       : undefined;
 
+  const geofenceActive = constraintSites
+    ? true
+    : (geofenceEnabledOverride ?? policy.geofenceEnabled);
+
+  if (!geofenceActive) return null;
+
+  const sites: AttendanceSiteSnapshot[] = constraintSites ?? effectiveFactorySites(policy);
+  if (!sites.length) {
+    throw Object.assign(new Error("إعداد مواقع الحضور في إدارة المصنع غير مكتمل"), {
+      status: 409, code: "INVALID_GEOFENCE",
+    });
+  }
+
+  const lat = input.latitude;
+  const lng = input.longitude;
+  const acc = input.accuracy;
+  if (typeof lat !== "number" || !Number.isFinite(lat) || typeof lng !== "number" || !Number.isFinite(lng) || typeof acc !== "number" || !Number.isFinite(acc)) {
+    throw Object.assign(new Error("يجب إرسال موقع GPS صالح لتسجيل الحضور"), {
+      status: 400, code: "LOCATION_REQUIRED",
+    });
+  }
+
   const accuracyLimit = accuracyThresholdOverride ?? policy.gpsAccuracyThresholdMeters ?? ATTENDANCE_LOCATION_MAX_ACCURACY;
-
-  if (policy.scheduledAttendance || constraintSites) {
-    const sites: AttendanceSiteSnapshot[] = constraintSites ?? effectiveFactorySites(policy);
-    if (!sites.length) {
-      throw Object.assign(new Error("إعداد مواقع الحضور في إدارة المصنع غير مكتمل"), {
-        status: 409, code: "INVALID_GEOFENCE",
-      });
-    }
-    const enforceAccuracy = enforceAccuracyOverride ?? (policy.gpsAccuracyEnforced ?? true);
-    if (enforceAccuracy && input.accuracy > accuracyLimit) {
-      throw Object.assign(new Error(`دقة الموقع المطلوبة ${accuracyLimit} متر أو أفضل`), {
-        status: 403, code: "LOW_LOCATION_ACCURACY",
-      });
-    }
-    let bestSite: AttendanceSiteSnapshot | null = null;
-    let bestDistance = Infinity;
-    for (const site of sites) {
-      const dist = distanceMeters(input.latitude, input.longitude, site.latitude, site.longitude);
-      if (dist <= site.radiusMeters && dist < bestDistance) {
-        bestDistance = dist;
-        bestSite = site;
-      }
-    }
-    if (!bestSite) {
-      throw Object.assign(
-        new Error(constraintSites ? "موقعك خارج النطاق المحدد لهذه الوردية" : "موقعك خارج مواقع الحضور المعتمدة"),
-        { status: 403, code: "OUTSIDE_GEOFENCE" },
-      );
-    }
-    return {
-      id: bestSite.id ?? null,
-      name: bestSite.name ?? null,
-      distanceMeters: Math.round(bestDistance),
-    };
-  }
-
-  if (!policy.geofenceEnabled) return null;
-  const openSites = effectiveFactorySites(policy);
-  if (!openSites.length) {
-    throw Object.assign(new Error("إعداد نطاق الحضور غير مكتمل"), { status: 409, code: "INVALID_GEOFENCE" });
-  }
   const enforceAccuracy = enforceAccuracyOverride ?? (policy.gpsAccuracyEnforced ?? true);
-  if (enforceAccuracy && input.accuracy > accuracyLimit) {
+  if (enforceAccuracy && acc > accuracyLimit) {
     throw Object.assign(new Error(`دقة الموقع المطلوبة ${accuracyLimit} متر أو أفضل`), {
       status: 403, code: "LOW_LOCATION_ACCURACY",
     });
   }
-  let bestSite: FactorySite | null = null;
+
+  let bestSite: AttendanceSiteSnapshot | null = null;
   let bestDistance = Infinity;
-  for (const site of openSites) {
-    const dist = distanceMeters(input.latitude, input.longitude, site.latitude, site.longitude);
+  for (const site of sites) {
+    const dist = distanceMeters(lat, lng, site.latitude, site.longitude);
     if (dist <= site.radiusMeters && dist < bestDistance) {
       bestDistance = dist;
       bestSite = site;
     }
   }
   if (!bestSite) {
-    throw Object.assign(new Error("موقعك خارج نطاق الحضور المسموح"), { status: 403, code: "OUTSIDE_GEOFENCE" });
+    throw Object.assign(
+      new Error("موقعك خارج مواقع الحضور المعتمدة"),
+      { status: 403, code: "OUTSIDE_GEOFENCE" },
+    );
   }
   return {
-    id: bestSite.id,
-    name: bestSite.name,
+    id: bestSite.id ?? null,
+    name: bestSite.name ?? null,
     distanceMeters: Math.round(bestDistance),
   };
 }
