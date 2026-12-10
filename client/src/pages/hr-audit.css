@@ -807,7 +807,26 @@
 .hr-daily-kpi-chip.tone-incomplete strong { background: #fce8e6; color: #8a2c24; }
 
 .hr-daily-table {
-  min-width: 1080px;
+  min-width: 960px;
+}
+
+.hr-daily-table .hr-col-employee {
+  width: 150px;
+  max-width: 165px;
+}
+
+.hr-daily-table .hr-employee-cell strong,
+.hr-daily-table .hr-employee-cell small {
+  display: block;
+  max-width: 155px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hr-daily-table .hr-employee-cell small {
+  font-size: 0.7rem;
+  color: #62756c;
 }
 
 .hr-helper-note {
