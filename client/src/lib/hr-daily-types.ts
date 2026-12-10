@@ -139,23 +139,28 @@ export type CorrectionAuditLog = {
   created_at: string;
 };
 
-export const STATUS_META: Record<DailyAttendanceStatus, { ar: string; en: string; tone: string }> = {
-  present: { ar: "حاضر", en: "Present", tone: "present" },
-  late: { ar: "متأخر", en: "Late", tone: "late" },
-  early_departure: { ar: "انصرف مبكرًا", en: "Early departure", tone: "early" },
-  on_duty: { ar: "على رأس العمل", en: "On duty", tone: "on-duty" },
-  absent: { ar: "غائب", en: "Absent", tone: "absent" },
-  leave: { ar: "إجازة", en: "Leave", tone: "leave" },
-  incomplete: { ar: "سجل ناقص يحتاج مراجعة", en: "Incomplete – needs review", tone: "incomplete" },
-  excused: { ar: "مستأذن / مستثنى", en: "Excused", tone: "excused" },
-  official_holiday: { ar: "عطلة رسمية", en: "Official holiday", tone: "holiday" },
-  rest_day: { ar: "يوم راحة", en: "Rest day", tone: "rest" },
-  scheduled: { ar: "لم يسجل بعد", en: "Not checked in", tone: "scheduled" },
+export const STATUS_META: Record<DailyAttendanceStatus, { ar: string; en: string; shortAr: string; shortEn: string; tone: string }> = {
+  present: { ar: "حاضر", en: "Present", shortAr: "حاضر", shortEn: "Present", tone: "present" },
+  late: { ar: "متأخر", en: "Late", shortAr: "متأخر", shortEn: "Late", tone: "late" },
+  early_departure: { ar: "انصراف مبكر", en: "Early departure", shortAr: "مبكر", shortEn: "Early", tone: "early" },
+  on_duty: { ar: "على رأس العمل", en: "On duty", shortAr: "يعمل", shortEn: "Active", tone: "on-duty" },
+  absent: { ar: "غائب", en: "Absent", shortAr: "غائب", shortEn: "Absent", tone: "absent" },
+  leave: { ar: "إجازة", en: "Leave", shortAr: "إجازة", shortEn: "Leave", tone: "leave" },
+  incomplete: { ar: "سجل ناقص يحتاج مراجعة", en: "Incomplete – needs review", shortAr: "ناقص", shortEn: "Incomplete", tone: "incomplete" },
+  excused: { ar: "مستثنى", en: "Excused", shortAr: "مستثنى", shortEn: "Excused", tone: "excused" },
+  official_holiday: { ar: "عطلة رسمية", en: "Official holiday", shortAr: "عطلة", shortEn: "Holiday", tone: "holiday" },
+  rest_day: { ar: "يوم راحة", en: "Rest day", shortAr: "راحة", shortEn: "Rest", tone: "rest" },
+  scheduled: { ar: "لم يسجل بعد", en: "Not checked in", shortAr: "مجدول", shortEn: "Pending", tone: "scheduled" },
 };
 
 export function statusLabel(status: DailyAttendanceStatus): string {
   const meta = STATUS_META[status];
   return i18n.language === "en" ? meta.en : meta.ar;
+}
+
+export function statusShortLabel(status: DailyAttendanceStatus): string {
+  const meta = STATUS_META[status];
+  return i18n.language === "en" ? meta.shortEn : meta.shortAr;
 }
 
 export function formatHM(minutes: number | null | undefined): string {

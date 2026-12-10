@@ -807,7 +807,94 @@
 .hr-daily-kpi-chip.tone-incomplete strong { background: #fce8e6; color: #8a2c24; }
 
 .hr-daily-table {
-  min-width: 1120px;
+  min-width: 1080px;
+}
+
+.hr-helper-note {
+  margin: 2px 0 0;
+  font-size: 0.74rem;
+  color: #62756c;
+  line-height: 1.4;
+}
+
+.hr-time-cell {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.8rem;
+}
+
+.hr-col-status {
+  width: 72px;
+  max-width: 88px;
+  text-align: center;
+  padding-inline: 6px !important;
+}
+
+.hr-col-actions {
+  width: 48px;
+  text-align: center;
+  padding-inline: 6px !important;
+}
+
+.hr-status-cell.hr-status-compact {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.hr-daily-icon-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid #cbd7d1;
+  flex-shrink: 0;
+}
+
+.hr-daily-icon-badge.tone-present { background: #e7f6ee; border-color: #96cbb1; color: #1a5c41; }
+.hr-daily-icon-badge.tone-on-duty { background: #e6f2fc; border-color: #9bc1e6; color: #1a5080; }
+.hr-daily-icon-badge.tone-late { background: #fff4e0; border-color: #e4be78; color: #834e0d; }
+.hr-daily-icon-badge.tone-early { background: #fff0e6; border-color: #e2b18c; color: #8b441a; }
+.hr-daily-icon-badge.tone-absent { background: #fdecea; border-color: #dd9a93; color: #8c2a23; }
+.hr-daily-icon-badge.tone-leave { background: #e7f3f6; border-color: #9ac2cc; color: #1e5964; }
+.hr-daily-icon-badge.tone-incomplete { background: #fde7e4; border-color: #cf7d74; color: #7f251e; }
+.hr-daily-icon-badge.tone-excused { background: #f2eef9; border-color: #c2b2de; color: #4d3774; }
+.hr-daily-icon-badge.tone-holiday { background: #eef6ff; border-color: #93c0f0; color: #164b84; }
+.hr-daily-icon-badge.tone-rest { background: #f1f4f2; border-color: #cfd8d3; color: #54645d; }
+.hr-daily-icon-badge.tone-scheduled { background: #f6f8f7; border-color: #d2dcd7; color: #52645c; }
+
+.hr-status-flag-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  background: #f1f5f3;
+  color: #4c6259;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.hr-status-flag-icon.is-corrected {
+  background: #eaf1f8;
+  color: #325777;
+}
+
+.hr-status-flag-icon.is-warn {
+  background: #fff0e6;
+  color: #8b441a;
+}
+
+.hr-icon-action.hr-icon-only {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
 }
 
 .hr-period-table {

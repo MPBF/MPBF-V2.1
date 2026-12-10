@@ -311,10 +311,10 @@ export default function AttendanceCorrectionModal({
         </div>
 
         {isCompleteTime(checkIn.occurred_at) && !checkOut.occurred_at && (
-          <p className="muted-text" style={{ margin: "0 18px 8px" }} role="note">
+          <p className="hr-helper-note" style={{ margin: "0 18px 8px" }} role="note">
             {tx(
-              "سيُحفظ هذا التصحيح كسجل غير مكتمل (بدون انصراف) دون احتساب ساعات نهائية حتى استكماله.",
-              "This correction will be saved as an incomplete record (without check-out) with no final payable hours until completed.",
+              "سيُحفظ بدون انصراف كسجل غير مكتمل حتى استكماله.",
+              "Saved without check-out as incomplete until completed.",
             )}
           </p>
         )}
