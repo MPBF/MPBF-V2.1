@@ -35,6 +35,9 @@ export function startAttendanceSessionExpiry() {
   };
   const timer = setInterval(() => void run(), 60_000);
   timer.unref();
-  void run();
-  return () => { stopped = true; clearInterval(timer); };
+  // Defer the initial sweep so autoscale cold-start requests and healthchecks
+  // do not compete with background expiry transactions during boot.
+  const initialTimer = setTimeout(() => void run(), 15_000);
+  initialTimer.unref();
+  return () => { stopped = true; clearTimeout(initialTimer); clearInterval(timer); };
 }
