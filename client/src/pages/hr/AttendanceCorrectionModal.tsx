@@ -104,6 +104,9 @@ export default function AttendanceCorrectionModal({
           : action === "break_start" ? setBreakStart
             : setBreakEnd;
     setter((current) => {
+      if (part === "hour" && value === "") {
+        return { ...current, occurred_at: "" };
+      }
       const parts = timeParts(current.occurred_at);
       const next = { ...parts, [part]: value };
       const occurred_at =
@@ -125,12 +128,16 @@ export default function AttendanceCorrectionModal({
       setError(tx("أكمل اختيار الساعة والدقيقة لكل وقت تم تغييره.", "Choose both hour and minute for every edited time."));
       return;
     }
-    if (Boolean(breakStart.occurred_at) !== Boolean(breakEnd.occurred_at)) {
-      setError(tx("يجب إدخال وقتي بدء الاستراحة وانتهائها معًا، أو تركهما فارغين.", "Enter both break times, or leave both blank."));
+    if (!checkIn.occurred_at) {
+      setError(tx("وقت الحضور مطلوب لحفظ السجل.", "Check-in time is required to save the record."));
       return;
     }
-    if (!checkIn.occurred_at || !checkOut.occurred_at) {
-      setError(tx("وقت الحضور ووقت الانصراف مطلوبان.", "Check-in and check-out times are required."));
+    if (breakEnd.occurred_at && !breakStart.occurred_at) {
+      setError(tx("أدخل وقت بداية الاستراحة قبل وقت نهايتها.", "Enter break start time before break end time."));
+      return;
+    }
+    if (checkOut.occurred_at && breakStart.occurred_at && !breakEnd.occurred_at) {
+      setError(tx("أدخل وقت نهاية الاستراحة قبل تسجيل الانصراف.", "Enter break end time before recording check-out."));
       return;
     }
 
@@ -169,14 +176,17 @@ export default function AttendanceCorrectionModal({
     }
   };
 
+  const breakConflict =
+    (Boolean(breakEnd.occurred_at) && !breakStart.occurred_at) ||
+    (Boolean(checkOut.occurred_at) && Boolean(breakStart.occurred_at) && !breakEnd.occurred_at);
+
   const canSubmit =
     !busy &&
     duplicateActions.length === 0 &&
     reason.trim().length > 0 &&
     isCompleteTime(checkIn.occurred_at) &&
-    isCompleteTime(checkOut.occurred_at) &&
     !fields.some((entry) => entry.occurred_at && !isCompleteTime(entry.occurred_at)) &&
-    Boolean(breakStart.occurred_at) === Boolean(breakEnd.occurred_at);
+    !breakConflict;
 
   return (
     <div
@@ -255,7 +265,7 @@ export default function AttendanceCorrectionModal({
               tx("بداية استراحة", "Break start"),
               tx("نهاية استراحة", "Break end"),
             ];
-            const required = entry.action === "check_in" || entry.action === "check_out";
+            const required = entry.action === "check_in";
             const parts = timeParts(entry.occurred_at);
             const partial = Boolean(entry.occurred_at) && !isCompleteTime(entry.occurred_at);
             const complete = isCompleteTime(entry.occurred_at);
@@ -304,6 +314,15 @@ export default function AttendanceCorrectionModal({
             );
           })}
         </div>
+
+        {isCompleteTime(checkIn.occurred_at) && !checkOut.occurred_at && (
+          <p className="muted-text" style={{ margin: "0 18px 8px" }} role="note">
+            {tx(
+              "سيُحفظ هذا التصحيح كسجل غير مكتمل (بدون انصراف) دون احتساب ساعات نهائية حتى استكماله.",
+              "This correction will be saved as an incomplete record (without check-out) with no final payable hours until completed.",
+            )}
+          </p>
+        )}
 
         <div className="hr-correction-reason-box">
           <label>

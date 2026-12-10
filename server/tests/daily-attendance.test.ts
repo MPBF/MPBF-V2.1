@@ -1213,3 +1213,107 @@ test("shift late_checkin_minutes controls scheduled check-in window and checkInB
     await pool.query("DELETE FROM shift_definitions WHERE id = 'custom-late-window'");
   }
 });
+
+test("HR administrative correction allows saving incomplete records (check-in only or check-in + break start without checkout)", async () => {
+  await fetch(`${base}/factory-attendance`, {
+    method: "PUT",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      scheduledAttendance: false,
+      geofenceEnabled: false,
+      sites: [],
+    }),
+  });
+
+  // 1. Add a check-in-only record for a past date (no checkout) -> saved as missing_checkout
+  const createPartial = await fetch(`${base}/hr/attendance-corrections`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      session_id: null,
+      user_id: 2,
+      shift_date: "2026-11-15",
+      reason: "إضافة حضور مبدئي بانتظار تأكيد وقت الانصراف",
+      expected_events: [],
+      events: [
+        { action: "check_in", occurred_at: "2026-11-15T08:00:00+03:00" },
+      ],
+    }),
+  });
+  expect(createPartial.status).toBe(200);
+
+  const { rows: [sess1] } = await pool.query(
+    "SELECT id, session_status, check_out_at FROM attendance_sessions WHERE user_id = 2 AND shift_date = '2026-11-15'",
+  );
+  expect(sess1.session_status).toBe("missing_checkout");
+  expect(sess1.check_out_at).toBeNull();
+
+  // 2. Add break_start to that incomplete session without check_out -> still succeeds
+  const { rows: ev1 } = await pool.query(
+    "SELECT id, action, occurred_at, updated_at FROM attendance_events WHERE session_id = $1 ORDER BY id",
+    [sess1.id],
+  );
+  const addBreak = await fetch(`${base}/hr/attendance-corrections`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      session_id: sess1.id,
+      user_id: 2,
+      shift_date: "2026-11-15",
+      reason: "إضافة بداية الاستراحة قبل تأكيد الانصراف",
+      expected_events: ev1.map((e: any) => ({ id: e.id, updated_at: e.updated_at.toISOString() })),
+      events: [
+        { id: ev1[0].id, action: "check_in", occurred_at: "2026-11-15T08:05:00+03:00" },
+        { action: "break_start", occurred_at: "2026-11-15T12:00:00+03:00" },
+      ],
+    }),
+  });
+  expect(addBreak.status).toBe(200);
+
+  // 3. Attempting to add check_out while break is still open is still rejected
+  const { rows: ev2 } = await pool.query(
+    "SELECT id, action, occurred_at, updated_at FROM attendance_events WHERE session_id = $1 ORDER BY id",
+    [sess1.id],
+  );
+  const badClose = await fetch(`${base}/hr/attendance-corrections`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      session_id: sess1.id,
+      user_id: 2,
+      shift_date: "2026-11-15",
+      reason: "محاولة إغلاق بدون إنهاء الاستراحة",
+      expected_events: ev2.map((e: any) => ({ id: e.id, updated_at: e.updated_at.toISOString() })),
+      events: [
+        ...ev2.map((e: any) => ({ id: e.id, action: e.action, occurred_at: e.occurred_at.toISOString() })),
+        { action: "check_out", occurred_at: "2026-11-15T16:00:00+03:00" },
+      ],
+    }),
+  });
+  expect(badClose.status).toBe(409);
+
+  // 4. Completing with break_end + check_out transitions session cleanly to completed
+  const complete = await fetch(`${base}/hr/attendance-corrections`, {
+    method: "POST",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      session_id: sess1.id,
+      user_id: 2,
+      shift_date: "2026-11-15",
+      reason: "استكمال نهاية الاستراحة والانصراف",
+      expected_events: ev2.map((e: any) => ({ id: e.id, updated_at: e.updated_at.toISOString() })),
+      events: [
+        ...ev2.map((e: any) => ({ id: e.id, action: e.action, occurred_at: e.occurred_at.toISOString() })),
+        { action: "break_end", occurred_at: "2026-11-15T12:30:00+03:00" },
+        { action: "check_out", occurred_at: "2026-11-15T16:00:00+03:00" },
+      ],
+    }),
+  });
+  expect(complete.status).toBe(200);
+  const { rows: [sessFinal] } = await pool.query(
+    "SELECT session_status, check_out_at FROM attendance_sessions WHERE id = $1",
+    [sess1.id],
+  );
+  expect(sessFinal.session_status).toBe("completed");
+  expect(sessFinal.check_out_at).not.toBeNull();
+});
