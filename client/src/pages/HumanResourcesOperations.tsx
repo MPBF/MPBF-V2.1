@@ -763,7 +763,7 @@ export default function HumanResourcesOperations({
                 <thead>
                   <tr>
                     <th>{isEn ? "#" : "م"}</th>
-                    <th>{translate("الموظف")}</th>
+                    <th className="hr-col-employee">{translate("الموظف")}</th>
                     <th>{tx("الوردية", "Shift")}</th>
                     <th>{tx("الحضور", "In")}</th>
                     <th title={tx("بداية الاستراحة", "Break start")}>{tx("استراحة", "Break")}</th>
@@ -789,12 +789,9 @@ export default function HumanResourcesOperations({
                     return (
                       <tr key={row.key} className={highlightRow ? "hr-audit-overdue" : undefined}>
                         <td>{(index + 1).toLocaleString(intlLocale())}</td>
-                        <td className="hr-employee-cell">
-                          <strong>{row.displayNameAr || row.displayName || row.username || `#${row.userId}`}</strong>
-                          <small>
-                            {row.displayName && row.displayName !== row.displayNameAr ? `${row.displayName} · ` : ""}
-                            {row.sectionName || "—"}
-                          </small>
+                        <td className="hr-employee-cell hr-col-employee" title={`${displayEmployeeName(row)}${row.sectionName ? ` — ${row.sectionName}` : ""}`}>
+                          <strong>{displayEmployeeName(row)}</strong>
+                          <small>{row.sectionName || "—"}</small>
                         </td>
                         <td>
                           <div className="hr-shift-cell">
