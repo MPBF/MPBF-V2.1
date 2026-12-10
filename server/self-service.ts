@@ -214,6 +214,64 @@ router.get("/attendance", handle(async (req, res) => {
     : (!policy.scheduledAttendance || scheduled?.canCheckIn) &&
       !sessionRows.some(row => row.shift_date === (scheduled?.day ?? attendanceDay(serverNow))) ? ["check_in"] : [];
   const withinShiftWindow = allowedActions.length > 0;
+  const targetDay = scheduled?.day ?? attendanceDay(serverNow);
+  const hasSessionForTargetDay = sessionRows.some(row => row.shift_date === targetDay);
+  const checkInBlockReason: { code: string; messageAr: string; messageEn: string } | null = (() => {
+    if (allowedActions.length > 0) return null;
+    if (!policy.configured) {
+      return {
+        code: "POLICY_NOT_CONFIGURED",
+        messageAr: "لا يمكن تسجيل الحضور الآن: لم يتم اعتماد إعدادات الحضور في إعدادات المصنع بعد.",
+        messageEn: "Check-in unavailable: attendance settings have not been configured in Factory Settings yet.",
+      };
+    }
+    if (!profile?.included || profile.systemUser || profile.status !== "active") {
+      return {
+        code: "NOT_INCLUDED_IN_ATTENDANCE",
+        messageAr: "لا يمكن تسجيل الحضور: حسابك غير مشمول في نظام الحضور أو غير نشط.",
+        messageEn: "Check-in unavailable: your account is not included in attendance or is inactive.",
+      };
+    }
+    if (currentSession?.session_status === "open" && !currentSession.check_out_at) {
+      return {
+        code: "NO_ACTION_IN_OPEN_SESSION",
+        messageAr: "جلسة الحضور مفتوحة حاليًا، ولا توجد حركة متاحة في هذا التوقيت ضمن نافذة الاستراحة أو الانصراف.",
+        messageEn: "Your attendance session is open, and no break or checkout action is available at this time.",
+      };
+    }
+    if (currentSession?.session_status === "missing_checkout") {
+      return {
+        code: "MISSING_CHECKOUT",
+        messageAr: "تعذّر تسجيل حركة جديدة: توجد جلسة بانصراف مفقود تحتاج مراجعة من الموارد البشرية.",
+        messageEn: "Action unavailable: a session has a missing checkout and requires HR review.",
+      };
+    }
+    if (currentSession?.session_status === "completed" || hasSessionForTargetDay) {
+      return {
+        code: "SESSION_ALREADY_COMPLETED",
+        messageAr: "اكتملت جلسة اليوم بالفعل. لا يمكن تسجيل جلسة حضور ثانية في اليوم المحاسبي نفسه.",
+        messageEn: "Today’s session is already complete. A second check-in cannot be recorded on the same accounting day.",
+      };
+    }
+    if (policy.scheduledAttendance && scheduled && !scheduled.canCheckIn) {
+      const windowTextAr = scheduled.checkInWindowStart && scheduled.checkInWindowEnd
+        ? `نافذة الحضور المتاحة من ${scheduled.checkInWindowStart} إلى ${scheduled.checkInWindowEnd} (مهلة تأخير الحضور ${scheduled.lateCheckinMinutes} دقيقة).`
+        : `مهلة تأخير الحضور المحددة للوردية هي ${scheduled.lateCheckinMinutes} دقيقة.`;
+      const windowTextEn = scheduled.checkInWindowStart && scheduled.checkInWindowEnd
+        ? `Allowed check-in window is ${scheduled.checkInWindowStart}–${scheduled.checkInWindowEnd} (${scheduled.lateCheckinMinutes}-minute late check-in allowance).`
+        : `Late check-in allowance for this shift is ${scheduled.lateCheckinMinutes} minutes.`;
+      return {
+        code: "OUTSIDE_CHECKIN_WINDOW",
+        messageAr: `لا يمكن تسجيل الحضور الآن: الوقت الحالي خارج نافذة حضور الوردية (${scheduled.name} ${scheduled.startTime}–${scheduled.endTime}). ${windowTextAr}`,
+        messageEn: `Check-in unavailable: current time is outside the shift check-in window (${scheduled.name} ${scheduled.startTime}–${scheduled.endTime}). ${windowTextEn}`,
+      };
+    }
+    return {
+      code: "ACTION_UNAVAILABLE",
+      messageAr: "لا توجد حركة حضور متاحة حاليًا.",
+      messageEn: "No attendance action is available right now.",
+    };
+  })();
   const dayHistory = monthlyAttendanceStatuses({
     month, now: serverNow,
     assignments: historicalAssignments,
@@ -250,6 +308,7 @@ router.get("/attendance", handle(async (req, res) => {
     policy,
     allowedActions,
     withinShiftWindow,
+    checkInBlockReason,
     serverNow,
     currentSession: currentSession ? {
       id: currentSession.id,
@@ -296,8 +355,12 @@ router.post("/attendance", handle(async (req, res) => {
     await expireAttendanceForUser(tx, userId, now);
     if (input.action === "check_in") {
       const scheduled = policy.scheduledAttendance ? await readScheduledShift(tx, userId, now) : undefined;
-      if (policy.scheduledAttendance && !scheduled?.canCheckIn)
-        throw httpError("التسجيل خارج نافذة حضور الوردية", 409, "OUTSIDE_CHECKIN_WINDOW");
+      if (policy.scheduledAttendance && !scheduled?.canCheckIn) {
+        const windowHint = scheduled?.checkInWindowStart && scheduled?.checkInWindowEnd
+          ? ` (${scheduled.checkInWindowStart}–${scheduled.checkInWindowEnd})`
+          : "";
+        throw httpError(`التسجيل خارج نافذة حضور الوردية${windowHint}`, 409, "OUTSIDE_CHECKIN_WINDOW");
+      }
       const occurrence = scheduled?.canCheckIn ? scheduled : undefined;
       const shiftAllowedSites = occurrence ? await resolveShiftAllowedSites(tx, occurrence.id, policy) : undefined;
       const gpsAccuracyEnforced = (policy.gpsAccuracyEnforced ?? true)

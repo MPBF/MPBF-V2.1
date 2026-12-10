@@ -100,6 +100,7 @@ export const shift_definitions = pgTable(
     end_time: varchar("end_time", { length: 5 }).notNull(),
     next_day_checkin_time: varchar("next_day_checkin_time", { length: 5 }).notNull().default("06:00"),
     early_checkin_minutes: integer("early_checkin_minutes").notNull().default(15),
+    late_checkin_minutes: integer("late_checkin_minutes").notNull().default(120),
     late_checkout_minutes: integer("late_checkout_minutes").notNull().default(15),
     break_minutes: integer("break_minutes").notNull().default(30),
     break_window_start: varchar("break_window_start", { length: 5 }),

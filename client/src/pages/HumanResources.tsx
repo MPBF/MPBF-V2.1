@@ -50,6 +50,7 @@ type Shift = {
   overtime_max_minutes?: number | null;
   overtime_multiplier?: number | null;
   early_checkin_minutes: number;
+  late_checkin_minutes?: number;
   late_checkout_minutes: number;
   break_minutes: number;
   geofence_enabled: boolean;
@@ -113,6 +114,7 @@ const emptyShift: Shift = {
   end_time: "15:00",
   next_day_checkin_time: "06:00",
   early_checkin_minutes: 60,
+  late_checkin_minutes: 120,
   late_checkout_minutes: 240,
   break_minutes: 60,
   break_window_start: "09:00",
@@ -230,6 +232,7 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
         geofence_center_lng: null,
         geofence_radius_meters: 300,
         early_checkin_minutes: Number(draft.early_checkin_minutes),
+        late_checkin_minutes: Number(draft.late_checkin_minutes ?? 120),
         late_checkout_minutes: Number(draft.late_checkout_minutes),
         break_minutes: Number(draft.break_minutes),
         break_window_start: draft.break_window_start || null,
@@ -316,7 +319,7 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
           section: shift.id, worked: "", days: 0, absent: 0, incomplete: 0, overtime: "",
           cells: [
             `${shift.id}\n${shift.is_active ? tx("نشطة", "Active") : tx("متوقفة", "Inactive")}\n${tx("المكلفون", "Assigned")}: ${shift.assigned_users}`,
-            `${shift.start_time}–${shift.end_time}\n${tx("إغلاق الدورة", "Cutoff")}: ${shift.cutoff_time || "—"}\n${tx("الانصراف المتوقع", "Expected out")}: ${shift.expected_checkout_time || "—"}\n${tx("السماح المبكر", "Early allowance")}: ${shift.early_checkin_minutes} ${tx("د", "m")} · ${tx("المتأخر", "Late")}: ${shift.late_checkout_minutes} ${tx("د", "m")}`,
+            `${shift.start_time}–${shift.end_time}\n${tx("إغلاق الدورة", "Cutoff")}: ${shift.cutoff_time || "—"}\n${tx("الانصراف المتوقع", "Expected out")}: ${shift.expected_checkout_time || "—"}\n${tx("الحضور المبكر", "Early in")}: ${shift.early_checkin_minutes} ${tx("د", "m")} · ${tx("مهلة التأخير", "Late in")}: ${shift.late_checkin_minutes ?? 120} ${tx("د", "m")} · ${tx("الانصراف المتأخر", "Late out")}: ${shift.late_checkout_minutes} ${tx("د", "m")}`,
             `${shiftSitesSummary()}`,
             `${breakModeLabel(shift.break_mode)}\n${tx("الاستراحة", "Break")}: ${shift.break_minutes} ${tx("د", "m")} (${shift.break_window_start || "—"}–${shift.break_window_end || "—"})\n${shift.overtime_enabled === false ? tx("الإضافي: معطل", "Overtime: off") : `${tx("الإضافي حتى", "Overtime up to")} ${shift.overtime_max_minutes ?? 240} ${tx("د", "m")} · ${shift.overtime_multiplier ?? data.factoryPolicy?.overtimeMultiplier ?? 1.5}×`}`,
           ],
@@ -470,7 +473,8 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
           <p className="muted-text">{translate("الوردية الليلية تُحسب كاملة في تاريخ بدايتها، ويُحفظ تاريخ الخروج الحقيقي.")}</p>
 
           <label><span>{translate("السماح المبكر (دقيقة)")}</span><input type="number" min="0" max="240" value={draft.early_checkin_minutes} onChange={(event) => setDraft({ ...draft, early_checkin_minutes: Number(event.target.value) })} /></label>
-          <label><span>{translate("السماح المتأخر (دقيقة)")}</span><input type="number" min="0" max="720" value={draft.late_checkout_minutes} onChange={(event) => setDraft({ ...draft, late_checkout_minutes: Number(event.target.value) })} /></label>
+          <label><span>{tx("مهلة تأخير الحضور (دقيقة)", "Late check-in allowance (minutes)")}</span><input type="number" min="0" max="720" value={draft.late_checkin_minutes ?? 120} onChange={(event) => setDraft({ ...draft, late_checkin_minutes: Number(event.target.value) })} /></label>
+          <label><span>{tx("السماح المتأخر للانصراف (دقيقة)", "Late checkout allowance (minutes)")}</span><input type="number" min="0" max="720" value={draft.late_checkout_minutes} onChange={(event) => setDraft({ ...draft, late_checkout_minutes: Number(event.target.value) })} /></label>
           <label><span>{translate("مدة الاستراحة (دقيقة)")}</span><input type="number" min="0" max="240" value={draft.break_minutes} onChange={(event) => setDraft({ ...draft, break_minutes: Number(event.target.value) })} /></label>
           <label><span>{tx("طريقة احتساب الاستراحة", "Break calculation mode")}</span>
             <select value={draft.break_mode ?? "paid_within_limit"} onChange={(event) => setDraft({ ...draft, break_mode: event.target.value as BreakMode })}>

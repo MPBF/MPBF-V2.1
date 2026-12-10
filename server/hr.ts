@@ -28,6 +28,7 @@ const shiftFields = z.object({
   end_time: z.string().regex(timePattern, "وقت نهاية الوردية غير صالح"),
   next_day_checkin_time: z.string().regex(timePattern, "وقت دخول اليوم التالي غير صالح").default("06:00"),
   early_checkin_minutes: z.number().int().min(0).max(240).default(60),
+  late_checkin_minutes: z.number().int().min(0).max(720).default(120),
   late_checkout_minutes: z.number().int().min(0).max(720).default(240),
   break_minutes: z.number().int().min(0).max(240).default(60),
   break_window_start: z.string().regex(timePattern).nullable().optional(),

@@ -18,6 +18,7 @@ export const factoryDayShift: ShiftDefinition = {
   expectedCheckoutTime: "15:00",
   cutoffTime: "19:00",
   earlyCheckinMinutes: 60,
+  lateCheckinMinutes: 120,
   lateCheckoutMinutes: 240,
   breakMinutes: 60,
   breakWindowStart: "09:00",
@@ -37,6 +38,7 @@ export const factoryNightShift: ShiftDefinition = {
   expectedCheckoutTime: "03:00",
   cutoffTime: "07:00",
   earlyCheckinMinutes: 60,
+  lateCheckinMinutes: 120,
   lateCheckoutMinutes: 240,
   breakMinutes: 60,
   breakWindowStart: "21:00",
@@ -62,8 +64,9 @@ export function scheduledShift(
   officialHoliday?: OfficialHolidayDayInfo | null,
 ) {
   const occurrence = currentShiftOccurrence({ ...shift, lateCheckoutMinutes: 0 }, now);
-  // A check-in closes two hours after the occurrence starts even when checkout is later.
-  if (!occurrence || +now > +occurrence.shiftStartAt + 120 * MINUTE) return undefined;
+  // A check-in closes after the shift's configured late check-in allowance (default 120 min).
+  const lateCheckinMinutes = Math.max(0, shift.lateCheckinMinutes ?? 120);
+  if (!occurrence || +now > +occurrence.shiftStartAt + lateCheckinMinutes * MINUTE) return undefined;
   const { shiftStartAt: start, shiftEndAt: end, shiftDate: day } = occurrence;
   const startMinutes = parseTimeMinutes(shift.startTime)!;
   const clockOffset = (clock?: string | null) => {
@@ -147,6 +150,13 @@ export async function readWeeklyRestDay(reader: Pick<typeof db, "select">) {
   return day < 0 ? 5 : day;
 }
 
+function formatClockMinutes(totalMinutes: number): string {
+  const normalized = ((totalMinutes % 1440) + 1440) % 1440;
+  const hours = Math.floor(normalized / 60);
+  const minutes = normalized % 60;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+}
+
 export async function readScheduledShift(
   reader: Pick<typeof db, "select">,
   userId: number,
@@ -181,6 +191,7 @@ export async function readScheduledShift(
     startTime: row.start_time,
     endTime: row.end_time,
     earlyCheckinMinutes: row.early_checkin_minutes,
+    lateCheckinMinutes: row.late_checkin_minutes ?? 120,
     lateCheckoutMinutes: row.late_checkout_minutes,
     breakMinutes: row.break_minutes,
     breakWindowStart: row.break_window_start,
@@ -207,12 +218,29 @@ export async function readScheduledShift(
     shiftOverridePriority: factoryPolicy.shiftOverridePriority,
   }, matchedHoliday);
 
-  return matched ? { ...matched, assignmentId: assigned?.assignmentId } : {
+  const startMinutes = parseTimeMinutes(shift.startTime);
+  const earlyCheckinMinutes = Math.max(0, shift.earlyCheckinMinutes ?? 0);
+  const lateCheckinMinutes = Math.max(0, shift.lateCheckinMinutes ?? 120);
+  const checkInWindowStart = startMinutes !== null ? formatClockMinutes(startMinutes - earlyCheckinMinutes) : null;
+  const checkInWindowEnd = startMinutes !== null ? formatClockMinutes(startMinutes + lateCheckinMinutes) : null;
+
+  return matched ? {
+    ...matched,
+    assignmentId: assigned?.assignmentId,
+    earlyCheckinMinutes,
+    lateCheckinMinutes,
+    checkInWindowStart,
+    checkInWindowEnd,
+  } : {
     id: shift.id,
     name: shift.nameAr || shift.nameEn || shift.id,
     startTime: shift.startTime,
     endTime: shift.endTime,
     cutoffTime: shift.cutoffTime ?? null,
+    earlyCheckinMinutes,
+    lateCheckinMinutes,
+    checkInWindowStart,
+    checkInWindowEnd,
     day: attendanceDay(now),
     canCheckIn: false as const,
   };
