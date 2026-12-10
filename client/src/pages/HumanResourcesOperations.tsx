@@ -2,17 +2,26 @@ import {
   AlertTriangle,
   CalendarDays,
   Check,
+  CheckCircle2,
   ChevronLeft,
+  Clock3,
+  Coffee,
   Download,
   Edit3,
   FileDown,
   History,
+  LogOut,
   MapPin,
+  Moon,
+  Play,
   Printer,
   Eye,
   Search,
   ShieldAlert,
+  ShieldCheck,
+  Sparkles,
   X,
+  XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
@@ -28,6 +37,7 @@ import {
   formatRiyadhDateTime,
   STATUS_META,
   statusLabel,
+  statusShortLabel,
   type DailyAttendanceResponse,
   type DailyAttendanceRow,
   type DailyAttendanceStatus,
@@ -40,6 +50,22 @@ import AttendanceWorkbook from "./AttendanceWorkbook";
 import AttendanceCorrectionModal from "./hr/AttendanceCorrectionModal";
 import PeriodEmployeeDetailModal from "./hr/PeriodEmployeeDetailModal";
 import "./hr-audit.css";
+
+const renderStatusIcon = (status: DailyAttendanceStatus, size = 14) => {
+  switch (status) {
+    case "present": return <CheckCircle2 size={size} aria-hidden="true" />;
+    case "late": return <Clock3 size={size} aria-hidden="true" />;
+    case "early_departure": return <LogOut size={size} aria-hidden="true" />;
+    case "on_duty": return <Play size={size} aria-hidden="true" />;
+    case "absent": return <XCircle size={size} aria-hidden="true" />;
+    case "leave": return <CalendarDays size={size} aria-hidden="true" />;
+    case "incomplete": return <AlertTriangle size={size} aria-hidden="true" />;
+    case "excused": return <ShieldCheck size={size} aria-hidden="true" />;
+    case "official_holiday": return <Sparkles size={size} aria-hidden="true" />;
+    case "rest_day": return <Moon size={size} aria-hidden="true" />;
+    case "scheduled": return <Clock3 size={size} aria-hidden="true" />;
+  }
+};
 
 export type HrEmployee = {
   id: number;
@@ -684,29 +710,26 @@ export default function HumanResourcesOperations({
           <>
             <div className="hr-ops-head">
               <div>
-                <span>{tx("المتابعة اليومية · توقيت الرياض", "DAILY ATTENDANCE · RIYADH TIME")}</span>
+                <span>{tx("توقيت الرياض", "RIYADH TIME")}</span>
                 <h3>{tx("سجل الحضور اليومي", "Daily Attendance Log")}</h3>
-                <p>
-                  {tx(
-                    "يعرض جميع الموظفين النشطين ليوم التشغيل المحدد بما فيهم من لم يسجل بصمة، مع احترام وقت إغلاق الوردية قبل احتساب الغياب.",
-                    "Lists every active employee for the selected date including unpunched staff, respecting shift cutoff rules before marking absences.",
-                  )}
+                <p className="hr-helper-note">
+                  {tx("جميع الموظفين النشطين ليوم التشغيل مع مراعاة إغلاق الوردية.", "Active staff for the selected day, respecting shift cutoff.")}
                 </p>
               </div>
               <button
                 type="button"
                 className="hr-secondary-btn"
+                title={showExceptions ? tx("إخفاء الاستثناءات الإدارية", "Hide absence exceptions") : tx("عرض الاستثناءات الإدارية", "Show absence exceptions")}
                 onClick={() => setShowExceptions((prev) => !prev)}
               >
-                {showExceptions
-                  ? tx("إخفاء الاستثناءات الإدارية", "Hide absence exceptions")
-                  : tx(`الاستثناءات الإدارية (${visibleExceptions.length})`, `Absence exceptions (${visibleExceptions.length})`)}
+                <ShieldCheck size={14} aria-hidden="true" />{" "}
+                {tx(`استثناءات (${visibleExceptions.length})`, `Exceptions (${visibleExceptions.length})`)}
               </button>
             </div>
             <div className="hr-export-actions">
-              <button type="button" disabled={loading || !!busy} onClick={() => void runReport("preview")}><Eye size={16} /> {tx("معاينة التقرير", "Preview report")}</button>
-              <button type="button" disabled={loading || !!busy} onClick={() => void runReport("print")}><Printer size={16} /> {tx("طباعة مباشرة", "Print directly")}</button>
-              <button type="button" disabled={loading || !!busy} onClick={() => void runReport("pdf")}><FileDown size={16} /> PDF</button>
+              <button type="button" disabled={loading || !!busy} title={tx("معاينة التقرير", "Preview report")} onClick={() => void runReport("preview")}><Eye size={15} /> {tx("معاينة", "Preview")}</button>
+              <button type="button" disabled={loading || !!busy} title={tx("طباعة مباشرة", "Print directly")} onClick={() => void runReport("print")}><Printer size={15} /> {tx("طباعة", "Print")}</button>
+              <button type="button" disabled={loading || !!busy} title="PDF" onClick={() => void runReport("pdf")}><FileDown size={15} /> PDF</button>
             </div>
 
             {dailyCounts && (
@@ -716,17 +739,19 @@ export default function HumanResourcesOperations({
                   className={`hr-daily-kpi-chip${statusFilter === "" ? " is-active" : ""}`}
                   onClick={() => setStatusFilter("")}
                 >
-                  <span>{tx("الإجمالي", "Total")}</span>
+                  <span>{tx("الكل", "All")}</span>
                   <strong>{dailyCounts.total}</strong>
                 </button>
                 {KPI_STATUSES.map((st) => (
                   <button
                     key={st}
                     type="button"
+                    title={statusLabel(st)}
                     className={`hr-daily-kpi-chip tone-${STATUS_META[st].tone}${statusFilter === st ? " is-active" : ""}`}
                     onClick={() => setStatusFilter((cur) => (cur === st ? "" : st))}
                   >
-                    <span>{statusLabel(st)}</span>
+                    {renderStatusIcon(st, 13)}
+                    <span>{statusShortLabel(st)}</span>
                     <strong>{dailyCounts[st]}</strong>
                   </button>
                 ))}
@@ -740,21 +765,27 @@ export default function HumanResourcesOperations({
                     <th>{isEn ? "#" : "م"}</th>
                     <th>{translate("الموظف")}</th>
                     <th>{tx("الوردية", "Shift")}</th>
-                    <th>{tx("الحضور", "Check-in")}</th>
-                    <th>{tx("الانصراف", "Check-out")}</th>
-                    <th>{tx("الموقع المسجل", "Recorded site")}</th>
-                    <th>{tx("أساسي", "Regular")}</th>
-                    <th>{tx("إضافي", "Overtime")}</th>
+                    <th>{tx("الحضور", "In")}</th>
+                    <th title={tx("بداية الاستراحة", "Break start")}>{tx("استراحة", "Break")}</th>
+                    <th title={tx("العودة من الاستراحة", "Break return")}>{tx("عودة", "Return")}</th>
+                    <th>{tx("الانصراف", "Out")}</th>
+                    <th>{tx("الموقع", "Site")}</th>
+                    <th>{tx("أساسي", "Reg")}</th>
+                    <th>{tx("إضافي", "OT")}</th>
                     <th>{tx("تأخير", "Late")}</th>
-                    <th>{tx("انصراف مبكر", "Early")}</th>
-                    <th>{tx("الحالة", "Status")}</th>
-                    <th>{tx("الإجراءات", "Actions")}</th>
+                    <th title={tx("انصراف مبكر", "Early departure")}>{tx("مبكر", "Early")}</th>
+                    <th className="hr-col-status">{tx("الحالة", "Status")}</th>
+                    <th className="hr-col-actions" title={tx("الإجراءات", "Actions")} aria-label={tx("الإجراءات", "Actions")}><Edit3 size={13} aria-hidden="true" /></th>
                   </tr>
                 </thead>
                 <tbody>
                   {dailyRows.map((row, index) => {
                     const tone = STATUS_META[row.status].tone;
                     const highlightRow = row.status === "incomplete" || row.status === "absent";
+                    const fullStatus = statusLabel(row.status);
+                    const holidayTitle = isEn
+                      ? (row.officialHolidayNameEn || row.officialHolidayNameAr)
+                      : (row.officialHolidayNameAr || row.officialHolidayNameEn);
                     return (
                       <tr key={row.key} className={highlightRow ? "hr-audit-overdue" : undefined}>
                         <td>{(index + 1).toLocaleString(intlLocale())}</td>
@@ -769,18 +800,20 @@ export default function HumanResourcesOperations({
                           <div className="hr-shift-cell">
                             <strong>{displayShiftName(row)}</strong>
                             {row.shiftStartTime && row.shiftEndTime ? (
-                              <small dir="ltr">{row.shiftStartTime} – {row.shiftEndTime}</small>
+                              <small dir="ltr">{row.shiftStartTime}–{row.shiftEndTime}</small>
                             ) : null}
                           </div>
                         </td>
-                        <td dir="ltr">{formatRiyadhClock(row.checkInAt, row.date)}</td>
-                        <td dir="ltr">{formatRiyadhClock(row.checkOutAt, row.date)}</td>
+                        <td dir="ltr" className="hr-time-cell">{formatRiyadhClock(row.checkInAt, row.date)}</td>
+                        <td dir="ltr" className="hr-time-cell">{formatRiyadhClock(row.breakStartAt, row.date)}</td>
+                        <td dir="ltr" className="hr-time-cell">{formatRiyadhClock(row.breakEndAt, row.date)}</td>
+                        <td dir="ltr" className="hr-time-cell">{formatRiyadhClock(row.checkOutAt, row.date)}</td>
                         <td>
                           {row.siteName ? (
-                            <span className="hr-site-tag">
-                              <MapPin size={13} />
+                            <span className="hr-site-tag" title={row.siteDistanceMeters != null ? `${row.siteName} (${row.siteDistanceMeters}m)` : row.siteName}>
+                              <MapPin size={12} aria-hidden="true" />
                               {row.siteName}
-                              {row.siteDistanceMeters != null ? <small> ({row.siteDistanceMeters}m)</small> : null}
+                              {row.siteDistanceMeters != null ? <small>({row.siteDistanceMeters}m)</small> : null}
                             </span>
                           ) : "—"}
                         </td>
@@ -791,7 +824,7 @@ export default function HumanResourcesOperations({
                           {row.overtimeMinutes > 0 ? formatHM(row.overtimeMinutes) : "—"}
                           {row.overtimeMinutes > 0 && row.overtimeSource ? (
                             <small className="hr-ot-source">
-                              {overtimeSourceLabel(row.overtimeSource, isEn, isEn ? row.officialHolidayNameEn : row.officialHolidayNameAr)}
+                              {overtimeSourceLabel(row.overtimeSource, isEn, holidayTitle)}
                             </small>
                           ) : null}
                         </td>
@@ -801,39 +834,46 @@ export default function HumanResourcesOperations({
                         <td className={row.earlyDepartureMinutes > 0 ? "hr-negative" : undefined}>
                           {formatMinutesShort(row.earlyDepartureMinutes)}
                         </td>
-                        <td>
-                          <div className="hr-status-cell">
-                            <span className={`hr-daily-badge tone-${tone}`}>{statusLabel(row.status)}</span>
-                            {row.isOfficialHoliday && (row.officialHolidayNameAr || row.officialHolidayNameEn) && (
-                              <small className="hr-status-sub">
-                                {isEn ? (row.officialHolidayNameEn || row.officialHolidayNameAr) : (row.officialHolidayNameAr || row.officialHolidayNameEn)}
-                              </small>
-                            )}
+                        <td className="hr-col-status">
+                          <div className="hr-status-cell hr-status-compact">
+                            <span
+                              className={`hr-daily-icon-badge tone-${tone}`}
+                              title={holidayTitle ? `${fullStatus} — ${holidayTitle}` : fullStatus}
+                              aria-label={holidayTitle ? `${fullStatus} — ${holidayTitle}` : fullStatus}
+                            >
+                              {renderStatusIcon(row.status, 15)}
+                            </span>
                             {row.flags.includes("on_break") && (
-                              <small className="hr-status-sub">{tx("في استراحة", "On break")}</small>
+                              <span className="hr-status-flag-icon" title={tx("في استراحة الآن", "Currently on break")} aria-label={tx("في استراحة", "On break")}>
+                                <Coffee size={12} aria-hidden="true" />
+                              </span>
                             )}
                             {row.status === "late" && row.flags.includes("early_departure") && (
-                              <small className="hr-status-sub">{tx("+ انصراف مبكر", "+ Early out")}</small>
+                              <span className="hr-status-flag-icon is-warn" title={tx("تأخير + انصراف مبكر", "Late + early departure")} aria-label={tx("انصراف مبكر", "Early departure")}>
+                                <LogOut size={12} aria-hidden="true" />
+                              </span>
                             )}
                             {row.correctionCount > 0 && (
-                              <small className="hr-status-sub is-corrected">
-                                <History size={11} /> {tx(`مصحّح (${row.correctionCount})`, `Edited (${row.correctionCount})`)}
-                              </small>
+                              <span className="hr-status-flag-icon is-corrected" title={tx(`تم التصحيح ${row.correctionCount} مرة`, `Edited ${row.correctionCount}×`)} aria-label={tx(`مصحّح (${row.correctionCount})`, `Edited (${row.correctionCount})`)}>
+                                <History size={11} aria-hidden="true" />
+                                <small>{row.correctionCount}</small>
+                              </span>
                             )}
                           </div>
                         </td>
-                        <td>
+                        <td className="hr-col-actions">
                           {canCorrectAttendance ? <button
                             type="button"
-                            className="hr-icon-action"
+                            className="hr-icon-action hr-icon-only"
                             disabled={loading || busy !== ""}
+                            title={tx("تصحيح سجل الحضور", "Correct attendance")}
                             aria-label={tx(`تصحيح حضور ${displayEmployeeName(row)} بتاريخ ${row.date}`, `Correct attendance for ${displayEmployeeName(row)} on ${row.date}`)}
                             onClick={() => {
                               setError("");
                               setCorrectionRow(row);
                             }}
                           >
-                            <Edit3 size={14} /> {tx("تصحيح", "Correct")}
+                            <Edit3 size={14} aria-hidden="true" />
                           </button> : <span className="muted-text" title={tx("لا تملك صلاحية تصحيح الحضور", "Attendance correction permission required")}>—</span>}
                         </td>
                       </tr>
