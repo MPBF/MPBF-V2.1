@@ -25,6 +25,7 @@ export type AttendancePolicy = {
   overtimeMaxMinutes?: number;
   overtimeMultiplier?: number;
   cutoffAt?: string;
+  geofenceEnabled?: boolean;
   gpsAccuracyThresholdMeters?: number;
   gpsAccuracyEnforced?: boolean;
   allowedSites?: AttendanceSiteSnapshot[];

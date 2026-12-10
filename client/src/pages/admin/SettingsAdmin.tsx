@@ -252,8 +252,8 @@ export default function SettingsAdmin({ user, refreshToken = 0 }: { user?: Row; 
             <div className="settings-hub-metrics" aria-label={label("ملخص الإعدادات الحالية", "Current settings summary")}>
               <div className="settings-hub-metric">
                 <MapPin size={15} color="var(--orange)" aria-hidden="true" />
-                <span>{label("المواقع المعتمدة:", "Approved sites:")}</span>
-                <strong>{attendanceSummary.sitesCount}</strong>
+                <span>{attendanceSummary.geofenceEnabled ? label("المواقع المعتمدة:", "Approved sites:") : label("نطاق الموقع:", "Location:")}</span>
+                <strong>{attendanceSummary.geofenceEnabled ? attendanceSummary.sitesCount : label("مفتوح (أي موقع)", "Any location")}</strong>
               </div>
               <div className="settings-hub-metric">
                 <CalendarDays size={15} color="var(--orange)" aria-hidden="true" />

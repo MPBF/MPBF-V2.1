@@ -353,4 +353,33 @@ describe("Employee dashboard GPS accuracy UX (synthetic readings)", () => {
     expect(legacySites).toHaveLength(1);
     expect(evaluateGeofenceStatus({ latitude: 26.453645, longitude: 50.048631 }, legacySites)?.inRange).toBe(true);
   });
+
+  test("skips GPS lookup and posts directly when geofence restriction is disabled in Factory Settings", async () => {
+    const locate = jest.fn(async () => {
+      throw new Error("should not call locate when geofence is disabled");
+    });
+    const post = jest.fn(async (_path: string, _body: unknown) => ({ ok: true }));
+    const onSuccess = jest.fn(async () => {});
+
+    const outcome = await runAttendancePunch({
+      action: "check_in",
+      currentSession: null,
+      policy: {
+        scheduledAttendance: true,
+        geofenceEnabled: false,
+        gpsAccuracyEnforced: true,
+        gpsAccuracyThresholdMeters: 300,
+      },
+      locate,
+      post,
+      onSuccess,
+      localized: arLocalized,
+      outsideGeofenceTitle: "موقعك خارج النطاق",
+    });
+
+    expect(outcome.ok).toBe(true);
+    expect(locate).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledWith("/attendance", { action: "check_in" });
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
 });

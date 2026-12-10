@@ -561,7 +561,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
                       {!geofenceConfigured
                         ? localized("التسجيل متوقف حتى الإعداد", "Recording paused until configured")
                         : geofenceEnabled ? localized("موقع معتمد مطلوب لكل حركة", "Approved site required for each action")
-                          : localized("لا يوجد تقييد جغرافي", "No geofence restriction")}
+                          : localized("التسجيل مسموح من أي موقع", "Attendance allowed from any location")}
                     </span>
                     <small>
                       {attendance?.policy?.scheduledAttendance && attendance.activeShift?.startTime && attendance.activeShift.endTime

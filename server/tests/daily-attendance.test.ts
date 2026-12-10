@@ -1099,3 +1099,52 @@ test("daily attendance log and period summary reconcile 100% across normal, late
     await pool.query("DELETE FROM user_shift_assignments WHERE user_id IN (1, 2)");
   }
 });
+
+test("disabling geofenceEnabled in Factory Settings allows check-in and check-out from any location without GPS", async () => {
+  const saveRes = await fetch(`${base}/factory-attendance`, {
+    method: "PUT",
+    headers: adminHeaders,
+    body: JSON.stringify({
+      scheduledAttendance: false,
+      geofenceEnabled: false,
+      sites: [],
+    }),
+  });
+  expect(saveRes.status).toBe(200);
+  const saved = await saveRes.json() as any;
+  expect(saved.geofenceEnabled).toBe(false);
+
+  jest.useFakeTimers({ doNotFake: ["nextTick", "queueMicrotask", "setImmediate", "clearImmediate",
+    "setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "hrtime"] });
+  try {
+    jest.setSystemTime(new Date("2027-03-10T08:00:00+03:00"));
+    const checkIn = await fetch(`${base}/self/attendance`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ action: "check_in" }),
+    });
+    expect(checkIn.status).toBe(200);
+
+    // Re-enabling geofence mid-session does not block the already-open session from checking out
+    const reEnable = await fetch(`${base}/factory-attendance`, {
+      method: "PUT",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        scheduledAttendance: false,
+        geofenceEnabled: true,
+        sites: [{ name: "Factory", latitude: 24, longitude: 46, radiusMeters: 300 }],
+      }),
+    });
+    expect(reEnable.status).toBe(200);
+
+    jest.setSystemTime(new Date("2027-03-10T16:00:00+03:00"));
+    const checkOut = await fetch(`${base}/self/attendance`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ action: "check_out" }),
+    });
+    expect(checkOut.status).toBe(200);
+  } finally {
+    jest.useRealTimers();
+  }
+});

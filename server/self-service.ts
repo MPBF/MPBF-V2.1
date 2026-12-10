@@ -54,9 +54,9 @@ const idParam = z.string().regex(/^[1-9]\d*$/, "المعرّف غير صالح")
 const MAX_STORED_ACCURACY = 10000;
 const attendanceInput = z.object({
   action: z.enum(["check_in", "break_start", "break_end", "check_out"]),
-  latitude: z.number().finite().min(-90).max(90),
-  longitude: z.number().finite().min(-180).max(180),
-  accuracy: z.number().finite().min(0),
+  latitude: z.number().finite().min(-90).max(90).nullable().optional(),
+  longitude: z.number().finite().min(-180).max(180).nullable().optional(),
+  accuracy: z.number().finite().min(0).nullable().optional(),
 }).strict();
 const messageInput = z.object({
   recipient_id: z.number().int().positive(),
@@ -260,6 +260,8 @@ router.get("/attendance", handle(async (req, res) => {
       incomplete: currentSession.check_out_at === null,
       sessionStatus: currentSession.session_status,
       windowEndAt: currentSession.window_end_at,
+      geofenceEnabled: currentSession.policy_snapshot?.geofenceEnabled
+        ?? Boolean(currentSession.policy_snapshot?.allowedSites?.length || currentSession.policy_snapshot?.shiftLocation || policy.geofenceEnabled),
       gpsAccuracyEnforced: currentSessionAccuracy!.enforceAccuracy,
       gpsAccuracyThresholdMeters: currentSessionAccuracy!.accuracyThresholdMeters,
     } : null,
@@ -278,7 +280,9 @@ router.get("/attendance", handle(async (req, res) => {
 
 router.post("/attendance", handle(async (req, res) => {
   const input = attendanceInput.parse(req.body);
-  const storedAccuracy = String(Math.min(Math.round(input.accuracy * 100) / 100, MAX_STORED_ACCURACY));
+  const storedLatitude = String(input.latitude ?? 0);
+  const storedLongitude = String(input.longitude ?? 0);
+  const storedAccuracy = String(Math.min(Math.round((input.accuracy ?? 0) * 100) / 100, MAX_STORED_ACCURACY));
   const userId = req.user!.id;
   await db.transaction(async (tx) => {
     // Serialize actions per employee so simultaneous requests cannot skip a state.
@@ -297,7 +301,7 @@ router.post("/attendance", handle(async (req, res) => {
       const occurrence = scheduled?.canCheckIn ? scheduled : undefined;
       const shiftAllowedSites = occurrence ? await resolveShiftAllowedSites(tx, occurrence.id, policy) : undefined;
       const gpsAccuracyEnforced = (policy.gpsAccuracyEnforced ?? true)
-        && Boolean(occurrence || shiftAllowedSites || policy.scheduledAttendance || policy.geofenceEnabled);
+        && Boolean(shiftAllowedSites || policy.geofenceEnabled);
       const matchedSite = enforceAttendanceLocation(policy, input, shiftAllowedSites, undefined, gpsAccuracyEnforced);
       const shiftDate = occurrence?.day ?? attendanceDay(now);
       const approvedHolidays = await readApprovedOfficialHolidays(tx);
@@ -316,7 +320,7 @@ router.post("/attendance", handle(async (req, res) => {
       if (existing[0]) throw httpError("توجد جلسة نشطة أو تم تسجيل حضور هذا اليوم مسبقًا", 409, "SESSION_ALREADY_EXISTS");
 
       const frozenSites = shiftAllowedSites
-        ?? ((policy.scheduledAttendance || policy.geofenceEnabled) ? effectiveFactorySites(policy) : []);
+        ?? (policy.geofenceEnabled ? effectiveFactorySites(policy) : []);
       const [created] = await tx.insert(attendance_sessions).values({
         user_id: userId,
         shift_assignment_id: occurrence?.assignmentId ?? null,
@@ -333,6 +337,7 @@ router.post("/attendance", handle(async (req, res) => {
         session_status: "open",
         policy_snapshot: occurrence ? {
           ...occurrence.policy,
+          geofenceEnabled: policy.geofenceEnabled,
           gpsAccuracyThresholdMeters: policy.gpsAccuracyThresholdMeters,
           gpsAccuracyEnforced,
           ...(frozenSites.length ? { allowedSites: frozenSites } : {}),
@@ -340,6 +345,7 @@ router.post("/attendance", handle(async (req, res) => {
           maxSessionMinutes: policy.maxSessionMinutes,
           basicWindowMinutes: policy.basicWindowMinutes,
           basicBreakMinutes: policy.basicBreakMinutes,
+          geofenceEnabled: policy.geofenceEnabled,
           gpsAccuracyThresholdMeters: policy.gpsAccuracyThresholdMeters,
           gpsAccuracyEnforced,
           ...(frozenSites.length ? { allowedSites: frozenSites } : {}),
@@ -358,8 +364,8 @@ router.post("/attendance", handle(async (req, res) => {
         session_id: created.id,
         action: "check_in",
         occurred_at: created.check_in_at,
-        latitude: String(input.latitude),
-        longitude: String(input.longitude),
+        latitude: storedLatitude,
+        longitude: storedLongitude,
         accuracy: storedAccuracy,
         site_id: matchedSite?.id ?? null,
         site_name: matchedSite?.name ?? null,
@@ -391,6 +397,7 @@ router.post("/attendance", handle(async (req, res) => {
       session.policy_snapshot?.allowedSites ?? session.policy_snapshot?.shiftLocation,
       sessionAccuracy.accuracyThresholdMeters,
       sessionAccuracy.enforceAccuracy,
+      session.policy_snapshot?.geofenceEnabled,
     );
 
     const sessionEvents = await tx.select({ id: attendance_events.id, action: attendance_events.action })
@@ -429,8 +436,8 @@ router.post("/attendance", handle(async (req, res) => {
         session_id: session.id,
         action: input.action,
         occurred_at: closed.check_out_at!,
-        latitude: String(input.latitude),
-        longitude: String(input.longitude),
+        latitude: storedLatitude,
+        longitude: storedLongitude,
         accuracy: storedAccuracy,
         site_id: matchedSite?.id ?? null,
         site_name: matchedSite?.name ?? null,
@@ -444,8 +451,8 @@ router.post("/attendance", handle(async (req, res) => {
       session_id: session.id,
       action: input.action,
       occurred_at: now,
-      latitude: String(input.latitude),
-      longitude: String(input.longitude),
+      latitude: storedLatitude,
+      longitude: storedLongitude,
       accuracy: storedAccuracy,
       site_id: matchedSite?.id ?? null,
       site_name: matchedSite?.name ?? null,
