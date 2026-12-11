@@ -881,16 +881,17 @@
 }
 
 .hr-daily-table .hr-col-employee {
-  min-width: 145px;
-  width: 170px;
-  max-width: 195px;
+  min-width: 112px;
+  width: 128px;
+  max-width: 142px;
   text-align: start !important;
+  padding-inline: 8px;
 }
 
 .hr-daily-table .hr-employee-cell strong,
 .hr-daily-table .hr-employee-cell small {
   display: block;
-  max-width: 180px;
+  max-width: 126px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -898,33 +899,47 @@
 }
 
 .hr-daily-table .hr-employee-cell strong {
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   color: #1d352c;
 }
 
 .hr-daily-table .hr-employee-cell small {
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   color: #677a71;
   direction: inherit;
 }
 
 .hr-daily-table .hr-col-shift {
-  min-width: 112px;
-  max-width: 150px;
-  text-align: start;
+  min-width: 84px;
+  width: 96px;
+  max-width: 110px;
+  text-align: center;
+  padding-inline: 6px;
 }
 
-.hr-daily-table .hr-shift-cell strong {
-  font-size: 0.8rem;
-  color: #264036;
+.hr-daily-table .hr-shift-cell {
+  align-items: center;
+  gap: 1px;
+}
+
+.hr-daily-table .hr-shift-cell strong,
+.hr-daily-table .hr-shift-cell small {
+  font-size: 0.65rem;
+  line-height: 1.3;
+  color: #5b7067;
+  max-width: 96px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.hr-daily-table .hr-shift-cell strong {
+  font-weight: 700;
+}
+
 .hr-daily-table .hr-shift-cell small {
-  font-size: 0.71rem;
-  color: #6b7e75;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .hr-helper-note {

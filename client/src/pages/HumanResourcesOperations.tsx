@@ -796,7 +796,7 @@ export default function HumanResourcesOperations({
                           <strong>{displayEmployeeName(row)}</strong>
                           <small>{row.sectionName || "—"}</small>
                         </td>
-                        <td className="hr-col-shift hr-group-end">
+                        <td className="hr-col-shift hr-group-end" title={`${displayShiftName(row)}${row.shiftStartTime && row.shiftEndTime ? ` (${row.shiftStartTime}–${row.shiftEndTime})` : ""}`}>
                           <div className="hr-shift-cell">
                             <strong>{displayShiftName(row)}</strong>
                             {row.shiftStartTime && row.shiftEndTime ? (
@@ -804,25 +804,25 @@ export default function HumanResourcesOperations({
                             ) : null}
                           </div>
                         </td>
-                        <td dir="ltr" className={`hr-col-time hr-time-cell${row.checkInAt ? "" : " hr-cell-empty"}`} title={row.checkInAt ? formatRiyadhClock(row.checkInAt, row.date) : undefined}>
-                          {formatRiyadhTimeOnly(row.checkInAt)}
+                        <td className={`hr-col-time hr-time-cell${row.checkInAt ? "" : " hr-cell-empty"}`} title={row.checkInAt ? formatRiyadhClock(row.checkInAt, row.date) : undefined}>
+                          <span dir="ltr">{formatRiyadhTimeOnly(row.checkInAt)}</span>
                         </td>
-                        <td dir="ltr" className={`hr-col-time hr-time-cell${row.breakStartAt ? "" : " hr-cell-empty"}`} title={row.breakStartAt ? formatRiyadhClock(row.breakStartAt, row.date) : undefined}>
-                          {formatRiyadhTimeOnly(row.breakStartAt)}
+                        <td className={`hr-col-time hr-time-cell${row.breakStartAt ? "" : " hr-cell-empty"}`} title={row.breakStartAt ? formatRiyadhClock(row.breakStartAt, row.date) : undefined}>
+                          <span dir="ltr">{formatRiyadhTimeOnly(row.breakStartAt)}</span>
                         </td>
-                        <td dir="ltr" className={`hr-col-time hr-time-cell${row.breakEndAt ? "" : " hr-cell-empty"}`} title={row.breakEndAt ? formatRiyadhClock(row.breakEndAt, row.date) : undefined}>
-                          {formatRiyadhTimeOnly(row.breakEndAt)}
+                        <td className={`hr-col-time hr-time-cell${row.breakEndAt ? "" : " hr-cell-empty"}`} title={row.breakEndAt ? formatRiyadhClock(row.breakEndAt, row.date) : undefined}>
+                          <span dir="ltr">{formatRiyadhTimeOnly(row.breakEndAt)}</span>
                         </td>
-                        <td dir="ltr" className={`hr-col-time hr-time-cell hr-group-end${row.checkOutAt ? "" : " hr-cell-empty"}`} title={row.checkOutAt ? formatRiyadhClock(row.checkOutAt, row.date) : undefined}>
-                          {formatRiyadhTimeOnly(row.checkOutAt)}
+                        <td className={`hr-col-time hr-time-cell hr-group-end${row.checkOutAt ? "" : " hr-cell-empty"}`} title={row.checkOutAt ? formatRiyadhClock(row.checkOutAt, row.date) : undefined}>
+                          <span dir="ltr">{formatRiyadhTimeOnly(row.checkOutAt)}</span>
                         </td>
-                        <td dir="ltr" className={`hr-col-hours hr-hours-cell${row.actualMinutes > 0 ? " is-regular" : " hr-cell-empty"}`}>
-                          {row.actualMinutes > 0 ? formatHM(row.regularMinutes) : "—"}
+                        <td className={`hr-col-hours hr-hours-cell${row.actualMinutes > 0 ? " is-regular" : " hr-cell-empty"}`}>
+                          <span dir="ltr">{row.actualMinutes > 0 ? formatHM(row.regularMinutes) : "—"}</span>
                         </td>
-                        <td dir="ltr" className={`hr-col-hours hr-hours-cell hr-group-end${row.overtimeMinutes > 0 ? " is-overtime" : " hr-cell-empty"}`}>
+                        <td className={`hr-col-hours hr-hours-cell hr-group-end${row.overtimeMinutes > 0 ? " is-overtime" : " hr-cell-empty"}`}>
                           {row.overtimeMinutes > 0 ? (
-                            <span className="hr-ot-pill">{formatHM(row.overtimeMinutes)}</span>
-                          ) : "—"}
+                            <span dir="ltr" className="hr-ot-pill">{formatHM(row.overtimeMinutes)}</span>
+                          ) : <span dir="ltr">—</span>}
                           {row.overtimeMinutes > 0 && row.overtimeSource ? (
                             <small className="hr-ot-source">
                               {overtimeSourceLabel(row.overtimeSource, isEn, holidayTitle)}
