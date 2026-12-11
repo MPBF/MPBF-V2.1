@@ -1,6 +1,6 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, Boxes, Copy, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound } from "lucide-react";
+import { ArrowRight, Boxes, Copy, Database, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound } from "lucide-react";
 import { NOTIFICATION_PERMISSIONS } from "../../shared/notifications";
 import { NotificationUnread, useNotificationUnread } from "./components/NotificationUnread";
 import { Link, Redirect, Route, Switch, useLocation, useRoute, useSearchParams } from "wouter";
@@ -41,6 +41,7 @@ const CustomerDeliveriesPage = lazy(() => import("./pages/warehouse/CustomerDeli
 const WarehousePage = lazy(() => import("./pages/warehouse/WarehousePage"));
 const OrderCreateModal = lazy(() => import("./components/OrderCreateModal"));
 const CustomerProductModal = lazy(() => import("./components/CustomerProductModal"));
+const LegacyCustomerProductsTab = lazy(() => import("./components/LegacyCustomerProductsTab"));
 const CustomerModal = lazy(() => import("./components/CustomerModal"));
 const LazyCustomerOrderHistory = lazy(() => import("./components/CustomerOrderHistory"));
 function CustomerOrderHistory(props: ComponentProps<typeof LazyCustomerOrderHistory>) {
@@ -187,8 +188,10 @@ const localizeConfig = (config: Config): Config => ({
   columns: config.columns?.map((column) => ({ ...column, label: translate(column.label) })),
 });
 
+const legacyDatabaseRead = ["view_legacy_database", "manage_legacy_database", "manage_definitions", "manage_customers", "admin"] as const;
+
 const nav = [
-  ["/", "لوحة الإدارة", Gauge, ["admin"]], ["/my-dashboard", "لوحة المستخدم", Users, []], ["/customers", "العملاء", Users, configs.customers.read],
+  ["/", "لوحة الإدارة", Gauge, ["admin"]], ["/my-dashboard", "لوحة المستخدم", Users, []], ["/customers", "العملاء", Users, [...configs.customers.read, ...legacyDatabaseRead]],
   ["/orders", "الطلبات", FileText, [...configs.orders.read, ...configs.production.read]],
   ["/production", "الإنتاج والتشغيل", Factory, ["admin", ...productionPermissions, "view_mixing", "manage_mixing"]],
   ["/planning", "التخطيط والمراقبة", Gauge, ["admin", "view_production", "manage_production"]],
@@ -872,11 +875,25 @@ function OrdersPage({ user }: { user: Row }) {
 function CustomersPage({ user }: { user: Row }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [refreshToken, setRefreshToken] = useState(0);
-  const tab = searchParams.get("tab") === "products" ? "products" : "customers";
-  const selectTab = (next: "customers" | "products") => {
+  const [mappedLegacyProduct, setMappedLegacyProduct] = useState<Row | null>(null);
+  const canViewLegacy = can(user, legacyDatabaseRead);
+  const canWriteProducts = can(user, configs.products.write);
+  const canViewCustomers = can(user, configs.customers.read);
+  const requestedTab = searchParams.get("tab");
+  const tab: "customers" | "products" | "legacy" =
+    requestedTab === "legacy" && canViewLegacy
+      ? "legacy"
+      : requestedTab === "products" && canViewCustomers
+        ? "products"
+        : canViewCustomers
+          ? "customers"
+          : canViewLegacy
+            ? "legacy"
+            : "customers";
+  const selectTab = (next: "customers" | "products" | "legacy") => {
     setSearchParams((previous) => {
       const updated = new URLSearchParams(previous);
-      if (next === "products") updated.set("tab", "products");
+      if (next === "products" || next === "legacy") updated.set("tab", next);
       else updated.delete("tab");
       return updated;
     });
@@ -885,12 +902,38 @@ function CustomersPage({ user }: { user: Row }) {
   return <>
     <PageHero kicker="سجل العملاء" title={translate("العملاء")} description="إدارة العملاء ومنتجاتهم من صفحة واحدة." onRefresh={() => setRefreshToken((token) => token + 1)} />
     <div className="customer-tabs" role="tablist" aria-label={translate("أقسام العملاء")}>
-      <button id="customer-tab-customers" type="button" role="tab" aria-controls="customer-panel-customers" aria-selected={tab === "customers"} className={tab === "customers" ? "active" : ""} onClick={() => selectTab("customers")}><Users size={17} />{" "}{translate("العملاء")}</button>
-      <button id="customer-tab-products" type="button" role="tab" aria-controls="customer-panel-products" aria-selected={tab === "products"} className={tab === "products" ? "active" : ""} onClick={() => selectTab("products")}><Boxes size={17} />{" "}{translate("منتجات العملاء")}</button>
+      {canViewCustomers && <button id="customer-tab-customers" type="button" role="tab" aria-controls="customer-panel-customers" aria-selected={tab === "customers"} className={tab === "customers" ? "active" : ""} onClick={() => selectTab("customers")}><Users size={17} />{" "}{translate("العملاء")}</button>}
+      {canViewCustomers && <button id="customer-tab-products" type="button" role="tab" aria-controls="customer-panel-products" aria-selected={tab === "products"} className={tab === "products" ? "active" : ""} onClick={() => selectTab("products")}><Boxes size={17} />{" "}{translate("منتجات العملاء")}</button>}
+      {canViewLegacy && <button id="customer-tab-legacy" type="button" role="tab" aria-controls="customer-panel-legacy" aria-selected={tab === "legacy"} className={tab === "legacy" ? "active" : ""} onClick={() => selectTab("legacy")}><Database size={17} />{" "}{translate("القاعدة القديمة")}</button>}
     </div>
     <div id={`customer-panel-${tab}`} role="tabpanel" aria-labelledby={`customer-tab-${tab}`}>
-      <EntityPage key={tab} kind={tab} user={user} refreshToken={refreshToken} showHero={false} />
+      {tab === "legacy" ? (
+        <DeferredContent>
+          <LegacyCustomerProductsTab
+            refreshToken={refreshToken}
+            onMapProduct={canWriteProducts ? async (legacyRow) => {
+              const { mapLegacyRowToCustomerProduct } = await import("./components/LegacyCustomerProductsTab");
+              setMappedLegacyProduct(mapLegacyRowToCustomerProduct(legacyRow));
+            } : undefined}
+          />
+        </DeferredContent>
+      ) : (
+        <EntityPage key={tab} kind={tab} user={user} refreshToken={refreshToken} showHero={false} />
+      )}
     </div>
+    {mappedLegacyProduct && (
+      <DeferredContent>
+        <CustomerProductModal
+          row={mappedLegacyProduct}
+          onClose={() => setMappedLegacyProduct(null)}
+          onSaved={() => {
+            setMappedLegacyProduct(null);
+            setRefreshToken((token) => token + 1);
+            if (canViewCustomers) selectTab("products");
+          }}
+        />
+      </DeferredContent>
+    )}
   </>;
 }
 
