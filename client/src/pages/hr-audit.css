@@ -1075,8 +1075,178 @@
   justify-content: center;
 }
 
+.hr-period-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.hr-period-preset-select {
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid #c3d3ca;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #214537;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.hr-period-preset-select:focus-visible {
+  outline: 2px solid #286d59;
+  outline-offset: 1px;
+}
+
+.hr-period-icon-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hr-selection-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #e6f3ec;
+  border: 1px solid #a9cfb9;
+  color: #1c533e;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.hr-selection-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.hr-selection-clear:hover {
+  background: rgba(28, 83, 62, 0.14);
+}
+
+.hr-period-table-wrap {
+  border: 1px solid #d5e0da;
+  border-radius: 10px;
+  background: #ffffff;
+  overflow-x: auto;
+}
+
 .hr-period-table {
-  min-width: 1140px;
+  width: 100%;
+  min-width: 640px;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.hr-period-table th,
+.hr-period-table td {
+  padding: 10px 10px;
+  vertical-align: middle;
+  border-bottom: 1px solid #e6eeea;
+}
+
+.hr-period-table thead th {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #355046;
+  white-space: nowrap;
+  padding-block: 11px;
+  border-bottom: 2px solid #cbd9d2;
+}
+
+.hr-period-table thead th.hr-head-identity { background: #f4f7f5; }
+.hr-period-table thead th.hr-head-punches { background: #ebf4ef; color: #214e3e; }
+.hr-period-table thead th.hr-head-hours { background: #eef4f7; color: #1f485c; }
+.hr-period-table thead th.hr-head-meta { background: #f4f7f5; }
+
+.hr-period-table .hr-group-end {
+  border-inline-end: 2px solid #cbd9d2;
+}
+
+.hr-period-table .hr-col-select {
+  width: 36px;
+  min-width: 36px;
+  padding-inline: 6px;
+  text-align: center;
+}
+
+.hr-period-table .hr-col-num {
+  width: 36px;
+  min-width: 36px;
+  padding-inline: 6px;
+  text-align: center;
+  color: #72857c;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.hr-period-table .hr-col-employee {
+  min-width: 140px;
+  max-width: 210px;
+  text-align: start !important;
+  padding-inline: 10px;
+}
+
+.hr-period-table .hr-employee-cell strong,
+.hr-period-table .hr-employee-cell small {
+  display: block;
+  max-width: 195px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+
+.hr-period-table .hr-employee-cell strong {
+  font-size: 0.83rem;
+  color: #1d352c;
+}
+
+.hr-period-table .hr-employee-cell small {
+  font-size: 0.69rem;
+  color: #677a71;
+  direction: inherit;
+}
+
+.hr-period-table .hr-col-metric,
+.hr-period-table .hr-col-hours,
+.hr-period-table .hr-col-adherence {
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.hr-period-table tbody tr.hr-period-row {
+  cursor: pointer;
+}
+
+.hr-period-table tbody tr.hr-period-row:nth-child(even) td {
+  background: #fbfcfb;
+}
+
+.hr-period-table tbody tr.hr-period-row:hover td {
+  background: #f1f7f4;
+}
+
+.hr-period-table tbody tr.hr-period-row.is-selected td {
+  background: #ebf6f0;
+}
+
+.hr-period-table tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .hr-shift-cell {

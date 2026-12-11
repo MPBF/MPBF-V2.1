@@ -6,9 +6,9 @@ import {
   ChevronLeft,
   Clock3,
   Coffee,
-  Download,
   Edit3,
   FileDown,
+  FileSpreadsheet,
   History,
   LogOut,
   Moon,
@@ -207,6 +207,7 @@ export default function HumanResourcesOperations({
 
   const [dailyData, setDailyData] = useState<DailyAttendanceResponse | null>(null);
   const [summary, setSummary] = useState<PeriodAttendanceSummaryRow[]>([]);
+  const [selectedPeriodIds, setSelectedPeriodIds] = useState<number[]>([]);
   const [violations, setViolations] = useState<Violation[]>([]);
 
   const [correctionRow, setCorrectionRow] = useState<DailyAttendanceRow | null>(null);
@@ -485,9 +486,56 @@ export default function HumanResourcesOperations({
       ],
     })),
   });
+  useEffect(() => {
+    setSelectedPeriodIds((current) => current.filter((id) => summary.some((row) => row.id === id)));
+  }, [summary]);
+
+  const activePeriodPreset = useMemo(() => {
+    if (periodRange.from === `${riyadhMonth()}-01` && periodRange.to === today) return "this_month";
+    const prev = lastMonthBounds();
+    if (periodRange.from === prev.from && periodRange.to === prev.to) return "last_month";
+    if (periodRange.from === shiftDays(today, -6) && periodRange.to === today) return "last_7";
+    return "custom";
+  }, [periodRange.from, periodRange.to, today]);
+
+  const selectedPeriodRows = useMemo(
+    () => (selectedPeriodIds.length > 0 ? summary.filter((row) => selectedPeriodIds.includes(row.id)) : summary),
+    [selectedPeriodIds, summary],
+  );
+
   const periodPrintReport = (rows: PeriodAttendanceSummaryRow[]) => {
     const report = monthlyReport(rows);
-    return { ...report, filters: reportFilters(), headers: [tx("الموظف والقسم", "Employee & section"), tx("الحضور", "Attendance"), tx("الغياب والحالات", "Absence & status"), tx("الساعات والفروقات", "Hours & exceptions")], columnWidths: [26, 19, 24, 31] };
+    return {
+      ...report,
+      filters: reportFilters(),
+      headers: [
+        tx("الموظف", "Employee"),
+        tx("م أيام الحضور", "Attended"),
+        tx("م ساعات الإضافي", "Overtime"),
+        tx("م أيام الغياب", "Absent"),
+        tx("م أيام الاستئذان", "Leave/Excused"),
+        tx("نسبة الالتزام", "Adherence"),
+      ],
+      columnWidths: [32, 13, 15, 13, 14, 13],
+      rows: rows.map((row) => ({
+        nameAr: reportArabicName(row),
+        nameEn: reportEnglishName(row),
+        section: sectionName(row),
+        worked: formatMinutesLong(row.actualMinutes),
+        days: row.attendedDays,
+        absent: row.absentDays,
+        incomplete: row.incompleteDays,
+        overtime: formatMinutesLong(row.overtimeMinutes),
+        cells: [
+          sectionName(row),
+          String(row.attendedDays),
+          row.overtimeMinutes > 0 ? formatHM(row.overtimeMinutes) : "—",
+          String(row.absentDays),
+          String(row.leaveDays + row.excusedDays),
+          row.adherenceRate == null ? "—" : `${row.adherenceRate}%`,
+        ],
+      })),
+    };
   };
 
   const runReport = async (kind: "print" | "preview" | "pdf" | "excel", rows = summary) => {
@@ -883,136 +931,217 @@ export default function HumanResourcesOperations({
           <>
             <div className="hr-ops-head">
               <div>
-                <span>{tx("التجميع والتحليل · متطابق مع السجل اليومي", "PERIOD AGGREGATION · RECONCILED WITH DAILY LOG")}</span>
+                <span>{tx("ملخص الفترة · متطابق مع السجل اليومي", "PERIOD SUMMARY · RECONCILED WITH DAILY LOG")}</span>
                 <h3>{tx("ملخص الحضور للفترة", "Period Attendance Summary")}</h3>
-                <p>
-                  {tx(
-                    "نسبة الالتزام = أيام الحضور المكتملة ÷ (أيام الحضور + الغياب + السجلات الناقصة). انقر على أي موظف لعرض تفاصيله اليومية.",
-                    "Adherence % = Attended days ÷ (Attended + Absent + Incomplete). Click any employee to inspect daily details.",
-                  )}
+                <p className="hr-helper-note">
+                  {tx("انقر على أي صف لعرض التفاصيل اليومية.", "Click any row for daily details.")}
                 </p>
               </div>
-              <div className="hr-export-actions">
-                <button
-                  type="button"
-                  onClick={() => setPeriodRange({ from: `${riyadhMonth()}-01`, to: today })}
+              <div className="hr-period-toolbar">
+                <select
+                  className="hr-period-preset-select"
+                  aria-label={tx("اختيار فترة سريعة", "Quick period range")}
+                  title={tx("اختيار فترة سريعة", "Quick period range")}
+                  value={activePeriodPreset}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (value === "this_month") setPeriodRange({ from: `${riyadhMonth()}-01`, to: today });
+                    else if (value === "last_month") setPeriodRange(lastMonthBounds());
+                    else if (value === "last_7") setPeriodRange({ from: shiftDays(today, -6), to: today });
+                  }}
                 >
-                  {tx("هذا الشهر", "This month")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPeriodRange(lastMonthBounds())}
-                >
-                  {tx("الشهر السابق", "Last month")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPeriodRange({ from: shiftDays(today, -6), to: today })}
-                >
-                  {tx("آخر 7 أيام", "Last 7 days")}
-                </button>
-                <button type="button" disabled={loading || !!busy} onClick={() => void runReport("print")}>
-                  <Printer size={16} /> {tx("طباعة مباشرة", "Print directly")}
-                </button>
-                <button type="button" disabled={loading || !!busy} onClick={() => void runReport("preview")}>
-                  <Eye size={16} /> {tx("معاينة التقرير", "Preview report")}
-                </button>
-                <button type="button" disabled={loading || !!busy} onClick={() => void runReport("excel")}>
-                  <Download size={16} /> Excel
-                </button>
-                <button type="button" disabled={loading || !!busy} onClick={() => void runReport("pdf")}>
-                  <FileDown size={16} /> PDF
-                </button>
+                  <option value="this_month">{tx("هذا الشهر", "This month")}</option>
+                  <option value="last_month">{tx("الشهر السابق", "Last month")}</option>
+                  <option value="last_7">{tx("آخر 7 أيام", "Last 7 days")}</option>
+                  {activePeriodPreset === "custom" && (
+                    <option value="custom">{tx("فترة مخصصة", "Custom range")}</option>
+                  )}
+                </select>
+                {selectedPeriodIds.length > 0 && (
+                  <span className="hr-selection-pill" title={tx("الصفوف المحددة للطباعة والتصدير", "Selected rows for print & export")}>
+                    <span>{tx(`محدد: ${selectedPeriodIds.length}`, `Selected: ${selectedPeriodIds.length}`)}</span>
+                    <button
+                      type="button"
+                      className="hr-selection-clear"
+                      title={tx("إلغاء التحديد", "Clear selection")}
+                      aria-label={tx("إلغاء التحديد", "Clear selection")}
+                      onClick={() => setSelectedPeriodIds([])}
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  </span>
+                )}
+                <div className="hr-period-icon-actions" role="group" aria-label={tx("خيارات الطباعة والتصدير", "Print and export actions")}>
+                  <button
+                    type="button"
+                    className="hr-icon-action hr-icon-only"
+                    disabled={loading || !!busy}
+                    title={tx("طباعة مباشرة", "Print directly")}
+                    aria-label={tx("طباعة مباشرة", "Print directly")}
+                    onClick={() => void runReport("print", selectedPeriodRows)}
+                  >
+                    <Printer size={15} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="hr-icon-action hr-icon-only"
+                    disabled={loading || !!busy}
+                    title={tx("معاينة التقرير", "Preview report")}
+                    aria-label={tx("معاينة التقرير", "Preview report")}
+                    onClick={() => void runReport("preview", selectedPeriodRows)}
+                  >
+                    <Eye size={15} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="hr-icon-action hr-icon-only"
+                    disabled={loading || !!busy}
+                    title={tx("تصدير Excel", "Export Excel")}
+                    aria-label={tx("تصدير Excel", "Export Excel")}
+                    onClick={() => void runReport("excel", selectedPeriodRows)}
+                  >
+                    <FileSpreadsheet size={15} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="hr-icon-action hr-icon-only"
+                    disabled={loading || !!busy}
+                    title={tx("تنزيل PDF", "Download PDF")}
+                    aria-label={tx("تنزيل PDF", "Download PDF")}
+                    onClick={() => void runReport("pdf", selectedPeriodRows)}
+                  >
+                    <FileDown size={15} aria-hidden="true" />
+                  </button>
+                </div>
               </div>
             </div>
 
             <div className="hr-report-sheet">
               <div className="hr-report-caption">
-                <CalendarDays size={19} />
+                <CalendarDays size={18} />
                 <div>
                   <strong>{tx("ملخص الحضور للفترة", "Period Attendance Summary")}</strong>
                   <small dir="ltr">{periodRange.from} → {periodRange.to}</small>
                 </div>
               </div>
-              <div className="hr-table-wrap">
+              <div className="hr-table-wrap hr-period-table-wrap">
                 <table className="hr-data-table hr-period-table">
                   <thead>
                     <tr>
-                      <th>{translate("الموظف")}</th>
-                      <th>{tx("أيام مجدولة", "Scheduled")}</th>
-                      <th>{tx("حضور", "Attended")}</th>
-                      <th>{tx("غياب", "Absent")}</th>
-                      <th>{tx("إجازات", "Leaves")}</th>
-                      <th>{tx("ناقص", "Incomplete")}</th>
-                      <th>{tx("ساعات فعلية", "Actual hrs")}</th>
-                      <th>{tx("ساعات أساسية", "Regular hrs")}</th>
-                      <th>{tx("إضافي", "Overtime")}</th>
-                      <th>{tx("التأخير", "Late")}</th>
-                      <th>{tx("انصراف مبكر", "Early out")}</th>
-                      <th>{tx("نسبة الالتزام", "Adherence")}</th>
-                      <th className="hr-no-export">{tx("التفاصيل", "Details")}</th>
+                      <th className="hr-col-select hr-head-identity hr-no-export">
+                        <input
+                          type="checkbox"
+                          className="hr-audit-select-checkbox"
+                          aria-label={tx("تحديد كل الموظفين", "Select all employees")}
+                          title={tx("تحديد الكل", "Select all")}
+                          checked={summary.length > 0 && selectedPeriodIds.length === summary.length}
+                          onChange={(event) =>
+                            setSelectedPeriodIds(event.target.checked ? summary.map((item) => item.id) : [])
+                          }
+                        />
+                      </th>
+                      <th className="hr-col-num hr-head-identity">{isEn ? "#" : "م"}</th>
+                      <th className="hr-col-employee hr-head-identity hr-group-end">{translate("الموظف")}</th>
+                      <th className="hr-col-metric hr-head-punches" title={tx("مجموع أيام الحضور", "Total attended days")}>{tx("م أيام الحضور", "Attended")}</th>
+                      <th className="hr-col-hours hr-head-hours" title={tx("مجموع ساعات العمل الإضافي", "Total overtime hours")}>{tx("م ساعات الإضافي", "Overtime")}</th>
+                      <th className="hr-col-metric hr-head-punches" title={tx("مجموع أيام الغياب", "Total absent days")}>{tx("م أيام الغياب", "Absent")}</th>
+                      <th className="hr-col-metric hr-head-punches hr-group-end" title={tx("مجموع أيام الاستئذان والإجازات", "Total leave & excused days")}>{tx("م أيام الاستئذان", "Leave/Excused")}</th>
+                      <th
+                        className="hr-col-adherence hr-head-meta"
+                        title={tx(
+                          "نسبة الالتزام = أيام الحضور المكتملة ÷ (أيام الحضور + الغياب + السجلات الناقصة)",
+                          "Adherence % = Attended days ÷ (Attended + Absent + Incomplete)",
+                        )}
+                      >
+                        {tx("نسبة الالتزام", "Adherence")}
+                      </th>
+                      <th className="hr-col-actions hr-head-meta hr-no-export" title={tx("التفاصيل اليومية", "Daily details")} aria-label={tx("تفاصيل", "Details")}>
+                        {tx("تفاصيل", "Details")}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {summary.map((row) => (
-                      <tr key={row.id} className="hr-period-row">
-                        <td className="hr-employee-cell">
-                          <strong>{reportArabicName(row)}</strong>
-                          <small>
-                            {reportEnglishName(row) !== "—" ? `${reportEnglishName(row)} · ` : ""}
-                            {sectionName(row)}
-                          </small>
-                        </td>
-                        <td>{row.scheduledDays}</td>
-                        <td><b>{row.attendedDays}</b></td>
-                        <td><b className={row.absentDays ? "hr-negative" : ""}>{row.absentDays}</b></td>
-                        <td>{row.leaveDays}</td>
-                        <td><b className={row.incompleteDays ? "hr-negative" : ""}>{row.incompleteDays}</b></td>
-                        <td dir="ltr" className="hr-audit-minutes"><b>{formatHM(row.actualMinutes)}</b></td>
-                        <td dir="ltr" className="hr-audit-minutes">{formatHM(row.regularMinutes)}</td>
-                        <td dir="ltr" className="hr-audit-minutes">
-                          <b className={row.overtimeMinutes ? "hr-positive" : ""}>{formatHM(row.overtimeMinutes)}</b>
-                        </td>
-                        <td>
-                          {row.lateCount > 0 ? (
-                            <span className="hr-negative">
-                              {row.lateCount}× ({formatMinutesShort(row.lateMinutes)})
+                    {summary.map((row, index) => {
+                      const isSelected = selectedPeriodIds.includes(row.id);
+                      const leaveAndExcused = row.leaveDays + row.excusedDays;
+                      const leaveTooltip = leaveAndExcused > 0
+                        ? tx(`إجازات: ${row.leaveDays} · استثناءات: ${row.excusedDays}`, `Leaves: ${row.leaveDays} · Excused: ${row.excusedDays}`)
+                        : undefined;
+                      return (
+                        <tr
+                          key={row.id}
+                          className={`hr-period-row${isSelected ? " is-selected" : ""}`}
+                          onClick={() => setDrilldownEmployee(row)}
+                        >
+                          <td className="hr-col-select hr-no-export" onClick={(event) => event.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              className="hr-audit-select-checkbox"
+                              aria-label={tx(`تحديد ${displayEmployeeName(row)}`, `Select ${displayEmployeeName(row)}`)}
+                              checked={isSelected}
+                              onChange={(event) =>
+                                setSelectedPeriodIds((current) =>
+                                  event.target.checked
+                                    ? Array.from(new Set([...current, row.id]))
+                                    : current.filter((id) => id !== row.id),
+                                )
+                              }
+                            />
+                          </td>
+                          <td className="hr-col-num">{(index + 1).toLocaleString(intlLocale())}</td>
+                          <td className="hr-employee-cell hr-col-employee hr-group-end" title={`${displayEmployeeName(row)}${sectionName(row) !== "—" ? ` — ${sectionName(row)}` : ""}`}>
+                            <strong>{displayEmployeeName(row)}</strong>
+                            <small>{sectionName(row)}</small>
+                          </td>
+                          <td className="hr-col-metric">
+                            <b className={row.attendedDays > 0 ? "" : "hr-cell-empty"}>
+                              {row.attendedDays > 0 ? row.attendedDays : "—"}
+                            </b>
+                          </td>
+                          <td className={`hr-col-hours hr-hours-cell${row.overtimeMinutes > 0 ? " is-overtime" : " hr-cell-empty"}`}>
+                            {row.overtimeMinutes > 0 ? (
+                              <span dir="ltr" className="hr-ot-pill">{formatHM(row.overtimeMinutes)}</span>
+                            ) : <span dir="ltr">—</span>}
+                          </td>
+                          <td className="hr-col-metric">
+                            <b className={row.absentDays > 0 ? "hr-negative" : "hr-cell-empty"}>
+                              {row.absentDays > 0 ? row.absentDays : "—"}
+                            </b>
+                          </td>
+                          <td className="hr-col-metric hr-group-end" title={leaveTooltip}>
+                            <b className={leaveAndExcused > 0 ? "" : "hr-cell-empty"}>
+                              {leaveAndExcused > 0 ? leaveAndExcused : "—"}
+                            </b>
+                          </td>
+                          <td className="hr-col-adherence">
+                            <span
+                              className={`hr-adherence-pill ${
+                                row.adherenceRate == null
+                                  ? "is-neutral"
+                                  : row.adherenceRate >= 90
+                                    ? "is-good"
+                                    : row.adherenceRate >= 75
+                                      ? "is-warn"
+                                      : "is-low"
+                              }`}
+                            >
+                              {row.adherenceRate == null ? "—" : `${row.adherenceRate}%`}
                             </span>
-                          ) : "—"}
-                        </td>
-                        <td>
-                          {row.earlyDepartureCount > 0 ? (
-                            <span className="hr-negative">
-                              {row.earlyDepartureCount}× ({formatMinutesShort(row.earlyDepartureMinutes)})
-                            </span>
-                          ) : "—"}
-                        </td>
-                        <td>
-                          <span
-                            className={`hr-adherence-pill ${
-                              row.adherenceRate == null
-                                ? "is-neutral"
-                                : row.adherenceRate >= 90
-                                  ? "is-good"
-                                  : row.adherenceRate >= 75
-                                    ? "is-warn"
-                                    : "is-low"
-                            }`}
-                          >
-                            {row.adherenceRate == null ? "—" : `${row.adherenceRate}%`}
-                          </span>
-                        </td>
-                        <td className="hr-no-export">
-                          <button
-                            type="button"
-                            className="hr-icon-action"
-                            onClick={() => setDrilldownEmployee(row)}
-                          >
-                            {tx("التفاصيل", "Details")} <ChevronLeft size={14} />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="hr-col-actions hr-no-export" onClick={(event) => event.stopPropagation()}>
+                            <button
+                              type="button"
+                              className="hr-icon-action hr-icon-only"
+                              title={tx("عرض التفاصيل اليومية", "View daily details")}
+                              aria-label={tx(`عرض تفاصيل ${displayEmployeeName(row)}`, `View details for ${displayEmployeeName(row)}`)}
+                              onClick={() => setDrilldownEmployee(row)}
+                            >
+                              <ChevronLeft size={15} aria-hidden="true" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
                 {loading && <div className="hr-empty" aria-live="polite">{translate("جارٍ التحميل…")}</div>}
