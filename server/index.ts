@@ -64,6 +64,17 @@ const sessionMiddleware = session({
 
 const PUBLIC_STATELESS_API_PATHS = new Set(["/health", "/public-branding"]);
 
+if (!isProduction) {
+  app.use("/api", (req, res, next) => {
+    const startedAt = Date.now();
+    res.on("finish", () => {
+      const durationMs = Date.now() - startedAt;
+      console.log(`${req.method} /api${req.path} ${res.statusCode} ${durationMs}ms`);
+    });
+    next();
+  });
+}
+
 app.use("/api", (req, res, next) => {
   if ((req.method === "GET" || req.method === "HEAD") && PUBLIC_STATELESS_API_PATHS.has(req.path)) {
     return next();
