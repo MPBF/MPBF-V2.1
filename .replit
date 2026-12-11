@@ -15,7 +15,7 @@ run = ["npm", "run", "start"]
 PORT = "5000"
 
 [workflows]
-runButton = "Start application"
+runButton = "general-modals"
 
 [[workflows.workflow]]
 name = "Start application"

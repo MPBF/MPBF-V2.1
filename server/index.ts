@@ -91,6 +91,22 @@ async function start() {
   const stopWhatsAppArchive = startWhatsAppArchiveWorker(pool as unknown as Database);
   server.once("close", stopNotifications);
   server.once("close", stopWhatsAppArchive);
+
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    stopAttendanceExpiry();
+    stopNotifications();
+    stopWhatsAppArchive();
+    const forceExit = setTimeout(() => process.exit(0), 2000);
+    forceExit.unref();
+    server.close(() => {
+      Promise.allSettled([pool.end(), sessionPool.end()]).finally(() => process.exit(0));
+    });
+  };
+  process.once("SIGTERM", shutdown);
+  process.once("SIGINT", shutdown);
 }
 
 void start().catch((error) => {
