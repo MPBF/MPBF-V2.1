@@ -78,7 +78,8 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
   const [newBackColor, setNewBackColor] = useState("#bd4e41");
   const [userCutChanged, setUserCutChanged] = useState(false);
   const [retryIndex, setRetryIndex] = useState(0);
-  const initialEditCut = useRef(Boolean(row.id));
+  const initialEditCut = useRef(Boolean(row.id || row.__legacy_map));
+  const legacyMapRef = useRef(Boolean(row.__legacy_map));
   const modalRef = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const fileRefs = useRef<Record<Side, HTMLInputElement | null>>({ front: null, back: null });
@@ -189,14 +190,14 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   };
   const changeCategory = (id: string) => {
-    setUserCutChanged(true);
+    if (!legacyMapRef.current) setUserCutChanged(true);
     const selectedCategory = options.categories.find((category) => String(category.id) === id);
     setForm((prev) => ({ ...prev, category_id: id, item_id: "", punching: defaultPunching(selectedCategory ? name(selectedCategory) : "") }));
   };
   const changeFacing = (value: string) => {
     setForm((prev) => ({ ...prev, right_facing: value, left_facing: value }));
   };
-  const changeCylinder = (v: string) => { setUserCutChanged(true); set("printing_cylinder", v); };
+  const changeCylinder = (v: string) => { legacyMapRef.current = false; setUserCutChanged(true); set("printing_cylinder", v); };
   const onFile = (side: Side, event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -367,7 +368,7 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
           <section className="cp-section"><h3 className="cp-section-title"><span>03</span>{translate("الطباعة والقطع")}</h3>
             <div className="cp-grid cp-three">
               <div className="cp-field"><label htmlFor="cp-cylinder">{translate("سلندر الطباعة")}</label><select id="cp-cylinder" value={String(form.printing_cylinder || "")} onChange={(e) => changeCylinder(e.target.value)}><option value="">{translate("بدون سلندر")}</option>{options.cylinders.map((v) => <option key={v} value={v}>{v}</option>)}{form.printing_cylinder && !options.cylinders.includes(String(form.printing_cylinder)) && <option value={String(form.printing_cylinder)}>{translate("القيمة الحالية:")}{" "}{String(form.printing_cylinder)}</option>}</select></div>
-               <ProductValueSelect label="طول القطع (سم)" id="cp-cut-length" value={manualCut ? form.cutting_length_cm : automaticCutLength ?? ""} values={PRODUCT_SELECT_VALUES.cuttingLength} onChange={(v) => { setUserCutChanged(true); set("cutting_length_cm", v); }} zeroMeansUnset disabled={!manualCut} hint={manualCut ? translate("من 0 إلى 300 · 0 = غير محدد") : translate("يُحسب من محيط السلندر")} />
+               <ProductValueSelect label="طول القطع (سم)" id="cp-cut-length" value={manualCut ? form.cutting_length_cm : automaticCutLength ?? ""} values={PRODUCT_SELECT_VALUES.cuttingLength} onChange={(v) => { legacyMapRef.current = false; setUserCutChanged(true); set("cutting_length_cm", v); }} zeroMeansUnset disabled={!manualCut} hint={manualCut ? translate("من 0 إلى 300 · 0 = غير محدد") : translate("يُحسب من محيط السلندر")} />
               <div className="cp-field"><label>{translate("حالة الطباعة")}</label><div className="cp-check"><input type="checkbox" checked={Boolean(computed.is_printed)} disabled readOnly aria-label={translate("منتج مطبوع")} /><span>{computed.is_printed ? translate("منتج مطبوع") : translate("بدون طباعة")}</span></div></div>
             </div>
           </section>
