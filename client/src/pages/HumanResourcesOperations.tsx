@@ -11,7 +11,6 @@ import {
   FileDown,
   History,
   LogOut,
-  MapPin,
   Moon,
   Play,
   Printer,
@@ -35,6 +34,7 @@ import {
   formatMinutesShort,
   formatRiyadhClock,
   formatRiyadhDateTime,
+  formatRiyadhTimeOnly,
   STATUS_META,
   statusLabel,
   statusShortLabel,
@@ -758,24 +758,21 @@ export default function HumanResourcesOperations({
               </div>
             )}
 
-            <div className="hr-table-wrap" role="region" aria-label={tx("سجل الحضور اليومي", "Daily attendance log")} tabIndex={0}>
+            <div className="hr-table-wrap hr-daily-table-wrap" role="region" aria-label={tx("سجل الحضور اليومي", "Daily attendance log")} tabIndex={0}>
               <table className="hr-data-table hr-daily-table">
                 <thead>
                   <tr>
-                    <th>{isEn ? "#" : "م"}</th>
-                    <th className="hr-col-employee">{translate("الموظف")}</th>
-                    <th>{tx("الوردية", "Shift")}</th>
-                    <th>{tx("الحضور", "In")}</th>
-                    <th title={tx("بداية الاستراحة", "Break start")}>{tx("استراحة", "Break")}</th>
-                    <th title={tx("العودة من الاستراحة", "Break return")}>{tx("عودة", "Return")}</th>
-                    <th>{tx("الانصراف", "Out")}</th>
-                    <th>{tx("الموقع", "Site")}</th>
-                    <th>{tx("أساسي", "Reg")}</th>
-                    <th>{tx("إضافي", "OT")}</th>
-                    <th>{tx("تأخير", "Late")}</th>
-                    <th title={tx("انصراف مبكر", "Early departure")}>{tx("مبكر", "Early")}</th>
-                    <th className="hr-col-status">{tx("الحالة", "Status")}</th>
-                    <th className="hr-col-actions" title={tx("الإجراءات", "Actions")} aria-label={tx("الإجراءات", "Actions")}><Edit3 size={13} aria-hidden="true" /></th>
+                    <th className="hr-col-num hr-head-identity">{isEn ? "#" : "م"}</th>
+                    <th className="hr-col-employee hr-head-identity">{translate("الموظف")}</th>
+                    <th className="hr-col-shift hr-head-identity hr-group-end">{tx("الوردية", "Shift")}</th>
+                    <th className="hr-col-time hr-head-punches">{tx("الحضور", "In")}</th>
+                    <th className="hr-col-time hr-head-punches" title={tx("بداية الاستراحة", "Break start")}>{tx("استراحة", "Break")}</th>
+                    <th className="hr-col-time hr-head-punches" title={tx("العودة من الاستراحة", "Break return")}>{tx("عودة", "Return")}</th>
+                    <th className="hr-col-time hr-head-punches hr-group-end">{tx("انصراف", "Out")}</th>
+                    <th className="hr-col-hours hr-head-hours" title={tx("ساعات العمل الأساسية (حتى 8 ساعات)", "Regular hours (up to 8h)")}>{tx("أساسي", "Regular")}</th>
+                    <th className="hr-col-hours hr-head-hours hr-group-end" title={tx("الساعات الإضافية بعد إكمال 8 ساعات أساسي", "Overtime after completing 8h regular")}>{tx("إضافي", "Overtime")}</th>
+                    <th className="hr-col-status hr-head-meta">{tx("الحالة", "Status")}</th>
+                    <th className="hr-col-actions hr-head-meta" title={tx("تصحيح", "Correct")} aria-label={tx("الإجراءات", "Actions")}><Edit3 size={13} aria-hidden="true" /></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -786,14 +783,20 @@ export default function HumanResourcesOperations({
                     const holidayTitle = isEn
                       ? (row.officialHolidayNameEn || row.officialHolidayNameAr)
                       : (row.officialHolidayNameAr || row.officialHolidayNameEn);
+                    const statusTooltipParts = [
+                      holidayTitle ? `${fullStatus} — ${holidayTitle}` : fullStatus,
+                      row.lateMinutes > 0 ? `${tx("تأخير", "Late")}: ${formatMinutesShort(row.lateMinutes)}` : "",
+                      row.earlyDepartureMinutes > 0 ? `${tx("انصراف مبكر", "Early")}: ${formatMinutesShort(row.earlyDepartureMinutes)}` : "",
+                    ].filter(Boolean);
+                    const statusTooltip = statusTooltipParts.join(" · ");
                     return (
                       <tr key={row.key} className={highlightRow ? "hr-audit-overdue" : undefined}>
-                        <td>{(index + 1).toLocaleString(intlLocale())}</td>
+                        <td className="hr-col-num">{(index + 1).toLocaleString(intlLocale())}</td>
                         <td className="hr-employee-cell hr-col-employee" title={`${displayEmployeeName(row)}${row.sectionName ? ` — ${row.sectionName}` : ""}`}>
                           <strong>{displayEmployeeName(row)}</strong>
                           <small>{row.sectionName || "—"}</small>
                         </td>
-                        <td>
+                        <td className="hr-col-shift hr-group-end">
                           <div className="hr-shift-cell">
                             <strong>{displayShiftName(row)}</strong>
                             {row.shiftStartTime && row.shiftEndTime ? (
@@ -801,53 +804,43 @@ export default function HumanResourcesOperations({
                             ) : null}
                           </div>
                         </td>
-                        <td dir="ltr" className="hr-time-cell">{formatRiyadhClock(row.checkInAt, row.date)}</td>
-                        <td dir="ltr" className="hr-time-cell">{formatRiyadhClock(row.breakStartAt, row.date)}</td>
-                        <td dir="ltr" className="hr-time-cell">{formatRiyadhClock(row.breakEndAt, row.date)}</td>
-                        <td dir="ltr" className="hr-time-cell">{formatRiyadhClock(row.checkOutAt, row.date)}</td>
-                        <td>
-                          {row.siteName ? (
-                            <span className="hr-site-tag" title={row.siteDistanceMeters != null ? `${row.siteName} (${row.siteDistanceMeters}m)` : row.siteName}>
-                              <MapPin size={12} aria-hidden="true" />
-                              {row.siteName}
-                              {row.siteDistanceMeters != null ? <small>({row.siteDistanceMeters}m)</small> : null}
-                            </span>
-                          ) : "—"}
+                        <td dir="ltr" className={`hr-col-time hr-time-cell${row.checkInAt ? "" : " hr-cell-empty"}`} title={row.checkInAt ? formatRiyadhClock(row.checkInAt, row.date) : undefined}>
+                          {formatRiyadhTimeOnly(row.checkInAt)}
                         </td>
-                        <td dir="ltr" className="hr-audit-minutes">
+                        <td dir="ltr" className={`hr-col-time hr-time-cell${row.breakStartAt ? "" : " hr-cell-empty"}`} title={row.breakStartAt ? formatRiyadhClock(row.breakStartAt, row.date) : undefined}>
+                          {formatRiyadhTimeOnly(row.breakStartAt)}
+                        </td>
+                        <td dir="ltr" className={`hr-col-time hr-time-cell${row.breakEndAt ? "" : " hr-cell-empty"}`} title={row.breakEndAt ? formatRiyadhClock(row.breakEndAt, row.date) : undefined}>
+                          {formatRiyadhTimeOnly(row.breakEndAt)}
+                        </td>
+                        <td dir="ltr" className={`hr-col-time hr-time-cell hr-group-end${row.checkOutAt ? "" : " hr-cell-empty"}`} title={row.checkOutAt ? formatRiyadhClock(row.checkOutAt, row.date) : undefined}>
+                          {formatRiyadhTimeOnly(row.checkOutAt)}
+                        </td>
+                        <td dir="ltr" className={`hr-col-hours hr-hours-cell${row.actualMinutes > 0 ? " is-regular" : " hr-cell-empty"}`}>
                           {row.actualMinutes > 0 ? formatHM(row.regularMinutes) : "—"}
                         </td>
-                        <td dir="ltr" className="hr-audit-minutes">
-                          {row.overtimeMinutes > 0 ? formatHM(row.overtimeMinutes) : "—"}
+                        <td dir="ltr" className={`hr-col-hours hr-hours-cell hr-group-end${row.overtimeMinutes > 0 ? " is-overtime" : " hr-cell-empty"}`}>
+                          {row.overtimeMinutes > 0 ? (
+                            <span className="hr-ot-pill">{formatHM(row.overtimeMinutes)}</span>
+                          ) : "—"}
                           {row.overtimeMinutes > 0 && row.overtimeSource ? (
                             <small className="hr-ot-source">
                               {overtimeSourceLabel(row.overtimeSource, isEn, holidayTitle)}
                             </small>
                           ) : null}
                         </td>
-                        <td className={row.lateMinutes > 0 ? "hr-negative" : undefined}>
-                          {formatMinutesShort(row.lateMinutes)}
-                        </td>
-                        <td className={row.earlyDepartureMinutes > 0 ? "hr-negative" : undefined}>
-                          {formatMinutesShort(row.earlyDepartureMinutes)}
-                        </td>
                         <td className="hr-col-status">
                           <div className="hr-status-cell hr-status-compact">
                             <span
                               className={`hr-daily-icon-badge tone-${tone}`}
-                              title={holidayTitle ? `${fullStatus} — ${holidayTitle}` : fullStatus}
-                              aria-label={holidayTitle ? `${fullStatus} — ${holidayTitle}` : fullStatus}
+                              title={statusTooltip}
+                              aria-label={statusTooltip}
                             >
                               {renderStatusIcon(row.status, 15)}
                             </span>
                             {row.flags.includes("on_break") && (
                               <span className="hr-status-flag-icon" title={tx("في استراحة الآن", "Currently on break")} aria-label={tx("في استراحة", "On break")}>
                                 <Coffee size={12} aria-hidden="true" />
-                              </span>
-                            )}
-                            {row.status === "late" && row.flags.includes("early_departure") && (
-                              <span className="hr-status-flag-icon is-warn" title={tx("تأخير + انصراف مبكر", "Late + early departure")} aria-label={tx("انصراف مبكر", "Early departure")}>
-                                <LogOut size={12} aria-hidden="true" />
                               </span>
                             )}
                             {row.correctionCount > 0 && (

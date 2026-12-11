@@ -179,6 +179,16 @@ export function formatMinutesShort(minutes: number): string {
   return m ? `${h} س ${m} د` : `${h} س`;
 }
 
+export function formatRiyadhTimeOnly(iso: string | null): string {
+  if (!iso) return "—";
+  return new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Asia/Riyadh",
+  }).format(new Date(iso));
+}
+
 export function formatRiyadhClock(iso: string | null, accountingDate: string): string {
   if (!iso) return "—";
   const date = new Date(iso);
