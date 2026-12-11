@@ -114,8 +114,9 @@ export function PayrollRosterEntry({
 
   return (
     <tr className="mp-entry-row">
+      <td className="mp-col-select" />
       <td className="mp-row-number">{rowNumber}</td>
-      <th scope="row" className="mp-employee-col">
+      <th scope="row" className="mp-employee-col mp-group-end">
         <div className="mp-entry-employee" ref={rootRef}>
           <input
             ref={inputRef}
@@ -208,7 +209,7 @@ export function PayrollRosterEntry({
           disabled={!selected || disabled} onChange={(event) => onChange(row.key, "overtime", event.target.value)} />
         {row.attempted && !valid(row.overtime, 744) && <small id={`${overtimeId}-error`} className="mp-field-error">{tx("أدخل ساعات من 0 إلى 744.", "Enter 0–744 hours.")}</small>}
       </td>
-      <td>
+      <td className="mp-group-end">
         <input id={absenceId} aria-label={`${tx("أيام غياب", "Absence days")} — ${rowNumber}`}
           data-testid={first ? "payroll-add-absence" : `payroll-add-absence-${row.key}`}
           className="mp-inline-input" aria-invalid={row.attempted && !valid(row.absence, 30)}
@@ -218,11 +219,13 @@ export function PayrollRosterEntry({
         {row.attempted && !valid(row.absence, 30) && <small id={`${absenceId}-error`} className="mp-field-error">{tx("أدخل أيامًا من 0 إلى 30.", "Enter 0–30 days.")}</small>}
       </td>
       <td className="mp-numeric"><span className="mp-entry-dash">—</span></td>
-      <td className="mp-numeric mp-net-cell">
-        <span className="mp-entry-dash">—</span>
+      <td className="mp-numeric mp-net-cell mp-group-end"><span className="mp-entry-dash">—</span></td>
+      <td className="mp-col-actions">
         <button type="button" data-testid={first ? "payroll-add-employee-submit" : `payroll-add-employee-submit-${row.key}`}
-          className="mp-btn soft mp-entry-add" disabled={!selected || disabled} onClick={() => onSubmit(row.key)}>
-          {tx("إضافة للمسودة", "Add to draft")}
+          className="mp-btn soft mp-entry-add" disabled={!selected || disabled}
+          title={tx("إضافة الموظف إلى المسودة", "Add employee to draft")}
+          onClick={() => onSubmit(row.key)}>
+          {tx("إضافة", "Add")}
         </button>
       </td>
     </tr>
