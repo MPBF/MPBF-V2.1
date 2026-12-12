@@ -303,7 +303,12 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
           String(saved.customer_id) !== String(fixedCustomerId)) {
           throw new Error(translate("لم يُرجع الخادم بيانات المنتج المحفوظ. تحقق من منتجات العميل قبل المحاولة مجددًا."));
         }
-        onAddedToOrder(saved);
+        onAddedToOrder({
+          ...saved,
+          master_batch_color_hex: saved.master_batch_color_hex ?? selectedBatch?.color_hex ?? null,
+          master_batch_name: saved.master_batch_name ?? selectedBatch?.name ?? null,
+          master_batch_name_ar: saved.master_batch_name_ar ?? selectedBatch?.name_ar ?? null,
+        });
         return;
       }
       onSaved();
