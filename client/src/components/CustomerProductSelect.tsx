@@ -2,7 +2,21 @@ import i18n, { translate } from "../i18n";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { groupProductsByRootCategory, type CatalogRow } from "../lib/product-category-groups";
+import MasterBatchSwatch from "./MasterBatchSwatch";
 import "./CustomerProductSelect.css";
+
+function productMasterBatch(product: CatalogRow | undefined) {
+  if (!product) return null;
+  if (!product.master_batch_id && !product.master_batch_color_hex && !product.master_batch_name && !product.master_batch_name_ar) {
+    return null;
+  }
+  return {
+    id: product.master_batch_id,
+    color_hex: product.master_batch_color_hex,
+    name: product.master_batch_name,
+    name_ar: product.master_batch_name_ar,
+  };
+}
 
 type Props = {
   id: string;
@@ -85,6 +99,7 @@ export default function CustomerProductSelect({ id, products, categories, select
     }
   };
   let index = -1;
+  const selectedSwatch = !open ? productMasterBatch(selected) : null;
 
   return (
     <div className="order-product-picker" onBlur={(event) => {
@@ -93,7 +108,8 @@ export default function CustomerProductSelect({ id, products, categories, select
         setQuery("");
       }
     }}>
-      <div className="order-product-picker-input">
+      <div className={`order-product-picker-input${selectedSwatch ? " has-swatch" : ""}`}>
+        {selectedSwatch && <MasterBatchSwatch color={selectedSwatch} size={16} className="order-product-picker-input-swatch" />}
         <input
           ref={inputRef}
           id={id}
@@ -134,6 +150,7 @@ export default function CustomerProductSelect({ id, products, categories, select
                 const currentIndex = ++index;
                 const isActive = currentIndex === safeIndex;
                 const isSelected = String(product.id) === selectedId;
+                const swatch = productMasterBatch(product);
                 return <button
                   type="button"
                   role="option"
@@ -147,7 +164,11 @@ export default function CustomerProductSelect({ id, products, categories, select
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => choose(product)}
                 >
-                  <span>{labelFor(product)}</span>{isSelected && <Check size={16} aria-hidden="true" />}
+                  <span className="order-product-picker-option-main">
+                    {swatch && <MasterBatchSwatch color={swatch} size={16} className="order-product-picker-swatch" />}
+                    <span>{labelFor(product)}</span>
+                  </span>
+                  {isSelected && <Check size={16} aria-hidden="true" />}
                 </button>;
               })}
             </div>

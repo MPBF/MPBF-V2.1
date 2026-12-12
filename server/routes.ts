@@ -2181,6 +2181,7 @@ router.get("/customers/:id/detail", businessRead, async (req, res, next) => {
       item_name_ar: items.name_ar,
       master_batch_name: master_batch_colors.name,
       master_batch_name_ar: master_batch_colors.name_ar,
+      master_batch_color_hex: master_batch_colors.color_hex,
     }).from(customer_products)
       .leftJoin(customers, eq(customer_products.customer_id, customers.id))
       .leftJoin(categories, eq(customer_products.category_id, categories.id))
