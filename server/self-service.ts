@@ -111,7 +111,7 @@ router.get("/attendance", handle(async (req, res) => {
   const serverNow = new Date();
   const shiftDateStart = month + "-01";
   const nextMonth = monthForOffset(month, 1);
-  const [events, sessionRows, approvedLeaves, profiles, exceptions, historicalAssignments] = await Promise.all([
+  const [events, sessionRows, approvedLeaves, profiles, exceptions, historicalAssignments, shiftDefinitions, userAssignments] = await Promise.all([
     db.select({
       id: attendance_events.id,
       session_id: attendance_events.session_id,
@@ -192,6 +192,20 @@ router.get("/attendance", handle(async (req, res) => {
       .where(and(eq(user_shift_assignments.user_id, userId), sql`${user_shift_assignments.assigned_at} < ${end}`,
         or(isNull(user_shift_assignments.unassigned_at), sql`${user_shift_assignments.unassigned_at} >= ${start}`),
         or(eq(shift_definitions.is_active, true), sql`${user_shift_assignments.unassigned_at} IS NOT NULL`))) : [],
+    db.select({
+      id: shift_definitions.id,
+      nameAr: shift_definitions.name_ar,
+      nameEn: shift_definitions.name_en,
+    }).from(shift_definitions),
+    db.select({
+      shiftId: user_shift_assignments.shift_id,
+      effectiveDate: user_shift_assignments.effective_date,
+      assignedAt: user_shift_assignments.assigned_at,
+      unassignedAt: user_shift_assignments.unassigned_at,
+    })
+      .from(user_shift_assignments)
+      .where(eq(user_shift_assignments.user_id, userId))
+      .orderBy(desc(user_shift_assignments.assigned_at)),
   ]);
   const currentSession = sessionRows.find(session =>
     session.session_status === "open" && !session.check_out_at && session.window_end_at >= serverNow,
@@ -294,11 +308,42 @@ router.get("/attendance", handle(async (req, res) => {
     included: Boolean(profile?.included && !profile?.systemUser),
     exceptions: exceptions.map(exception => exception.day),
   });
+  const shiftNameById = new Map(shiftDefinitions.map((def) => [def.id, { nameAr: def.nameAr, nameEn: def.nameEn }]));
+  const resolveShiftLabel = (shiftId: string | null | undefined) => {
+    if (!shiftId) return null;
+    if (shiftId === "daily-session") return { nameAr: "جلسة يومية", nameEn: "Daily session" };
+    return shiftNameById.get(shiftId) ?? null;
+  };
+  const assignmentShiftForDay = (day: string) => {
+    const matched = userAssignments.find((assignment) => {
+      const startDay = assignment.effectiveDate ?? riyadhCalendarDay(assignment.assignedAt);
+      const endDay = assignment.unassignedAt ? riyadhCalendarDay(assignment.unassignedAt) : null;
+      return startDay <= day && (!endDay || day <= endDay);
+    });
+    return resolveShiftLabel(matched?.shiftId);
+  };
+  const dayShifts: Record<string, { nameAr: string; nameEn: string | null }> = {};
+  for (const row of sessionRows) {
+    const label = resolveShiftLabel(row.shift_id);
+    if (label && !dayShifts[row.shift_date]) dayShifts[row.shift_date] = label;
+  }
+  const allMonthDays = new Set<string>([
+    ...events.map((event) => event.shift_date ?? riyadhCalendarDay(event.occurred_at)),
+    ...(dayHistory.dayStatuses ?? []).map((entry) => entry.day),
+  ]);
+  for (const day of allMonthDays) {
+    if (!dayShifts[day]) {
+      const assigned = assignmentShiftForDay(day);
+      if (assigned) dayShifts[day] = assigned;
+    }
+  }
+
   const currentSessionAccuracy = currentSession
     ? sessionGpsAccuracyPolicy(currentSession, policy)
     : null;
   res.json({
     ...dayHistory,
+    dayShifts,
     events: events.map((event) => ({
       ...event,
       latitude: Number(event.latitude),

@@ -57,7 +57,7 @@ type ActiveShift = {
 type SessionPolicy = { scheduledAttendance?: boolean; sites?: { id?: string; name?: string; latitude?: number; longitude?: number; radiusMeters: number }[]; gpsAccuracyEnforced?: boolean; gpsAccuracyThresholdMeters?: number; maxSessionMinutes: number; basicWindowMinutes: number; basicBreakMinutes: number; geofenceEnabled: boolean; centerLat: number | null; centerLng: number | null; radiusMeters: number | null; configured: boolean };
 type CurrentSession = { id: number; shiftDate?: string; accountingDay?: string; accountingday?: string; incomplete?: boolean; sessionStatus?: "open" | "completed" | "missing_checkout"; startedAt?: string | null; startAt?: string | null; start?: string | null; checkInAt?: string | null; windowEndAt?: string | null; endedAt?: string | null; end?: string | null; gpsAccuracyEnforced?: boolean; gpsAccuracyThresholdMeters?: number };
 type AttendanceBlockReason = { code: string; messageAr: string; messageEn: string };
-type AttendanceData = { events: AttendanceEvent[]; dayStatuses?: AttendanceDayStatus[]; absenceAssessmentBlocked?: boolean; status: "out" | "working" | "break"; month: string; daysPresent: number; currentSession?: CurrentSession | null; unresolvedIncompleteSession?: { id: number; shiftDate: string } | null; activeShift: ActiveShift | null; withinShiftWindow: boolean; allowedActions?: string[]; checkInBlockReason?: AttendanceBlockReason | null; policy?: SessionPolicy; serverNow: string; workedSeconds: number; sessionStartedAt: string | null; actionTimes: Partial<Record<AttendanceAction, string>> };
+type AttendanceData = { events: AttendanceEvent[]; dayStatuses?: AttendanceDayStatus[]; dayShifts?: Record<string, { nameAr: string; nameEn: string | null }>; absenceAssessmentBlocked?: boolean; status: "out" | "working" | "break"; month: string; daysPresent: number; currentSession?: CurrentSession | null; unresolvedIncompleteSession?: { id: number; shiftDate: string } | null; activeShift: ActiveShift | null; withinShiftWindow: boolean; allowedActions?: string[]; checkInBlockReason?: AttendanceBlockReason | null; policy?: SessionPolicy; serverNow: string; workedSeconds: number; sessionStartedAt: string | null; actionTimes: Partial<Record<AttendanceAction, string>> };
 
 class ApiError extends Error {
   status: number;
@@ -123,7 +123,7 @@ const formatDuration = (seconds: number) => {
   const remaining = safe % 60;
   return [hours, minutes, remaining].map((value) => String(value).padStart(2, "0")).join(":");
 };
-const actionTime = (value?: string) => value ? new Intl.DateTimeFormat(intlLocale(), { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "Asia/Riyadh" }).format(new Date(value)) : "—";
+const actionTime = (value?: string) => value ? new Intl.DateTimeFormat(intlLocale(), { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Riyadh" }).format(new Date(value)) : "—";
 const attendanceDayLabel = (value: string) => {
   const [year, month, day] = value.split("-").map(Number);
   return new Intl.DateTimeFormat(intlLocale(), {
@@ -745,8 +745,13 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
         {attendance?.absenceAssessmentBlocked && <div className="self-window-warning self-attendance-assessment-note" role="note"><AlertCircle size={15} />{" "}{translate("تعذر تقييم الغياب لبعض الأيام لأن هناك إجازات معتمدة قديمة بلا تواريخ أو جدول ورديات غير صالح. راجع الموارد البشرية قبل الاعتماد على سجل الغياب.")}</div>}
         {loading && !attendance ? <div className="self-empty">{translate("جارٍ تحميل سجل الحضور…")}</div> : !attendanceDays.length ? <div className="self-empty">{translate("لا توجد أحداث حضور مسجلة لهذا الشهر.")}</div> : (
           <div className="self-attendance-day-list">
-            {attendanceDays.map(({ day, events, status }) => <article className="self-attendance-day" data-day={day} key={day}>
-              <time className="self-attendance-day-date" dateTime={day}>{attendanceDayLabel(day)}</time>
+            {attendanceDays.map(({ day, events, status }) => {
+              const dayShift = attendance?.dayShifts?.[day];
+              const dayShiftName = dayShift ? (i18n.language === "en" ? dayShift.nameEn || "" : dayShift.nameAr || dayShift.nameEn || "") : "";
+              return <article className="self-attendance-day" data-day={day} key={day}>
+              <time className="self-attendance-day-date" dateTime={day}>
+                {attendanceDayLabel(day)}{dayShiftName ? ` (${dayShiftName})` : ""}
+              </time>
               <div className="self-attendance-day-events" role="group" aria-label={`${attendanceDayLabel(day)} · ${translate("أحداث الحضور")}`} tabIndex={0}>
                 {events.length ? events.map((event) => {
                   const Icon = attendanceIcons[event.action];
@@ -757,7 +762,8 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
                   </div>;
                 }) : status && <span className={`self-attendance-day-status status-${status}`}>{translate(status === "absent" ? "غائب" : "إجازة")}</span>}
               </div>
-            </article>)}
+            </article>;
+            })}
           </div>
         )}
       </section>
