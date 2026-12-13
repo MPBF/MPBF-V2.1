@@ -1033,6 +1033,15 @@ const english: Record<string, string> = {
   "عدد السجلات": "Record count",
   "تحديث...": "Refreshing...",
   "إجراءات": "Actions",
+  "جميع الأنواع": "All types",
+  "جميع الحالات": "All statuses",
+  "تصفية حسب النوع": "Filter by type",
+  "تصفية حسب الحالة": "Filter by status",
+  "بحث بالموظف أو العنوان…": "Search by employee or title…",
+  "ضعف دقة GPS": "Low GPS accuracy",
+  "انصراف مفقود": "Missing checkout",
+  "لا توجد طلبات مطابقة للتصفية الحالية.": "No requests match the current filter.",
+  "إعادة تعيين التصفية": "Reset filters",
 };
 
 export default english;
