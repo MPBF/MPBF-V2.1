@@ -5,7 +5,7 @@ import PageHero from "../components/PageHero";
 import i18n, { intlLocale, translate, translateError } from "../i18n";
 import { NetworkRequestError, resilientFetch } from "../lib/resilient-fetch";
 import { formatNumber } from "../lib/format-number";
-import { attendanceCalendarDate, groupAttendanceEventsByDay, type AttendanceDayStatus } from "../lib/self-attendance-days";
+import { groupAttendanceEventsByDay, type AttendanceDayStatus } from "../lib/self-attendance-days";
 import {
   buildGpsAccuracyCorrectionRequest,
   effectiveSessionGpsPolicy,
@@ -750,12 +750,10 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
               <div className="self-attendance-day-events" role="group" aria-label={`${attendanceDayLabel(day)} · ${translate("أحداث الحضور")}`} tabIndex={0}>
                 {events.length ? events.map((event) => {
                   const Icon = attendanceIcons[event.action];
-                  const actualDay = attendanceCalendarDate(event.occurred_at);
                   const timestampLabel = dateTime(event.occurred_at);
                   return <div className={`self-attendance-day-event action-${event.action}`} key={event.id}>
                     <span className="self-attendance-event-action"><Icon size={14} aria-hidden="true" />{translate(actionNames[event.action])}</span>
                     <time dateTime={event.occurred_at} aria-label={timestampLabel} title={timestampLabel}>{actionTime(event.occurred_at)}</time>
-                    {actualDay !== day && <span className="self-attendance-event-actual-date">{attendanceDayLabel(actualDay)}</span>}
                   </div>;
                 }) : status && <span className={`self-attendance-day-status status-${status}`}>{translate(status === "absent" ? "غائب" : "إجازة")}</span>}
               </div>
