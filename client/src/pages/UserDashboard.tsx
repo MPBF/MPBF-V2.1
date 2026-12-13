@@ -780,7 +780,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
                     <span className="self-attendance-event-action"><Icon size={14} aria-hidden="true" />{translate(actionNames[event.action])}</span>
                     <time dateTime={event.occurred_at} aria-label={timestampLabel} title={timestampLabel}>{actionTime(event.occurred_at)}</time>
                   </div>;
-                }) : status ? <span className={`self-attendance-day-status status-${status}`}>{translate(status === "absent" ? "غائب" : "إجازة")}</span> : <span className="self-muted">—</span>}
+                }) : status ? <span className={`self-attendance-day-status status-${status}`}>{translate(status === "absent" ? "غائب" : "إجازة")}</span> : <span className="self-muted">{dayShiftName ? localized("لم يُسجّل بعد", "Not recorded yet") : localized("بدون وردية", "No shift")}</span>}
               </div>
             </article>;
             })}
