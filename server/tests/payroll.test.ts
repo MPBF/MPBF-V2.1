@@ -405,7 +405,13 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     return { status: response.status, data: await response.json(), cache: response.headers.get("Cache-Control") };
   };
   beforeAll(async () => {
-    await pool.query(`CREATE TABLE users (id integer PRIMARY KEY, username text, display_name text, display_name_ar text,
+    await pool.query(`DROP TABLE IF EXISTS internal_notifications, internal_notification_batches,
+      payroll_reviews, payroll_previews, payroll_months, employee_salaries,
+      attendance_events, attendance_sessions, user_shift_assignments, shift_definitions,
+      administrative_requests, attendance_day_exceptions, system_settings, sections, users, roles CASCADE;
+      CREATE TABLE roles (id integer PRIMARY KEY, name text, name_ar text, permissions jsonb DEFAULT '[]'::jsonb);
+      INSERT INTO roles (id, name, name_ar, permissions) VALUES (1, 'Employee', 'موظف', '["view_notifications"]'::jsonb);
+      CREATE TABLE users (id integer PRIMARY KEY, username text, display_name text, display_name_ar text, role_id integer DEFAULT 1 REFERENCES roles(id),
       status text DEFAULT 'active', include_in_attendance boolean DEFAULT true, is_system_user boolean DEFAULT false, service_start_date date, created_at timestamp DEFAULT now());
       INSERT INTO users (id,username,service_start_date) VALUES (1,'synthetic1','2026-01-01'),(2,'synthetic2','2026-01-01');
       CREATE TABLE shift_definitions (id text PRIMARY KEY,start_time text,end_time text,late_checkout_minutes integer);
@@ -417,6 +423,7 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       CREATE TABLE attendance_day_exceptions(user_id integer,accounting_date date);
       CREATE TABLE system_settings(setting_key text PRIMARY KEY,setting_value text);
       INSERT INTO system_settings VALUES ('attendance_session_effective_date','2026-01-01');
+      ${readFileSync("migrations/0025_internal_notifications.sql", "utf8")}
       ${readFileSync("migrations/0029_monthly_payroll.sql", "utf8")}
       ${readFileSync("migrations/0030_payroll_approval.sql", "utf8")}
       ${readFileSync("migrations/0031_employee_salaries.sql", "utf8")}`);

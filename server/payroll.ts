@@ -13,6 +13,7 @@ import { createPayrollTemplate, createSavedPayrollWorkbook, parsePayrollWorkbook
 import { arabicPayrollError } from "./payroll-errors";
 import { attendanceWorkbookBranding } from "./attendance-workbook-store";
 import { payrollConfigIssues, readPayrollRules, validPayrollRules } from "./payroll-rules";
+import { notifyEmployeesOfApprovedPayroll } from "./payroll-notifications";
 
 const router = Router();
 const permission = (...required: string[]) => (req: Request, res: Response, next: NextFunction) => {
@@ -283,6 +284,12 @@ router.post("/:month/approve", permission("approve_payroll", "admin"), route(asy
       updated_by: req.user!.id, updated_at: new Date() }).where(eq(payroll_months.month, month));
     await tx.insert(payroll_reviews).values({
       month, revision: nextRevision, action: "approve", actor_id: req.user!.id, entries: current!.entries, totals: payrollTotals(current!.entries, month),
+    });
+    await notifyEmployeesOfApprovedPayroll(tx, {
+      actorId: req.user!.id,
+      month,
+      revision: nextRevision,
+      employeeIds: entries.map(entry => entry.userId),
     });
   });
   res.json(await readMonth(month, req));
