@@ -1,49 +1,49 @@
 @import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap");
 @font-face {
   font-family: "IBM Plex Sans Arabic";
-  src: url("/fonts/IBMPlexSansArabic-Thin.ttf") format("truetype");
+  src: url("/fonts/IBMPlexSansArabic-Thin.woff2") format("woff2");
   font-weight: 100;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "IBM Plex Sans Arabic";
-  src: url("/fonts/IBMPlexSansArabic-ExtraLight.ttf") format("truetype");
+  src: url("/fonts/IBMPlexSansArabic-ExtraLight.woff2") format("woff2");
   font-weight: 200;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "IBM Plex Sans Arabic";
-  src: url("/fonts/IBMPlexSansArabic-Light.ttf") format("truetype");
+  src: url("/fonts/IBMPlexSansArabic-Light.woff2") format("woff2");
   font-weight: 300;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "IBM Plex Sans Arabic";
-  src: url("/fonts/IBMPlexSansArabic-Regular.ttf") format("truetype");
+  src: url("/fonts/IBMPlexSansArabic-Regular.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "IBM Plex Sans Arabic";
-  src: url("/fonts/IBMPlexSansArabic-Medium.ttf") format("truetype");
+  src: url("/fonts/IBMPlexSansArabic-Medium.woff2") format("woff2");
   font-weight: 500;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "IBM Plex Sans Arabic";
-  src: url("/fonts/IBMPlexSansArabic-SemiBold.ttf") format("truetype");
+  src: url("/fonts/IBMPlexSansArabic-SemiBold.woff2") format("woff2");
   font-weight: 600;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "IBM Plex Sans Arabic";
-  src: url("/fonts/IBMPlexSansArabic-Bold.ttf") format("truetype");
+  src: url("/fonts/IBMPlexSansArabic-Bold.woff2") format("woff2");
   font-weight: 700 900;
   font-style: normal;
   font-display: swap;
