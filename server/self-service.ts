@@ -19,9 +19,9 @@ import { readScheduledShift, readWeeklyRestDay, shiftAllowsAction } from "./sche
 import { dailyBreakScope } from "./hr-single-break";
 import { effectiveFactorySites, readAttendanceEffectiveDate, readAttendancePolicy, enforceAttendanceLocation, resolveShiftAllowedSites, sessionGpsAccuracyPolicy } from "./attendance-policy";
 import { readApprovedOfficialHolidays } from "./official-holidays";
-import { findOfficialHolidayForDay } from "../shared/official-holidays";
+import { findOfficialHolidayForDay, isOfficialHolidayDay } from "../shared/official-holidays";
 import { expireAttendanceForUser, reconcileAttendanceSessions } from "./attendance-session-expiry";
-import { attendanceDay, attendanceDeadline } from "../shared/attendance-calculation";
+import { attendanceDay, attendanceDeadline, isAttendanceRestDay } from "../shared/attendance-calculation";
 import type { CorrectionAction } from "../shared/attendance-correction-time";
 import {
   applyCorrectionRequestInTransaction,
@@ -293,11 +293,12 @@ router.get("/attendance", handle(async (req, res) => {
       messageEn: "No attendance action is available right now.",
     };
   })();
+  const weeklyRestDay = await readWeeklyRestDay(db);
   const dayHistory = monthlyAttendanceStatuses({
     month, now: serverNow,
     assignments: historicalAssignments,
     effectiveDate,
-    weeklyRestDay: policy.scheduledAttendance ? await readWeeklyRestDay(db) : undefined,
+    weeklyRestDay: policy.scheduledAttendance ? weeklyRestDay : undefined,
     officialHolidays: approvedHolidays.holidays,
     recordedDays: [
       ...events.map((event) => event.shift_date ?? riyadhCalendarDay(event.occurred_at)),
@@ -308,6 +309,29 @@ router.get("/attendance", handle(async (req, res) => {
     included: Boolean(profile?.included && !profile?.systemUser),
     exceptions: exceptions.map(exception => exception.day),
   });
+  const todayDay = riyadhCalendarDay(serverNow);
+  const offDays: string[] = [];
+  const allMonthDays = new Set<string>([
+    ...events.map((event) => event.shift_date ?? riyadhCalendarDay(event.occurred_at)),
+    ...(dayHistory.dayStatuses ?? []).map((entry) => entry.day),
+  ]);
+  for (let dayNum = 1; dayNum <= 31; dayNum++) {
+    const day = `${month}-${String(dayNum).padStart(2, "0")}`;
+    const parsed = new Date(`${day}T00:00:00Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== day) break;
+    if (day > todayDay) break;
+    allMonthDays.add(day);
+    const isApprovedLeave = approvedLeaves.some(
+      (leave) => leave.start && leave.end && leave.start <= day && day <= leave.end,
+    );
+    if (
+      isApprovedLeave
+      || isAttendanceRestDay(day, weeklyRestDay)
+      || isOfficialHolidayDay(day, approvedHolidays.holidays)
+    ) {
+      offDays.push(day);
+    }
+  }
   const shiftNameById = new Map(shiftDefinitions.map((def) => [def.id, { nameAr: def.nameAr, nameEn: def.nameEn }]));
   const resolveShiftLabel = (shiftId: string | null | undefined) => {
     if (!shiftId) return null;
@@ -327,10 +351,6 @@ router.get("/attendance", handle(async (req, res) => {
     const label = resolveShiftLabel(row.shift_id);
     if (label && !dayShifts[row.shift_date]) dayShifts[row.shift_date] = label;
   }
-  const allMonthDays = new Set<string>([
-    ...events.map((event) => event.shift_date ?? riyadhCalendarDay(event.occurred_at)),
-    ...(dayHistory.dayStatuses ?? []).map((entry) => entry.day),
-  ]);
   for (const day of allMonthDays) {
     if (!dayShifts[day]) {
       const assigned = assignmentShiftForDay(day);
@@ -343,6 +363,7 @@ router.get("/attendance", handle(async (req, res) => {
     : null;
   res.json({
     ...dayHistory,
+    offDays,
     dayShifts,
     events: events.map((event) => ({
       ...event,
