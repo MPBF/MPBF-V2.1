@@ -60,6 +60,62 @@ module.exports = function createInterfaceFixture({ customer, product, order, emp
       if (path === "/api/dashboard") return ok({ customers: 1, orders: 1, production_orders: 1, machines: 3, users: 1 });
       if (path === "/api/hr/data") return ok({ shifts: [shift], users: [employee], history: [] });
       if (path === "/api/hr/attendance-calendar") return ok({ leaves: [] });
+      if (path === "/api/hr/salaries") {
+        return ok({
+          employees: [{
+            id: employee.id,
+            nameAr: employee.display_name_ar || "مشغل تجريبي",
+            nameEn: employee.display_name || "Fixture Operator",
+            username: employee.username,
+            active: true,
+            profile: { userId: employee.id, salary: "4500.00", food: "400.00", other: "250.00", revision: 1, updatedAt: now },
+          }],
+        });
+      }
+      if (/^\/api\/hr\/payroll\/\d{4}-\d{2}$/.test(path)) {
+        const month = path.split("/").pop();
+        return ok({
+          month,
+          revision: 1,
+          status: "draft",
+          canApprove: true,
+          canReopen: false,
+          ruleDefaults: { monthlyDays: 30, dailyBasicHours: 8, overtimeMultiplier: 1.5, configured: true },
+          configIssues: [],
+          reviews: [],
+          employees: [{
+            id: employee.id,
+            nameAr: employee.display_name_ar || "مشغل تجريبي",
+            nameEn: employee.display_name || "Fixture Operator",
+            username: employee.username,
+          }],
+          salaryDefaults: {},
+          salaryMismatches: [],
+          entries: [{
+            userId: employee.id,
+            salary: "4500.00",
+            food: "400.00",
+            other: "250.00",
+            calculationVersion: 3,
+            monthlySummary: { overtimeHours: 2, absenceDays: 0 },
+            overtimeRatePercent: 150,
+            ruleSnapshot: { monthlyDays: 30, dailyBasicHours: 8, overtimeMultiplier: 1.5 },
+            adjustments: [],
+            days: [],
+          }],
+          totals: {
+            [String(employee.id)]: {
+              overtimeMinutes: 120,
+              deductionMinutes: 0,
+              overtime: "45.00",
+              deduction: "0.00",
+              net: "5195.00",
+              pending: 0,
+              ready: true,
+            },
+          },
+        });
+      }
       if (path.startsWith("/api/self/") && path !== "/api/self/attendance") {
         if (path === "/api/self/admin/requests" || path === "/api/self/admin/violations") return ok([]);
         return ok([]);
