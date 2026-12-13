@@ -500,7 +500,7 @@ export default function RawMixingPage({ user }: RawMixingPageProps) {
       <div className="prod-heading-copy"><div className="prod-eyebrow">MPBF / {tx("machinesTitle", en)}</div><h2>{tx("title", en)}</h2><p>{tx("intro", en)}</p></div>
       <div className="prod-heading-controls">
         <button className="prod-btn quiet prod-header-refresh" type="button" onClick={() => void load()} disabled={loading} aria-label={tx("refresh", en)} title={tx("refresh", en)}><RefreshCw /><span className="prod-header-refresh-label">{tx("refresh", en)}</span></button>
-        <div className="prod-mark" aria-hidden="true"><i /><span>RAW<br />TRACE / 02</span></div>
+        <div className="prod-mark" lang="en" aria-hidden="true"><i /><span>RAW<br />TRACE / 02</span></div>
       </div>
     </header>
     <Nav user={user} en={en} />

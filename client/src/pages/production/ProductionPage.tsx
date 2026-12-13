@@ -117,7 +117,7 @@ function Header({ view, language, refreshing, onRefresh, machineSlotRef, childre
   const isOperatorView = view === "film" || view === "printing" || view === "cutting";
   const heading = moduleContext === "warehouse" ? (language === "en" ? "Warehouse" : "المستودع") : moduleContext === "planning" ? text("planning", language) : text(view, language);
   return <header className={`prod-heading${isOperatorView ? " operator-header" : ""}`}>
-    <div className="prod-heading-copy"><div className="prod-eyebrow">MPBF / FLOOR CONTROL</div><h2>{heading}</h2><p>{moduleContext === "warehouse" ? (language === "en" ? "Receiving, finished products and movement history." : "الاستلام والمنتجات التامة وحركاتها.") : view === "management" ? text("intro", language) : text("title", language)}</p></div>
+    <div className="prod-heading-copy"><div className="prod-eyebrow" lang="en">MPBF / FLOOR CONTROL</div><h2>{heading}</h2><p>{moduleContext === "warehouse" ? (language === "en" ? "Receiving, finished products and movement history." : "الاستلام والمنتجات التامة وحركاتها.") : view === "management" ? text("intro", language) : text("title", language)}</p></div>
     <div className="prod-heading-controls">
       <button className="prod-btn quiet prod-header-refresh" data-production-header-refresh
         aria-label={text("reload", language)} title={text("reload", language)}
@@ -125,7 +125,7 @@ function Header({ view, language, refreshing, onRefresh, machineSlotRef, childre
       {children}
       <div className="prod-header-machine-slot" data-production-machine-slot ref={machineSlotRef} />
     </div>
-    <div className="prod-mark"><i aria-hidden="true" /><span>ROLL<br />TRACE / 01</span></div>
+    <div className="prod-mark" lang="en"><i aria-hidden="true" /><span>ROLL<br />TRACE / 01</span></div>
   </header>;
 }
 function Card({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {

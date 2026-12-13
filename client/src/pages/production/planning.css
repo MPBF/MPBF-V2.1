@@ -36,7 +36,13 @@
 .planning-page .planning-heading { min-width: 0; }
 .planning-page .planning-kicker {
   color: var(--planning-accent);
-  font: 700 10px "IBM Plex Mono", monospace;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: normal;
+}
+.planning-page .planning-kicker:lang(en) {
+  font-family: "IBM Plex Mono", monospace;
   letter-spacing: 1.4px;
 }
 .planning-page .planning-header h1 {
@@ -87,7 +93,13 @@
   align-items: center;
   gap: 9px;
   color: var(--planning-muted);
-  font: 600 9px "IBM Plex Mono", monospace;
+  font-family: var(--font-ui);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+.planning-page .planning-mark:lang(en) {
+  font-family: "IBM Plex Mono", monospace;
   letter-spacing: .9px;
 }
 .planning-page .planning-mark i {

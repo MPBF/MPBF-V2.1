@@ -230,8 +230,8 @@ export default function RawInventoryPage({ user }: RawInventoryPageProps) {
 
   return <main className="raw-ops production">
     <header className="raw-ops-header">
-      <div className="raw-ops-heading"><div className="raw-ops-kicker">MPBF / MATERIAL CONTROL</div><h1>{tx("title", en)}</h1><p>{tx("intro", en)}</p></div>
-      <div className="raw-ops-actions"><button type="button" className="raw-btn quiet" onClick={() => void load()} disabled={loading}><RefreshCw />{tx("refresh", en)}</button><div className="raw-ops-mark" aria-hidden="true"><i /><span>STOCK<br />TRACE / 03</span></div></div>
+      <div className="raw-ops-heading"><div className="raw-ops-kicker" lang="en">MPBF / MATERIAL CONTROL</div><h1>{tx("title", en)}</h1><p>{tx("intro", en)}</p></div>
+      <div className="raw-ops-actions"><button type="button" className="raw-btn quiet" onClick={() => void load()} disabled={loading}><RefreshCw />{tx("refresh", en)}</button><div className="raw-ops-mark" lang="en" aria-hidden="true"><i /><span>STOCK<br />TRACE / 03</span></div></div>
     </header>
     <ModuleNav user={user} en={en} />
     {!allowed ? <div className="raw-ops-banner error" role="alert">{tx("permission", en)}</div> : <>

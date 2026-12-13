@@ -36,8 +36,10 @@
 .production .prod-header-machine-slot .prod-field select { width:auto; min-width:120px; max-width:min(30vw,230px); min-height:44px; }
 .prod-heading h2 { font-size: clamp(25px, 3vw, 34px); line-height:1.12; letter-spacing:-1px; margin:5px 0 5px; }
 .prod-heading p { color:var(--prod-muted); margin:0; font-size:13px; }
-.prod-eyebrow { color:var(--prod-deep); font:700 10px "IBM Plex Mono", monospace; letter-spacing:1.6px; text-transform:uppercase; }
-.prod-mark { display:flex; align-items:center; gap:10px; color:var(--prod-muted); font:600 10px "IBM Plex Mono",monospace; letter-spacing:1px; }
+.prod-eyebrow { color:var(--prod-deep); font-family:var(--font-ui); font-size:10px; font-weight:700; letter-spacing:normal; }
+.prod-eyebrow:lang(en) { font-family:"IBM Plex Mono", monospace; letter-spacing:1.6px; text-transform:uppercase; }
+.prod-mark { display:flex; align-items:center; gap:10px; color:var(--prod-muted); font-family:var(--font-ui); font-size:10px; font-weight:600; letter-spacing:normal; }
+.prod-mark:lang(en) { font-family:"IBM Plex Mono",monospace; letter-spacing:1px; }
 .prod-mark i { width:37px; height:37px; display:block; border:1px solid var(--theme-production-prod-mark-i-border); background:linear-gradient(135deg,var(--theme-production-prod-mark-i-surface) 50%,var(--theme-production-prod-mark-i-surface-2) 50%); transform:rotate(45deg); }
 .prod-actions,.prod-inline { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 .prod-btn {
@@ -248,7 +250,8 @@
 .film-group-customer strong { color:var(--prod-deep); font-size:13px; }
 .film-group-customer > span { font-size:13px; font-weight:700; overflow-wrap:anywhere; }
 .film-group-count { flex:none; color:var(--prod-deep); font:700 12px "IBM Plex Mono",monospace; white-space:nowrap; }
-.film-group-count span { font-size:10px; font-weight:600; font-family:inherit; }
+.film-group-count span { font-size:10px; font-weight:600; font-family:var(--font-ui); }
+.film-group-count span:lang(en) { font-family:"IBM Plex Mono",monospace; }
 .film-group-content { display:grid; gap:8px; padding:9px; border-top:1px solid var(--theme-production-film-order-group-border); }
 .film-production-order {
   display:grid; grid-template-columns:minmax(0,1fr) auto; gap:11px 16px; min-width:0;

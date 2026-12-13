@@ -426,7 +426,7 @@ export default function ProductionMonitoringPage({ user }: ProductionMonitoringP
 
       {section === "log" && <section className="pm-section">
         <div className="raw-ops-card pm-filter-card">
-          <div className="raw-ops-card-head"><h2>{tr("log", en)}</h2><span className="pm-eyebrow">ROLL REGISTRATION / LIVE ARCHIVE</span></div>
+          <div className="raw-ops-card-head"><h2>{tr("log", en)}</h2><span className="pm-eyebrow" lang="en">ROLL REGISTRATION / LIVE ARCHIVE</span></div>
           <div className="raw-ops-card-body pm-filters">
             <div className="raw-ops-field"><label htmlFor="pm-stage">{tr("stage", en)}</label><select id="pm-stage" value={stage} onChange={event => setStage(event.target.value)}><option value="">{tr("allStages", en)}</option>{stages.map(item => <option key={item} value={item}>{tr(item, en)}</option>)}</select></div>
             <div className="raw-ops-field"><label htmlFor="pm-log-machine">{tr("machine", en)}</label><select id="pm-log-machine" value={logMachine} onChange={event => setLogMachine(event.target.value)}><option value="">{tr("allMachines", en)}</option>{logMachineOptions.map(machine => <option key={machine.machine_id} value={machine.machine_id}>{machineLabel(machine)}</option>)}</select></div>
@@ -482,7 +482,7 @@ export default function ProductionMonitoringPage({ user }: ProductionMonitoringP
 
       {section === "mixes" && <section className="pm-section">
         <section className="raw-ops-card pm-summary">
-          <div className="raw-ops-card-head"><div><h2>{tr("lifetime", en)}</h2><span className="pm-activation">{tr("activation", en)}: {summary ? stamp(summary.activated_at, en) : "—"}</span></div><span className="pm-eyebrow">LIFETIME / MACHINE-WIDE</span></div>
+          <div className="raw-ops-card-head"><div><h2>{tr("lifetime", en)}</h2><span className="pm-activation">{tr("activation", en)}: {summary ? stamp(summary.activated_at, en) : "—"}</span></div><span className="pm-eyebrow" lang="en">LIFETIME / MACHINE-WIDE</span></div>
           <div className="raw-ops-card-body">
             <p className="pm-explainer">{tr("activationExplain", en)}</p>
             {summaryError && <div className="raw-ops-banner error" role="alert"><span>{summaryError || tr("summaryError", en)}</span><button className="raw-btn quiet" type="button" onClick={() => void loadSummary()}>{tr("retry", en)}</button></div>}
@@ -501,7 +501,7 @@ export default function ProductionMonitoringPage({ user }: ProductionMonitoringP
           </div>
         </section>
         <div className="raw-ops-card pm-history">
-          <div className="raw-ops-card-head"><h2>{tr("history", en)}</h2><span className="pm-eyebrow">ARCHIVE / MIX RECORDS</span></div>
+          <div className="raw-ops-card-head"><h2>{tr("history", en)}</h2><span className="pm-eyebrow" lang="en">ARCHIVE / MIX RECORDS</span></div>
           <div className="raw-ops-card-body pm-filters pm-mix-filter">
             <div className="raw-ops-field"><label htmlFor="pm-mix-machine">{tr("machine", en)}</label><select id="pm-mix-machine" value={mixMachine} onChange={event => setMixMachine(event.target.value)}><option value="">{tr("allMachines", en)}</option>{mixMachineOptions.map(machine => <option key={machine.machine_id} value={machine.machine_id}>{machineLabel(machine)}</option>)}</select></div>
             <p className="raw-ops-helper">{tr("screwNote", en)}</p>

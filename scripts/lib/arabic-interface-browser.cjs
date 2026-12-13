@@ -57,6 +57,20 @@ module.exports = async function auditInterface({ open, wait, evaluate, send, che
         }
         if(!tabsNoOverlap)break;
       }
+      const subheadingIssues=[];
+      for(const el of root.querySelectorAll('.prod-eyebrow,.prod-mark,.pm-eyebrow,.admin-mark,.eyebrow,.raw-ops-kicker,.raw-ops-mark,.planning-kicker,.planning-mark,.mix-revisions-overline,.film-group-count span')){
+        const r=el.getBoundingClientRect();
+        const txt=(el.textContent||'').trim();
+        if(r.width===0||r.height===0||!txt)continue;
+        const cs=getComputedStyle(el);
+        const hasArabic=/[\u0600-\u06FF]/.test(txt);
+        if(hasArabic){
+          const spacingOk=cs.letterSpacing==='normal'||cs.letterSpacing==='0px';
+          if(!cs.fontFamily.includes('IBM Plex Sans Arabic')||!spacingOk){
+            subheadingIssues.push({cls:el.className,text:txt.slice(0,60),fontFamily:cs.fontFamily,letterSpacing:cs.letterSpacing});
+          }
+        }
+      }
       return {width:viewport,requestedWidth:requested,direction:document.documentElement.dir,
         font:getComputedStyle(document.body).fontFamily,
         fontLoaded:missingWeights.length===0&&loadedFaces.length>0,
@@ -65,6 +79,8 @@ module.exports = async function auditInterface({ open, wait, evaluate, send, che
         fits:rect.left>=-1&&rect.right<=viewport+1,
         pageFits:document.documentElement.scrollWidth<=viewport+1&&viewportFits,
         tabsNoOverlap,
+        subheadingsArabicOk:subheadingIssues.length===0,
+        subheadingIssues,
         heightFits:!${dialog}||(rect.top>=-1&&rect.bottom<=innerHeight+1),
         unlabeled,bounds:{left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom},
         alerts:[...document.querySelectorAll('[role=alert],.prod-error,.hr-alert.error,.self-alert-error')].map(e=>e.textContent.slice(0,180)),
@@ -72,7 +88,7 @@ module.exports = async function auditInterface({ open, wait, evaluate, send, che
     })()`);
     const row = { name, language: await evaluate("document.documentElement.lang"), ...result };
     coverage.push(row);
-    for (const key of ["fits", "pageFits", "tabsNoOverlap", "heightFits", "fontLoaded"]) if (!result[key]) findings.push({ name, width: result.width, key, result });
+    for (const key of ["fits", "pageFits", "tabsNoOverlap", "subheadingsArabicOk", "heightFits", "fontLoaded"]) if (!result[key]) findings.push({ name, width: result.width, key, result });
     if (result.unlabeled.length) findings.push({ name, width: result.width, key: "accessibleNames", result });
     if (screenshot) {
       const image = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
@@ -113,14 +129,19 @@ module.exports = async function auditInterface({ open, wait, evaluate, send, che
       setActor({ language });
       const screenshotRoutes = new Set([
         "dashboard", "customers", "customer-products", "orders", "production-orders",
-        "film", "warehouse-hall", "finished-inventory",
+        "film", "mixing", "monitoring", "planning", "warehouse-hall", "finished-inventory",
       ]);
+      const bilingualSubheadRoutes = new Set(["mixing", "monitoring", "planning"]);
       for (const width of [390, 768, 1280]) {
         await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 700 });
         const captureViewport = language === "ar" && (width === 390 || width === 1280);
+        const captureBilingual = width === 390 || width === 1280;
         for (const [route, selector, name] of routes) {
           await navigate(route, selector);
-          await inspect(name, ".content", { screenshot: captureViewport && screenshotRoutes.has(name), requestedWidth: width });
+          await inspect(name, ".content", {
+            screenshot: (captureViewport && screenshotRoutes.has(name)) || (captureBilingual && bilingualSubheadRoutes.has(name)),
+            requestedWidth: width,
+          });
         }
         await navigate("/admin", "#admin-panel-users .users-table");
         const adminTabs = await evaluate("[...document.querySelectorAll('.admin-tabs [role=tab]')].map(e=>e.id)");
@@ -129,7 +150,10 @@ module.exports = async function auditInterface({ open, wait, evaluate, send, che
           const panel = id.replace("admin-tab-", "admin-panel-");
           await wait(`!!document.querySelector('#${panel}')&&!document.querySelector('#${panel} [aria-busy=true]')`);
           if (id === "admin-tab-salaries") await wait("!!document.querySelector('.user-salaries .us-workspace')");
-          await inspect(id, ".content", { screenshot: captureViewport && id === "admin-tab-salaries", requestedWidth: width });
+          await inspect(id, ".content", {
+            screenshot: (captureViewport && id === "admin-tab-salaries") || (captureBilingual && id === "admin-tab-settings"),
+            requestedWidth: width,
+          });
         }
         await navigate("/hr", ".hr-tabs");
         const hrTabs = await evaluate("[...document.querySelectorAll('.hr-tabs [role=tab]')].map((e,i)=>({index:i,id:e.id}))");

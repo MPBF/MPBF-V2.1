@@ -11,7 +11,8 @@
 .pm-page .raw-ops-field label { font-size: 12px; }
 .pm-page .raw-ops-field select, .pm-page .raw-ops-field input { min-height: 44px; }
 .pm-filter-card .raw-ops-card-head { align-items: center; }
-.pm-eyebrow { color: var(--theme-production-monitoring-pm-eyebrow-text); font: 700 9px "IBM Plex Mono", monospace; letter-spacing: 1px; text-align: end; }
+.pm-eyebrow { color: var(--theme-production-monitoring-pm-eyebrow-text); font-family: var(--font-ui); font-size: 9px; font-weight: 700; letter-spacing: normal; text-align: end; }
+.pm-eyebrow:lang(en) { font-family: "IBM Plex Mono", monospace; letter-spacing: 1px; }
 .pm-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 10px; align-items: end; }
 .pm-filters .raw-ops-field select, .pm-filters .raw-ops-field input { min-height: 41px; }
 .pm-search { grid-column: span 2; }

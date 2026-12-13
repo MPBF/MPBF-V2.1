@@ -147,7 +147,7 @@ export default function CustomerDeliveriesPage({ user }: CustomerDeliveriesPageP
   return <main className="raw-ops customer-deliveries production">
     <header className="raw-ops-header">
       <div className="raw-ops-heading">
-        <div className="raw-ops-kicker">MPBF / CUSTOMER DISPATCH</div>
+        <div className="raw-ops-kicker" lang="en">MPBF / CUSTOMER DISPATCH</div>
         <h1>{tx("title", en)}</h1>
         <p>{tx("intro", en)}</p>
       </div>
@@ -155,7 +155,7 @@ export default function CustomerDeliveriesPage({ user }: CustomerDeliveriesPageP
         <button type="button" className="raw-btn quiet" onClick={() => void loadFirstPage()} disabled={loading}>
           <RefreshCw aria-hidden="true" />{tx("refresh", en)}
         </button>
-        <div className="raw-ops-mark" aria-hidden="true"><i /><span>DISPATCH<br />TRACE / 04</span></div>
+        <div className="raw-ops-mark" lang="en" aria-hidden="true"><i /><span>DISPATCH<br />TRACE / 04</span></div>
       </div>
     </header>
     <ModuleNav user={user} en={en} />

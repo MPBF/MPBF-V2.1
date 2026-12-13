@@ -21,11 +21,13 @@
   margin: 2px 0 17px;
 }
 .raw-ops-heading { min-width: 0; }
-.raw-ops-kicker { color: var(--raw-deep); font: 700 10px "IBM Plex Mono", monospace; letter-spacing: 1.4px; }
+.raw-ops-kicker { color: var(--raw-deep); font-family: var(--font-ui); font-size: 10px; font-weight: 700; letter-spacing: normal; }
+.raw-ops-kicker:lang(en) { font-family: "IBM Plex Mono", monospace; letter-spacing: 1.4px; }
 .raw-ops-header h1 { margin: 6px 0 5px; font-size: clamp(24px, 3vw, 34px); letter-spacing: -.8px; line-height: 1.1; }
 .raw-ops-header p { max-width: 650px; margin: 0; color: var(--raw-muted); font-size: 13px; line-height: 1.55; }
 .raw-ops-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
-.raw-ops-mark { display: flex; align-items: center; gap: 9px; color: var(--raw-muted); font: 600 9px "IBM Plex Mono", monospace; letter-spacing: .9px; }
+.raw-ops-mark { display: flex; align-items: center; gap: 9px; color: var(--raw-muted); font-family: var(--font-ui); font-size: 9px; font-weight: 600; letter-spacing: normal; }
+.raw-ops-mark:lang(en) { font-family: "IBM Plex Mono", monospace; letter-spacing: .9px; }
 .raw-ops-mark i { display: block; width: 32px; height: 32px; border: 1px solid var(--theme-raw-operations-raw-ops-mark-i-border); background: linear-gradient(135deg,var(--theme-raw-operations-raw-ops-mark-i-surface) 50%,var(--theme-raw-operations-raw-ops-mark-i-surface-2) 50%); transform: rotate(45deg); }
 .raw-ops .raw-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 42px;
