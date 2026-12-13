@@ -313,6 +313,10 @@ export const administrative_requests = pgTable(
     details: text("details").notNull(),
     leave_start_date: date("leave_start_date"),
     leave_end_date: date("leave_end_date"),
+    correction_date: date("correction_date"),
+    correction_action: varchar("correction_action", { length: 20 }),
+    correction_time: varchar("correction_time", { length: 5 }),
+    correction_session_id: integer("correction_session_id").references(() => attendance_sessions.id, { onDelete: "set null" }),
     status: varchar("status", { length: 20 }).notNull().default("pending"),
     response: text("response"),
     created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -321,9 +325,10 @@ export const administrative_requests = pgTable(
   (table) => [
     index("idx_administrative_requests_user_created").on(table.user_id, table.created_at),
     index("idx_administrative_requests_status_created").on(table.status, table.created_at),
-    check("administrative_requests_type_check", sql`${table.type} IN ('leave', 'permission', 'other')`),
+    check("administrative_requests_type_check", sql`${table.type} IN ('leave', 'permission', 'correction', 'other')`),
     check("administrative_requests_status_check", sql`${table.status} IN ('pending', 'approved', 'rejected')`),
     check("administrative_requests_leave_dates_check", sql`(${table.leave_start_date} IS NULL AND ${table.leave_end_date} IS NULL) OR (${table.type} = 'leave' AND ${table.leave_start_date} IS NOT NULL AND ${table.leave_end_date} IS NOT NULL AND ${table.leave_start_date} <= ${table.leave_end_date})`),
+    check("administrative_requests_correction_check", sql`(${table.correction_date} IS NULL AND ${table.correction_action} IS NULL AND ${table.correction_time} IS NULL AND ${table.correction_session_id} IS NULL) OR (${table.type} = 'correction' AND ${table.correction_date} IS NOT NULL AND ${table.correction_action} IN ('check_in', 'break_start', 'break_end', 'check_out') AND ${table.correction_time} ~ '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$')`),
   ],
 );
 

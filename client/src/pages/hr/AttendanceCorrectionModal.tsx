@@ -1,4 +1,4 @@
-import { AlertTriangle, History, X } from "lucide-react";
+import { AlertTriangle, Check, History, X, XCircle } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 
 import i18n, { translate } from "../../i18n";
@@ -23,6 +23,18 @@ const timeParts = (value: string) => ({
 });
 
 type ActionField = { id?: number; action: CorrectionAction; occurred_at: string };
+type PendingCorrectionRequest = {
+  id: number;
+  user_id: number;
+  title: string;
+  details: string;
+  correction_date: string | null;
+  correction_action: CorrectionAction | null;
+  correction_time: string | null;
+  status: "pending" | "approved" | "rejected";
+  response: string | null;
+  created_at: string;
+};
 
 const toTimeValue = (iso: string | null | undefined) =>
   iso ? riyadhDateTimeInput(new Date(iso)).slice(11, 16) : "";
@@ -37,10 +49,12 @@ const actionLabel = (action: string, isEn: boolean) => {
 
 export default function AttendanceCorrectionModal({
   row,
+  initialRequestId,
   onClose,
   onSaved,
 }: {
   row: DailyAttendanceRow;
+  initialRequestId?: number;
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
@@ -74,18 +88,35 @@ export default function AttendanceCorrectionModal({
   const [error, setError] = useState("");
   const [auditLogs, setAuditLogs] = useState<CorrectionAuditLog[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(true);
+  const [pendingRequest, setPendingRequest] = useState<PendingCorrectionRequest | null>(null);
 
   useEffect(() => {
     let active = true;
     setLoadingLogs(true);
-    hrApi<CorrectionAuditLog[]>(
-      `/attendance-corrections?user_id=${row.userId}&shift_date=${encodeURIComponent(row.date)}&limit=20`,
-    )
-      .then((logs) => {
-        if (active) setAuditLogs(logs);
-      })
-      .catch(() => {
-        if (active) setAuditLogs([]);
+    Promise.all([
+      hrApi<CorrectionAuditLog[]>(
+        `/attendance-corrections?user_id=${row.userId}&shift_date=${encodeURIComponent(row.date)}&limit=20`,
+      ).catch(() => [] as CorrectionAuditLog[]),
+      hrApi<PendingCorrectionRequest[]>(
+        `/correction-requests?user_id=${row.userId}&shift_date=${encodeURIComponent(row.date)}${initialRequestId ? `&request_id=${initialRequestId}` : ""}`,
+      ).catch(() => [] as PendingCorrectionRequest[]),
+    ])
+      .then(([logs, requests]) => {
+        if (!active) return;
+        setAuditLogs(logs);
+        const match = (initialRequestId
+          ? requests.find((item) => item.id === initialRequestId && item.status === "pending")
+          : null) ?? requests.find((item) => item.status === "pending") ?? null;
+        setPendingRequest(match);
+        if (match?.correction_action && match.correction_time && isCompleteTime(match.correction_time)) {
+          const requestedTime = match.correction_time;
+          const setter =
+            match.correction_action === "check_in" ? setCheckIn
+              : match.correction_action === "check_out" ? setCheckOut
+                : match.correction_action === "break_start" ? setBreakStart
+                  : setBreakEnd;
+          setter((current) => ({ ...current, occurred_at: requestedTime }));
+        }
       })
       .finally(() => {
         if (active) setLoadingLogs(false);
@@ -93,7 +124,7 @@ export default function AttendanceCorrectionModal({
     return () => {
       active = false;
     };
-  }, [row.userId, row.date]);
+  }, [row.userId, row.date, initialRequestId]);
 
   const fields = [checkIn, checkOut, breakStart, breakEnd];
 
@@ -159,12 +190,48 @@ export default function AttendanceCorrectionModal({
           session_id: row.sessionId,
           user_id: row.userId,
           shift_date: row.date,
-          reason: reason.trim(),
+          reason: reason.trim() || (pendingRequest
+            ? `موافقة على طلب التصحيح #${pendingRequest.id}`
+            : ""),
           expected_events: row.expectedEvents.map((ev) => ({ id: ev.id, updated_at: ev.updatedAt })),
           events: eventsPayload,
         }),
       });
-      onSaved(tx("تم حفظ التصحيح الإداري وتسجيله في سجل التدقيق.", "Administrative correction saved and logged to audit trail."));
+      if (pendingRequest) {
+        await hrApi(`/correction-requests/${pendingRequest.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            status: "approved",
+            response: reason.trim() || undefined,
+            skip_apply: true,
+          }),
+        });
+        window.dispatchEvent(new Event("notifications-changed"));
+      }
+      onSaved(pendingRequest
+        ? tx("تمت الموافقة على طلب التصحيح وحفظ السجل وإشعار الموظف.", "Correction request approved, record saved, and employee notified.")
+        : tx("تم حفظ التصحيح الإداري وتسجيله في سجل التدقيق.", "Administrative correction saved and logged to audit trail."));
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRejectRequest = async () => {
+    if (!pendingRequest) return;
+    setBusy(true);
+    setError("");
+    try {
+      await hrApi(`/correction-requests/${pendingRequest.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          status: "rejected",
+          response: reason.trim() || undefined,
+        }),
+      });
+      window.dispatchEvent(new Event("notifications-changed"));
+      onSaved(tx("تم رفض طلب التصحيح وإشعار الموظف.", "Correction request rejected and employee notified."));
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -212,6 +279,30 @@ export default function AttendanceCorrectionModal({
             </strong>
           </div>
         </div>
+
+        {pendingRequest && (
+          <div
+            className="hr-correction-original-box"
+            role="status"
+            style={{
+              background: "color-mix(in srgb, var(--accent, #08756e) 10%, transparent)",
+              borderColor: "color-mix(in srgb, var(--accent, #08756e) 35%, transparent)",
+            }}
+          >
+            <strong>
+              {tx(
+                `طلب تصحيح معلق من الموظف (#${pendingRequest.id}) — تم تعبئة الوقت المقترح:`,
+                `Pending employee correction request (#${pendingRequest.id}) — requested time pre-filled:`,
+              )}
+            </strong>
+            <p style={{ margin: "6px 0 0", fontSize: 13 }}>
+              {pendingRequest.correction_action ? actionLabel(pendingRequest.correction_action, isEn) : "—"}
+              {" ← "}
+              <strong dir="ltr">{pendingRequest.correction_time || "—"}</strong>
+              {pendingRequest.details ? ` · ${pendingRequest.details}` : ""}
+            </p>
+          </div>
+        )}
 
         <div className="hr-correction-original-box">
           <strong>{tx("الأوقات الأصلية المسجلة (تُحفظ في سجل التدقيق):", "Original recorded timestamps (preserved in audit log):")}</strong>
@@ -381,10 +472,26 @@ export default function AttendanceCorrectionModal({
 
         <footer>
           <button className="hr-primary" type="submit" disabled={!canSubmit}>
-            {busy ? translate("جارٍ الحفظ…") : tx("حفظ التصحيح", "Save correction")}
+            <Check size={15} />{" "}
+            {busy
+              ? translate("جارٍ الحفظ…")
+              : pendingRequest
+                ? tx("موافقة وحفظ التصحيح", "Approve & save correction")
+                : tx("حفظ التصحيح", "Save correction")}
           </button>
+          {pendingRequest && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleRejectRequest()}
+              style={{ color: "#b91c1c", borderColor: "rgba(185, 28, 28, 0.35)" }}
+            >
+              <XCircle size={15} />{" "}
+              {tx("رفض الطلب", "Reject request")}
+            </button>
+          )}
           <button type="button" disabled={busy} onClick={onClose}>
-            {translate("إلغاء")}
+            {translate("إغلاق")}
           </button>
         </footer>
       </form>

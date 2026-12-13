@@ -1,12 +1,14 @@
-import { intlLocale, translate, translateError } from "../i18n";
+import i18n, { intlLocale, translate, translateError } from "../i18n";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { AlertCircle, Check, ClipboardList, RefreshCw, ShieldAlert, UserRound } from "lucide-react";
+import { AlertCircle, Check, ClipboardList, Edit3, RefreshCw, ShieldAlert, UserRound } from "lucide-react";
 import "./user-dashboard.css";
 
+type CorrectionAction = "check_in" | "break_start" | "break_end" | "check_out";
 type RequestRecord = {
-  id: number; user_id: number; user_name: string; type: "leave" | "permission" | "other"; title: string;
+  id: number; user_id: number; user_name: string; type: "leave" | "permission" | "correction" | "other"; title: string;
   details: string; status: "pending" | "approved" | "rejected"; response: string | null; created_at: string;
   leave_start_date?: string | null; leave_end_date?: string | null;
+  correction_date?: string | null; correction_action?: CorrectionAction | null; correction_time?: string | null;
 };
 type Violation = { id: number; user_id: number; user_name: string; title: string; details: string; created_at: string; acknowledged_at: string | null };
 type UserOption = { id: number; username: string; display_name: string | null; display_name_ar: string | null; status: string };
@@ -40,9 +42,20 @@ const isCalendarDate = (value: string) => {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 };
 const validLeaveRange = (start: string, end: string) => isCalendarDate(start) && isCalendarDate(end) && start <= end;
-const requestTypeNames: Record<RequestRecord["type"], string> = { leave: "إجازة", permission: "استئذان", other: "أخرى" };
+const requestTypeNames: Record<RequestRecord["type"], string> = { leave: "إجازة", permission: "استئذان", correction: "تصحيح حضور", other: "أخرى" };
+const correctionActionLabel = (action: CorrectionAction) => i18n.language === "en"
+  ? (action === "check_in" ? "Check-in" : action === "break_start" ? "Break start" : action === "break_end" ? "Break end" : "Check-out")
+  : (action === "check_in" ? "حضور" : action === "break_start" ? "بداية استراحة" : action === "break_end" ? "نهاية استراحة" : "انصراف");
 
-export default function SelfServiceAdmin({ mode, refreshToken = 0 }: { mode: "requests" | "violations"; refreshToken?: number }) {
+export default function SelfServiceAdmin({
+  mode,
+  refreshToken = 0,
+  onOpenAttendanceDay,
+}: {
+  mode: "requests" | "violations";
+  refreshToken?: number;
+  onOpenAttendanceDay?: (date: string, userId: number, requestId?: number) => void;
+}) {
   const [requests, setRequests] = useState<RequestRecord[]>([]);
   const [violations, setViolations] = useState<Violation[]>([]);
   const [users, setUsers] = useState<UserOption[]>([]);
@@ -114,7 +127,13 @@ export default function SelfServiceAdmin({ mode, refreshToken = 0 }: { mode: "re
       };
       await api(`/self/admin/requests/${request.id}`, { method: "PATCH", body: JSON.stringify(payload) });
       clearDraft(request.id);
-      setNotice(translate("تم تحديث حالة الطلب."));
+      if (request.type === "correction") {
+        window.dispatchEvent(new Event("attendance:updated"));
+        window.dispatchEvent(new Event("notifications-changed"));
+      }
+      setNotice(request.type === "correction" && draft.status === "approved"
+        ? (i18n.language === "en" ? "Correction request approved and applied to attendance." : "تمت الموافقة على طلب التصحيح وتطبيقه على سجل الحضور.")
+        : translate("تم تحديث حالة الطلب."));
       await load();
     } catch (cause) { setError((cause as Error).message); }
     finally { setBusy(""); }
@@ -177,6 +196,23 @@ export default function SelfServiceAdmin({ mode, refreshToken = 0 }: { mode: "re
                 <div className="self-admin-record-head"><div className="self-person"><span className="self-person-icon"><UserRound size={16} /></span><div><strong>{request.user_name || `${translate("موظف")} ${request.user_id}`}</strong><small>{translate(requestTypeNames[request.type])} · {dateTime(request.created_at)}</small></div></div><span className={`self-status status-${request.status}`}>{request.status === "pending" ? translate("قيد المراجعة") : request.status === "approved" ? translate("مقبول") : translate("مرفوض")}</span></div>
                 <h4>{request.title}</h4><p className="self-admin-details">{request.details}</p>
                 {request.type === "leave" && (request.leave_start_date || request.leave_end_date) && <small className="self-request-leave-range">{leaveRangeLabel(request.leave_start_date, request.leave_end_date)}</small>}
+                {request.type === "correction" && request.correction_date && request.correction_action && request.correction_time && (
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, marginTop: 6 }}>
+                    <small className="self-request-leave-range">
+                      {i18n.language === "en" ? "Record" : "السجل"}: {request.correction_date} · {correctionActionLabel(request.correction_action)} ← <bdi dir="ltr">{request.correction_time}</bdi>
+                    </small>
+                    {onOpenAttendanceDay && (
+                      <button
+                        type="button"
+                        className="self-correction-request"
+                        onClick={() => onOpenAttendanceDay(request.correction_date!, request.user_id, request.id)}
+                      >
+                        <Edit3 size={14} />{" "}
+                        {i18n.language === "en" ? "Open day's record to edit" : "فتح سجل اليوم للتعديل"}
+                      </button>
+                    )}
+                  </div>
+                )}
                 {request.type === "leave" && <div className="self-admin-leave-dates">
                   <label className="self-field" htmlFor={`admin-leave-start-${request.id}`}><span>{translate("بداية الإجازة")}</span><input id={`admin-leave-start-${request.id}`} type="date" value={draft.leave_start_date} max={draft.leave_end_date || undefined} onChange={(event) => updateDraft(request, { leave_start_date: event.target.value })} /></label>
                   <label className="self-field" htmlFor={`admin-leave-end-${request.id}`}><span>{translate("نهاية الإجازة")}</span><input id={`admin-leave-end-${request.id}`} type="date" value={draft.leave_end_date} min={draft.leave_start_date || undefined} onChange={(event) => updateDraft(request, { leave_end_date: event.target.value })} /></label>
@@ -185,7 +221,14 @@ export default function SelfServiceAdmin({ mode, refreshToken = 0 }: { mode: "re
                 <div className="self-admin-decision">
                   <label className="self-field"><span>{translate("القرار")}</span><select value={draft.status} onChange={(event) => updateDraft(request, { status: event.target.value as "approved" | "rejected" })}><option value="approved">{translate("مقبول")}</option><option value="rejected">{translate("مرفوض")}</option></select></label>
                   <label className="self-field"><span>{translate("رد الإدارة")}</span><textarea rows={2} maxLength={3000} value={draft.response} onChange={(event) => updateDraft(request, { response: event.target.value })} placeholder={translate("أضف توضيحًا للموظف…")} /></label>
-                  <button className="self-submit" type="button" disabled={busy === `request-${request.id}`} onClick={() => void decide(request, draft)}><Check size={16} />{busy === `request-${request.id}` ? translate("جارٍ الحفظ…") : translate("حفظ القرار")}</button>
+                  <button className="self-submit" type="button" disabled={busy === `request-${request.id}`} onClick={() => void decide(request, draft)}>
+                    <Check size={16} />
+                    {busy === `request-${request.id}`
+                      ? translate("جارٍ الحفظ…")
+                      : request.type === "correction" && draft.status === "approved" && request.status !== "approved"
+                        ? (i18n.language === "en" ? "Approve & apply correction" : "موافقة وتطبيق التصحيح")
+                        : translate("حفظ القرار")}
+                  </button>
                 </div>
               </article>;
             })}

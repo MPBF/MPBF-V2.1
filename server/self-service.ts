@@ -22,6 +22,13 @@ import { readApprovedOfficialHolidays } from "./official-holidays";
 import { findOfficialHolidayForDay } from "../shared/official-holidays";
 import { expireAttendanceForUser, reconcileAttendanceSessions } from "./attendance-session-expiry";
 import { attendanceDay, attendanceDeadline } from "../shared/attendance-calculation";
+import type { CorrectionAction } from "../shared/attendance-correction-time";
+import {
+  applyCorrectionRequestInTransaction,
+  CORRECTION_ACTION_LABELS_AR,
+  notifyEmployeeOfCorrectionDecision,
+  notifyManagersOfCorrectionRequest,
+} from "./attendance-correction-requests";
 import { requestInput, reviewInput } from "./self-service-inputs";
 import { monthlyAttendanceStatuses, riyadhCalendarDay } from "./self-attendance-history";
 import { readOwnPayrollPayslip, readOwnPayrollPayslips } from "./payroll-store";
@@ -636,6 +643,10 @@ router.get("/requests", handle(async (req, res) => {
     details: administrative_requests.details,
     leave_start_date: administrative_requests.leave_start_date,
     leave_end_date: administrative_requests.leave_end_date,
+    correction_date: administrative_requests.correction_date,
+    correction_action: administrative_requests.correction_action,
+    correction_time: administrative_requests.correction_time,
+    correction_session_id: administrative_requests.correction_session_id,
     status: administrative_requests.status,
     response: administrative_requests.response,
     created_at: administrative_requests.created_at,
@@ -650,20 +661,96 @@ router.get("/requests", handle(async (req, res) => {
 
 router.post("/requests", handle(async (req, res) => {
   const input = requestInput.parse(req.body);
-  const [created] = await db.insert(administrative_requests).values({
-    user_id: req.user!.id,
-    ...input,
-  }).returning({
-    id: administrative_requests.id,
-    type: administrative_requests.type,
-    title: administrative_requests.title,
-    details: administrative_requests.details,
-    leave_start_date: administrative_requests.leave_start_date,
-    leave_end_date: administrative_requests.leave_end_date,
-    status: administrative_requests.status,
-    response: administrative_requests.response,
-    created_at: administrative_requests.created_at,
-    responded_at: administrative_requests.responded_at,
+  const userId = req.user!.id;
+  const created = await db.transaction(async (tx) => {
+    let correctionSessionId: number | null = null;
+    let title = input.title;
+    let details = input.details;
+
+    if (input.type === "correction" && input.correction_date && input.correction_action && input.correction_time) {
+      if (input.correction_session_id != null) {
+        const [owned] = await tx
+          .select({ id: attendance_sessions.id })
+          .from(attendance_sessions)
+          .where(and(
+            eq(attendance_sessions.id, input.correction_session_id),
+            eq(attendance_sessions.user_id, userId),
+            eq(attendance_sessions.shift_date, input.correction_date),
+          ))
+          .limit(1);
+        correctionSessionId = owned?.id ?? null;
+      }
+      if (correctionSessionId == null) {
+        const [matched] = await tx
+          .select({ id: attendance_sessions.id })
+          .from(attendance_sessions)
+          .where(and(
+            eq(attendance_sessions.user_id, userId),
+            eq(attendance_sessions.shift_date, input.correction_date),
+          ))
+          .limit(1);
+        correctionSessionId = matched?.id ?? null;
+      }
+      const actionLabel = CORRECTION_ACTION_LABELS_AR[input.correction_action as CorrectionAction];
+      if (!title) {
+        title = `طلب تصحيح حضور · ${input.correction_date} · ${actionLabel} ← ${input.correction_time}`;
+      }
+      if (!details) {
+        details = `طلب تصحيح ${actionLabel} ليوم ${input.correction_date} إلى الساعة ${input.correction_time}`;
+      }
+    }
+
+    const [row] = await tx.insert(administrative_requests).values({
+      user_id: userId,
+      type: input.type,
+      title,
+      details,
+      leave_start_date: input.leave_start_date ?? null,
+      leave_end_date: input.leave_end_date ?? null,
+      correction_date: input.type === "correction" ? input.correction_date ?? null : null,
+      correction_action: input.type === "correction" ? input.correction_action ?? null : null,
+      correction_time: input.type === "correction" ? input.correction_time ?? null : null,
+      correction_session_id: input.type === "correction" ? correctionSessionId : null,
+    }).returning({
+      id: administrative_requests.id,
+      type: administrative_requests.type,
+      title: administrative_requests.title,
+      details: administrative_requests.details,
+      leave_start_date: administrative_requests.leave_start_date,
+      leave_end_date: administrative_requests.leave_end_date,
+      correction_date: administrative_requests.correction_date,
+      correction_action: administrative_requests.correction_action,
+      correction_time: administrative_requests.correction_time,
+      correction_session_id: administrative_requests.correction_session_id,
+      status: administrative_requests.status,
+      response: administrative_requests.response,
+      created_at: administrative_requests.created_at,
+      responded_at: administrative_requests.responded_at,
+    });
+
+    if (row.type === "correction" && row.correction_date && row.correction_action && row.correction_time) {
+      const [requester] = await tx
+        .select({
+          display_name_ar: users.display_name_ar,
+          display_name: users.display_name,
+          username: users.username,
+        })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+      const requesterName = requester?.display_name_ar || requester?.display_name || requester?.username || `موظف #${userId}`;
+      await notifyManagersOfCorrectionRequest(tx, {
+        requestId: row.id,
+        requesterId: userId,
+        requesterName,
+        correctionDate: row.correction_date,
+        correctionAction: row.correction_action as CorrectionAction,
+        correctionTime: row.correction_time,
+        details: row.details,
+      });
+    }
+
+    return row;
   });
   res.status(201).json(created);
 }));
@@ -714,6 +801,10 @@ router.get("/admin/requests", admin, handle(async (req, res) => {
     details: administrative_requests.details,
     leave_start_date: administrative_requests.leave_start_date,
     leave_end_date: administrative_requests.leave_end_date,
+    correction_date: administrative_requests.correction_date,
+    correction_action: administrative_requests.correction_action,
+    correction_time: administrative_requests.correction_time,
+    correction_session_id: administrative_requests.correction_session_id,
     status: administrative_requests.status,
     response: administrative_requests.response,
     created_at: administrative_requests.created_at,
@@ -745,6 +836,14 @@ router.patch("/admin/requests/:id", admin, handle(async (req, res) => {
     if (input.status === "approved" && existing.type === "leave" && (!start || !end || start > end)) {
       throw httpError("تاريخ بداية ونهاية الإجازة مطلوبان", 400);
     }
+    if (
+      existing.type === "correction"
+      && input.status === "approved"
+      && existing.status !== "approved"
+      && !input.skip_apply
+    ) {
+      await applyCorrectionRequestInTransaction(tx, existing, req.user!.id, input.response);
+    }
     const [row] = await tx.update(administrative_requests).set({
       ...(input.status ? { status: input.status, response: input.response || null, responded_at: new Date() } : {}),
       ...(datesProvided ? { leave_start_date: start, leave_end_date: end } : {}),
@@ -756,7 +855,28 @@ router.patch("/admin/requests/:id", admin, handle(async (req, res) => {
       responded_at: administrative_requests.responded_at,
       leave_start_date: administrative_requests.leave_start_date,
       leave_end_date: administrative_requests.leave_end_date,
+      correction_date: administrative_requests.correction_date,
+      correction_action: administrative_requests.correction_action,
+      correction_time: administrative_requests.correction_time,
+      correction_session_id: administrative_requests.correction_session_id,
     });
+    if (
+      existing.type === "correction"
+      && input.status
+      && existing.correction_date
+      && existing.correction_action
+      && existing.correction_time
+    ) {
+      await notifyEmployeeOfCorrectionDecision(tx, {
+        actorId: req.user!.id,
+        employeeId: existing.user_id,
+        status: input.status,
+        correctionDate: existing.correction_date,
+        correctionAction: existing.correction_action as CorrectionAction,
+        correctionTime: existing.correction_time,
+        response: input.response,
+      });
+    }
     return row;
   });
   res.json(updated);

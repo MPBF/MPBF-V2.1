@@ -21,10 +21,24 @@ import "./user-dashboard.css";
 import SelfPayslipsPanel from "../components/SelfPayslipsPanel";
 
 type AttendanceAction = "check_in" | "break_start" | "break_end" | "check_out";
-type AttendanceEvent = { id: number; action: AttendanceAction; occurred_at: string; shift_date?: string | null; latitude: number; longitude: number; accuracy: number | null; site_id?: string | null; site_name?: string | null; site_distance_meters?: number | null };
+type AttendanceEvent = { id: number; session_id?: number | null; action: AttendanceAction; occurred_at: string; shift_date?: string | null; latitude: number; longitude: number; accuracy: number | null; site_id?: string | null; site_name?: string | null; site_distance_meters?: number | null };
 type Recipient = { id: number; display_name: string | null; display_name_ar: string | null };
 type Message = { id: number; sender_id: number; recipient_id: number; sender_name: string; recipient_name: string; body: string; reply_to_id: number | null; created_at: string; read_at: string | null };
-type RequestRecord = { id: number; type: "leave" | "permission" | "other"; title: string; details: string; status: "pending" | "approved" | "rejected"; response: string | null; created_at: string; leave_start_date?: string | null; leave_end_date?: string | null };
+type RequestRecord = {
+  id: number;
+  type: "leave" | "permission" | "correction" | "other";
+  title: string;
+  details: string;
+  status: "pending" | "approved" | "rejected";
+  response: string | null;
+  created_at: string;
+  leave_start_date?: string | null;
+  leave_end_date?: string | null;
+  correction_date?: string | null;
+  correction_action?: AttendanceAction | null;
+  correction_time?: string | null;
+  correction_session_id?: number | null;
+};
 type Violation = { id: number; title: string; details: string; created_at: string; acknowledged_at: string | null };
 type DashboardUser = { id?: number; display_name_ar?: string | null; display_name?: string | null; username?: string | null };
 type ActiveShift = {
@@ -90,8 +104,16 @@ const actionNames: Record<AttendanceAction, string> = {
   check_in: "حضور", break_start: "استراحة", break_end: "استكمال", check_out: "خروج",
 };
 const allAttendanceActions: AttendanceAction[] = ["check_in", "break_start", "break_end", "check_out"];
+const HOUR_OPTIONS = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0"));
+const MINUTE_OPTIONS = Array.from({ length: 60 }, (_, minute) => String(minute).padStart(2, "0"));
+const riyadhTodayIso = () => new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+const actionShortTime = (value?: string) => value ? new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Riyadh" }).format(new Date(value)) : "";
 const localized = (arabic: string, english: string) => i18n.language === "en" ? english : arabic;
-const requestNames: Record<RequestRecord["type"], string> = { leave: "إجازة", permission: "استئذان", other: "أخرى" };
+const requestNames: Record<RequestRecord["type"], string> = { leave: "إجازة", permission: "استئذان", correction: "تصحيح حضور", other: "أخرى" };
+const correctionActionLabel = (action: AttendanceAction) => localized(
+  action === "check_in" ? "حضور" : action === "break_start" ? "بداية استراحة" : action === "break_end" ? "نهاية استراحة" : "انصراف",
+  action === "check_in" ? "Check-in" : action === "break_start" ? "Break start" : action === "break_end" ? "Break end" : "Check-out",
+);
 const requestStatus: Record<RequestRecord["status"], string> = { pending: "قيد المراجعة", approved: "مقبول", rejected: "مرفوض" };
 const attendanceIcons = { check_in: LogIn, break_start: Coffee, break_end: Play, check_out: LogOut } as const;
 const formatDuration = (seconds: number) => {
@@ -171,7 +193,17 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
   const [recipientId, setRecipientId] = useState("");
   const [messageBody, setMessageBody] = useState("");
   const [replyTo, setReplyTo] = useState<number | null>(null);
-  const [requestForm, setRequestForm] = useState({ type: "leave" as RequestRecord["type"], title: "", details: "", leave_start_date: "", leave_end_date: "" });
+  const [requestForm, setRequestForm] = useState({
+    type: "leave" as RequestRecord["type"],
+    title: "",
+    details: "",
+    leave_start_date: "",
+    leave_end_date: "",
+    correction_date: "",
+    correction_action: "check_out" as AttendanceAction,
+    correction_hour: "",
+    correction_minute: "00",
+  });
   const [timerTick, setTimerTick] = useState(Date.now());
   const [geofenceLamp, setGeofenceLamp] = useState<
     | { state: "idle" | "checking" | "unavailable" }
@@ -268,6 +300,29 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
     [attendance?.events, attendance?.dayStatuses, attendance?.absenceAssessmentBlocked],
   );
 
+  const correctionDayOptions = useMemo(() => {
+    const map = new Map<string, { day: string; events: AttendanceEvent[]; status?: "absent" | "leave" }>();
+    for (const entry of attendanceDays) {
+      map.set(entry.day, { day: entry.day, events: entry.events, status: entry.status });
+    }
+    const extraDays = [
+      attendance?.unresolvedIncompleteSession?.shiftDate,
+      attendance?.currentSession?.shiftDate,
+      riyadhTodayIso(),
+    ];
+    for (const day of extraDays) {
+      if (day && !map.has(day)) {
+        map.set(day, { day, events: [] });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.day.localeCompare(a.day));
+  }, [attendanceDays, attendance?.unresolvedIncompleteSession?.shiftDate, attendance?.currentSession?.shiftDate]);
+
+  const selectedCorrectionDay = useMemo(
+    () => correctionDayOptions.find((entry) => entry.day === requestForm.correction_date) ?? null,
+    [correctionDayOptions, requestForm.correction_date],
+  );
+
   const effectiveGpsPolicy = effectiveSessionGpsPolicy(attendance?.currentSession, attendance?.policy);
 
   const registerAttendance = async (action: AttendanceAction) => {
@@ -304,15 +359,26 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
 
   const openGpsCorrectionRequest = () => {
     if (!gpsRejection) return;
-    setRequestForm(buildGpsAccuracyCorrectionRequest({
+    const gpsDraft = buildGpsAccuracyCorrectionRequest({
       action: gpsRejection.action,
       accuracyThresholdMeters: gpsRejection.accuracyThreshold,
       measuredAccuracyMeters: gpsRejection.measuredAccuracyMeters,
       formatMeters: formatNumber,
       localized,
-    }));
+    });
+    setRequestForm({
+      type: "correction",
+      title: gpsDraft.title,
+      details: gpsDraft.details,
+      leave_start_date: "",
+      leave_end_date: "",
+      correction_date: attendance?.currentSession?.shiftDate || riyadhTodayIso(),
+      correction_action: gpsRejection.action,
+      correction_hour: "",
+      correction_minute: "00",
+    });
     document.getElementById("self-request-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    document.getElementById("self-request-details")?.focus({ preventScroll: true });
+    document.getElementById("self-request-correction-hour")?.focus({ preventScroll: true });
   };
 
   const sendMessage = async (event: FormEvent) => {
@@ -348,19 +414,54 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
         return;
       }
     }
+    if (requestForm.type === "correction") {
+      if (!requestForm.correction_date) {
+        setError(localized("اختر سجل اليوم المراد تصحيحه من القائمة.", "Select the attendance day to correct."));
+        return;
+      }
+      if (!requestForm.correction_hour || !requestForm.correction_minute) {
+        setError(localized("اختر الساعة والدقيقة للوقت الصحيح المطلوب.", "Select both hour and minute for the requested correct time."));
+        return;
+      }
+    }
     setBusy("request"); setError(""); setErrorTitle(""); setGpsRejection(null); setNotice("");
     try {
+      const correctionTime = requestForm.type === "correction"
+        ? `${requestForm.correction_hour}:${requestForm.correction_minute}`
+        : undefined;
+      const matchedSessionId = requestForm.type === "correction"
+        ? (selectedCorrectionDay?.events.find((ev) => ev.session_id)?.session_id ?? undefined)
+        : undefined;
       await post("/requests", {
         type: requestForm.type,
-        title: requestForm.title,
-        details: requestForm.details,
+        title: requestForm.type === "correction" ? requestForm.title.trim() : requestForm.title,
+        details: requestForm.type === "correction" ? requestForm.details.trim() : requestForm.details,
         ...(requestForm.type === "leave" ? {
           leave_start_date: requestForm.leave_start_date,
           leave_end_date: requestForm.leave_end_date,
         } : {}),
+        ...(requestForm.type === "correction" ? {
+          correction_date: requestForm.correction_date,
+          correction_action: requestForm.correction_action,
+          correction_time: correctionTime,
+          ...(matchedSessionId ? { correction_session_id: matchedSessionId } : {}),
+        } : {}),
       });
-      setRequestForm({ type: "leave", title: "", details: "", leave_start_date: "", leave_end_date: "" });
-      setNotice(translate("تم إرسال الطلب إلى الإدارة."));
+      setRequestForm({
+        type: "leave",
+        title: "",
+        details: "",
+        leave_start_date: "",
+        leave_end_date: "",
+        correction_date: "",
+        correction_action: "check_out",
+        correction_hour: "",
+        correction_minute: "00",
+      });
+      setNotice(requestForm.type === "correction"
+        ? localized("تم إرسال طلب التصحيح وإشعار الإدارة به.", "Correction request sent and management has been notified.")
+        : translate("تم إرسال الطلب إلى الإدارة."));
+      window.dispatchEvent(new Event("notifications-changed"));
       await load(true);
     } catch (cause) { setError((cause as Error).message); }
     finally { setBusy(""); }
@@ -599,7 +700,17 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
               `The session for ${missingDay || "—"} needs review. No final hours have been credited.`,
             )}</span>
             <button type="button" className="self-correction-request" onClick={() => {
-              setRequestForm({ type: "other", title: localized("طلب تصحيح جلسة حضور", "Attendance session correction"), details: localized("أرجو مراجعة جلسة الحضور ذات الانصراف المفقود وتصحيح وقت الانصراف.", "Please review this missing-checkout attendance session and correct its checkout time."), leave_start_date: "", leave_end_date: "" });
+              setRequestForm({
+                type: "correction",
+                title: "",
+                details: localized("أرجو مراجعة جلسة الحضور ذات الانصراف المفقود وتصحيح وقت الانصراف.", "Please review this missing-checkout attendance session and correct its checkout time."),
+                leave_start_date: "",
+                leave_end_date: "",
+                correction_date: missingDay || riyadhTodayIso(),
+                correction_action: "check_out",
+                correction_hour: "",
+                correction_minute: "00",
+              });
               document.getElementById("self-request-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
             }}>{localized("طلب تصحيح من الموارد البشرية", "Request HR correction")}</button>
           </div>}
@@ -690,21 +801,141 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
           <div className="self-panel-heading"><div><span className="self-section-kicker"><FilePlus2 size={15} />{" "}{translate("خدمات الموظفين")}</span><h3>{translate("طلب إداري")}</h3></div></div>
           <form className="self-form" onSubmit={submitRequest}>
             <div className="self-form-grid">
-              <div className="self-field"><label htmlFor="self-request-type">{translate("نوع الطلب")}</label><select id="self-request-type" value={requestForm.type} onChange={(event) => setRequestForm({ ...requestForm, type: event.target.value as RequestRecord["type"] })}><option value="leave">{translate("إجازة")}</option><option value="permission">{translate("استئذان")}</option><option value="other">{translate("أخرى")}</option></select></div>
-              <div className="self-field"><label htmlFor="self-request-title">{translate("العنوان")}</label><input id="self-request-title" value={requestForm.title} maxLength={200} onChange={(event) => setRequestForm({ ...requestForm, title: event.target.value })} required /></div>
+              <div className="self-field">
+                <label htmlFor="self-request-type">{translate("نوع الطلب")}</label>
+                <select
+                  id="self-request-type"
+                  value={requestForm.type}
+                  onChange={(event) => {
+                    const nextType = event.target.value as RequestRecord["type"];
+                    setRequestForm((current) => ({
+                      ...current,
+                      type: nextType,
+                      ...(nextType === "correction" && !current.correction_date
+                        ? { correction_date: correctionDayOptions[0]?.day || riyadhTodayIso() }
+                        : {}),
+                    }));
+                  }}
+                >
+                  <option value="leave">{translate("إجازة")}</option>
+                  <option value="permission">{translate("استئذان")}</option>
+                  <option value="correction">{localized("تصحيح حضور", "Attendance correction")}</option>
+                  <option value="other">{translate("أخرى")}</option>
+                </select>
+              </div>
+              {requestForm.type !== "correction" && (
+                <div className="self-field"><label htmlFor="self-request-title">{translate("العنوان")}</label><input id="self-request-title" value={requestForm.title} maxLength={200} onChange={(event) => setRequestForm({ ...requestForm, title: event.target.value })} required /></div>
+              )}
+              {requestForm.type === "correction" && (
+                <div className="self-field">
+                  <label htmlFor="self-request-correction-date">{localized("السجل / اليوم المراد تصحيحه", "Attendance record / day")}</label>
+                  <select
+                    id="self-request-correction-date"
+                    value={requestForm.correction_date}
+                    onChange={(event) => setRequestForm({ ...requestForm, correction_date: event.target.value })}
+                    required
+                  >
+                    <option value="">{localized("اختر السجل…", "Select record…")}</option>
+                    {correctionDayOptions.map((entry) => {
+                      const summary = entry.events.length
+                        ? entry.events.map((ev) => `${translate(actionNames[ev.action])} ${actionShortTime(ev.occurred_at)}`).join(" · ")
+                        : entry.status === "absent"
+                          ? translate("غائب")
+                          : entry.status === "leave"
+                            ? translate("إجازة")
+                            : localized("بدون بصمة", "No punches");
+                      return (
+                        <option key={entry.day} value={entry.day}>
+                          {entry.day} — {summary}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              )}
             </div>
+            {requestForm.type === "correction" && (
+              <div className="self-form-grid">
+                <div className="self-field">
+                  <label htmlFor="self-request-correction-action">{localized("العملية المراد تصحيحها", "Operation to correct")}</label>
+                  <select
+                    id="self-request-correction-action"
+                    value={requestForm.correction_action}
+                    onChange={(event) => setRequestForm({ ...requestForm, correction_action: event.target.value as AttendanceAction })}
+                    required
+                  >
+                    {allAttendanceActions.map((action) => {
+                      const existing = selectedCorrectionDay?.events.find((ev) => ev.action === action);
+                      const suffix = existing
+                        ? localized(` (الحالي: ${actionShortTime(existing.occurred_at)})`, ` (current: ${actionShortTime(existing.occurred_at)})`)
+                        : localized(" (غير مسجل)", " (not recorded)");
+                      return (
+                        <option key={action} value={action}>
+                          {correctionActionLabel(action)}{suffix}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+                <div className="self-field">
+                  <label htmlFor="self-request-correction-hour">{localized("الوقت الصحيح المطلوب", "Requested correct time")}</label>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    <select
+                      id="self-request-correction-hour"
+                      dir="ltr"
+                      aria-label={localized("الساعة", "Hour")}
+                      value={requestForm.correction_hour}
+                      onChange={(event) => setRequestForm({ ...requestForm, correction_hour: event.target.value })}
+                      required
+                    >
+                      <option value="">{localized("الساعة", "Hour")}</option>
+                      {HOUR_OPTIONS.map((hour) => (
+                        <option key={hour} value={hour}>{hour}</option>
+                      ))}
+                    </select>
+                    <select
+                      id="self-request-correction-minute"
+                      dir="ltr"
+                      aria-label={localized("الدقيقة", "Minute")}
+                      value={requestForm.correction_minute}
+                      onChange={(event) => setRequestForm({ ...requestForm, correction_minute: event.target.value })}
+                      required
+                    >
+                      {MINUTE_OPTIONS.map((minute) => (
+                        <option key={minute} value={minute}>{minute}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
             {requestForm.type === "leave" && <div className="self-leave-date-fields">
               <label className="self-field" htmlFor="self-request-leave-start"><span>{translate("بداية الإجازة")}</span><input id="self-request-leave-start" type="date" value={requestForm.leave_start_date} max={requestForm.leave_end_date || undefined} onChange={(event) => setRequestForm({ ...requestForm, leave_start_date: event.target.value })} required /></label>
               <label className="self-field" htmlFor="self-request-leave-end"><span>{translate("نهاية الإجازة")}</span><input id="self-request-leave-end" type="date" value={requestForm.leave_end_date} min={requestForm.leave_start_date || undefined} onChange={(event) => setRequestForm({ ...requestForm, leave_end_date: event.target.value })} required /></label>
             </div>}
-            <label className="self-field" htmlFor="self-request-details"><span>{translate("التفاصيل")}</span><textarea id="self-request-details" value={requestForm.details} onChange={(event) => setRequestForm({ ...requestForm, details: event.target.value })} rows={3} maxLength={5000} required /></label>
+            <label className="self-field" htmlFor="self-request-details">
+              <span>{requestForm.type === "correction" ? localized("ملاحظة / السبب (اختياري)", "Reason / note (optional)") : translate("التفاصيل")}</span>
+              <textarea
+                id="self-request-details"
+                value={requestForm.details}
+                onChange={(event) => setRequestForm({ ...requestForm, details: event.target.value })}
+                rows={requestForm.type === "correction" ? 2 : 3}
+                maxLength={5000}
+                required={requestForm.type !== "correction"}
+              />
+            </label>
             <button className="self-submit" type="submit" disabled={busy === "request"}><Send size={16} />{busy === "request" ? translate("جارٍ الإرسال…") : translate("إرسال الطلب")}</button>
           </form>
           <div className="self-list">
             {!requests.length ? <div className="self-empty">{translate("لم ترسل أي طلبات حتى الآن.")}</div> : requests.map((request) => <article className="self-request" key={request.id}>
-              <div className="self-request-top"><span className={`self-status status-${request.status}`}>{translate(requestStatus[request.status] || "قيد المراجعة")}</span><small>{translate(requestNames[request.type])} · {dateTime(request.created_at)}</small></div>
+              <div className="self-request-top"><span className={`self-status status-${request.status}`}>{translate(requestStatus[request.status] || "قيد المراجعة")}</span><small>{translate(requestNames[request.type] || request.type)} · {dateTime(request.created_at)}</small></div>
               <h4>{request.title}</h4><p>{request.details}</p>
               {request.type === "leave" && (request.leave_start_date || request.leave_end_date) && <small className="self-request-leave-range">{leaveRangeLabel(request.leave_start_date, request.leave_end_date)}</small>}
+              {request.type === "correction" && request.correction_date && request.correction_action && request.correction_time && (
+                <small className="self-request-leave-range">
+                  {localized("السجل", "Record")}: {request.correction_date} · {correctionActionLabel(request.correction_action)} ← <bdi dir="ltr">{request.correction_time}</bdi>
+                </small>
+              )}
               {request.response && <div className="self-response"><strong>{translate("رد الإدارة")}</strong><p>{request.response}</p></div>}
             </article>)}
           </div>

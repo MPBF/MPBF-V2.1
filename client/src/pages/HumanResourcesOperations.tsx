@@ -89,6 +89,14 @@ export type HrSiteOption = {
   name: string;
 };
 
+export type HrAttendanceDeepLink = {
+  date: string;
+  userId: number;
+  autoCorrect?: boolean;
+  requestId?: number;
+  token: string;
+};
+
 type AttendanceException = {
   id: number;
   user_id: number;
@@ -180,6 +188,8 @@ export default function HumanResourcesOperations({
   factorySites = [],
   refreshToken = 0,
   canCorrectAttendance = false,
+  deepLinkTarget = null,
+  onDeepLinkConsumed,
 }: {
   tab: OperationsTab;
   employees: HrEmployee[];
@@ -187,6 +197,8 @@ export default function HumanResourcesOperations({
   factorySites?: HrSiteOption[];
   refreshToken?: number;
   canCorrectAttendance?: boolean;
+  deepLinkTarget?: HrAttendanceDeepLink | null;
+  onDeepLinkConsumed?: () => void;
 }) {
   const isEn = i18n.language === "en";
   const tx = (ar: string, en: string) => (isEn ? en : ar);
@@ -211,8 +223,10 @@ export default function HumanResourcesOperations({
   const [violations, setViolations] = useState<Violation[]>([]);
 
   const [correctionRow, setCorrectionRow] = useState<DailyAttendanceRow | null>(null);
+  const [correctionRequestId, setCorrectionRequestId] = useState<number | undefined>(undefined);
   const [drilldownEmployee, setDrilldownEmployee] = useState<PeriodAttendanceSummaryRow | null>(null);
   const [drilldownVersion, setDrilldownVersion] = useState(0);
+  const consumedDeepLinkRef = useRef<string | null>(null);
 
   const [attendanceExceptions, setAttendanceExceptions] = useState<AttendanceException[]>([]);
   const [exceptionsLoading, setExceptionsLoading] = useState(false);
@@ -352,10 +366,36 @@ export default function HumanResourcesOperations({
   }, [load, refreshToken]);
 
   useEffect(() => {
-    if (userFilter && !filteredEmployees.some((emp) => String(emp.id) === userFilter)) {
+    if (tab !== "audit" || !deepLinkTarget) return;
+    if (consumedDeepLinkRef.current === deepLinkTarget.token) return;
+    setAuditDate(deepLinkTarget.date);
+    setSectionFilter("");
+    setShiftFilter("");
+    setStatusFilter("");
+    setSiteFilter("");
+    setSearchText("");
+    setUserFilter(String(deepLinkTarget.userId));
+  }, [tab, deepLinkTarget]);
+
+  useEffect(() => {
+    if (tab !== "audit" || !deepLinkTarget || !dailyData) return;
+    if (consumedDeepLinkRef.current === deepLinkTarget.token) return;
+    if (dailyData.date !== deepLinkTarget.date) return;
+    const matched = dailyData.rows.find((row) => row.userId === deepLinkTarget.userId);
+    if (!matched) return;
+    consumedDeepLinkRef.current = deepLinkTarget.token;
+    if (deepLinkTarget.autoCorrect && canCorrectAttendance) {
+      setCorrectionRow(matched);
+      setCorrectionRequestId(deepLinkTarget.requestId);
+    }
+    onDeepLinkConsumed?.();
+  }, [tab, deepLinkTarget, dailyData, canCorrectAttendance, onDeepLinkConsumed]);
+
+  useEffect(() => {
+    if (userFilter && employees.length > 0 && !filteredEmployees.some((emp) => String(emp.id) === userFilter)) {
       setUserFilter("");
     }
-  }, [filteredEmployees, userFilter]);
+  }, [employees.length, filteredEmployees, userFilter]);
 
   const saveAttendanceException = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1322,8 +1362,12 @@ export default function HumanResourcesOperations({
       {canCorrectAttendance && correctionRow && (
         <AttendanceCorrectionModal
           row={correctionRow}
-          onClose={() => setCorrectionRow(null)}
-          onSaved={handleCorrectionSaved}
+          initialRequestId={correctionRequestId}
+          onClose={() => { setCorrectionRow(null); setCorrectionRequestId(undefined); }}
+          onSaved={(message) => {
+            setCorrectionRequestId(undefined);
+            handleCorrectionSaved(message);
+          }}
         />
       )}
 
