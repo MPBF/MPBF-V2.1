@@ -987,6 +987,7 @@ const english: Record<string, string> = {
   "امتثال الموظفين": "Employee compliance",
   "الموارد البشرية · التشغيل": "Human resources · Operations",
   "تصحيح الحضور": "Attendance correction",
+  "تصحيح حضور": "Attendance correction",
   "سجل الحضور": "Attendance record",
   "تم حفظ هوية المصنع وإعدادات التشغيل": "Factory identity and operating settings saved",
   "نوع الملف غير مدعوم. استخدم PNG أو JPEG أو GIF أو WebP أو BMP أو AVIF.": "Unsupported file type. Use PNG, JPEG, GIF, WebP, BMP, or AVIF.",

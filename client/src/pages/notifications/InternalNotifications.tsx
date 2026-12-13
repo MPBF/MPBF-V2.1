@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "wouter";
-import { INTERNAL_SEND_PERMISSIONS, hasNotificationPermission, notificationDestinations, safeNotificationLink, type InternalNotification } from "../../../../shared/internal-notifications";
+import { INTERNAL_SEND_PERMISSIONS, hasNotificationPermission, isHrAttendanceDeepLink, notificationDestinations, safeNotificationLink, type InternalNotification } from "../../../../shared/internal-notifications";
 import i18n from "../../i18n";
 import { api } from "../../lib/app-api";
 import { formatNumber } from "../../lib/format-number";
@@ -56,8 +56,24 @@ export default function InternalNotifications({ user }: { user: User }) {
         <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{row.body}</p>
         <time dateTime={row.created_at}>{new Intl.DateTimeFormat(i18n.language === "en" ? "en-GB" : "ar-SA-u-nu-latn", { dateStyle: "medium", timeStyle: "short", calendar: "gregory", timeZone: "Asia/Riyadh" }).format(new Date(row.created_at))}</time>
         <div className="notify-toolbar">
-          {link && <Link className="btn btn-muted" href={link}>{tx("فتح الصفحة المرتبطة", "Open linked page")}</Link>}
-          {!row.read_at && <button className="btn btn-primary" disabled={busy} onClick={() => void mark(row.id)}>{tx("تحديد كمقروء", "Mark as read")}</button>}
+          {link && (
+            <Link
+              className={isHrAttendanceDeepLink(link) ? "btn btn-primary" : "btn btn-muted"}
+              href={link}
+              onClick={() => {
+                if (!row.read_at) {
+                  void api(`/notifications/internal/${row.id}/read`, { method: "POST", body: "{}" })
+                    .then(() => changed())
+                    .catch(() => {});
+                }
+              }}
+            >
+              {isHrAttendanceDeepLink(link)
+                ? tx("فتح سجل اليوم للتعديل", "Open day's record to edit")
+                : tx("فتح الصفحة المرتبطة", "Open linked page")}
+            </Link>
+          )}
+          {!row.read_at && <button className="btn btn-muted" disabled={busy} onClick={() => void mark(row.id)}>{tx("تحديد كمقروء", "Mark as read")}</button>}
         </div>
       </article>;
     })}</div>

@@ -14,6 +14,11 @@ import { reconcileAttendanceSessions } from "./attendance-session-expiry";
 import { aggregatePeriodSummary, computeDailyAttendanceRange, filterDailyAttendanceRows, summarizeDailyCounts } from "./hr-daily-attendance";
 import { parseTimeMinutes } from "./shift-geofence";
 import { isCalendarDate } from "./self-service-inputs";
+import type { CorrectionAction } from "../shared/attendance-correction-time";
+import {
+  applyCorrectionRequestInTransaction,
+  notifyEmployeeOfCorrectionDecision,
+} from "./attendance-correction-requests";
 import { attendanceDay, calculateAttendanceSession, calculateLegacyAttendanceSession } from "../shared/attendance-calculation";
 
 const router = Router();
@@ -502,6 +507,96 @@ router.post("/attendance-corrections", requireAnyPermission("manage_attendance",
 
 router.post("/attendance-corrections/bulk", requireAnyPermission("manage_attendance", "admin"), handle(async (req, res) => {
   res.json(await correctAttendanceBulk(bulkCorrectionInput.parse(req.body), req.user!.id));
+}));
+
+const correctionRequestDecisionInput = z.object({
+  status: z.enum(["approved", "rejected"]),
+  response: z.string().trim().max(4000).optional(),
+  skip_apply: z.boolean().optional(),
+}).strict();
+
+router.get("/correction-requests", requireAnyPermission("manage_attendance", "admin"), handle(async (req, res) => {
+  const userId = positiveId(req.query.user_id, "الموظف");
+  const shiftDate = textFilter(req.query.shift_date, 10);
+  const requestId = positiveId(req.query.request_id, "الطلب");
+  if (shiftDate) dayRange(shiftDate);
+  const conditions: SQL[] = [eq(administrative_requests.type, "correction")];
+  if (userId) conditions.push(eq(administrative_requests.user_id, userId));
+  if (shiftDate) conditions.push(eq(administrative_requests.correction_date, shiftDate));
+  if (requestId) conditions.push(eq(administrative_requests.id, requestId));
+  const rows = await db
+    .select({
+      id: administrative_requests.id,
+      user_id: administrative_requests.user_id,
+      title: administrative_requests.title,
+      details: administrative_requests.details,
+      correction_date: administrative_requests.correction_date,
+      correction_action: administrative_requests.correction_action,
+      correction_time: administrative_requests.correction_time,
+      correction_session_id: administrative_requests.correction_session_id,
+      status: administrative_requests.status,
+      response: administrative_requests.response,
+      created_at: administrative_requests.created_at,
+      responded_at: administrative_requests.responded_at,
+    })
+    .from(administrative_requests)
+    .where(and(...conditions))
+    .orderBy(desc(administrative_requests.created_at), desc(administrative_requests.id))
+    .limit(20);
+  res.json(rows);
+}));
+
+router.patch("/correction-requests/:id", requireAnyPermission("manage_attendance", "admin"), handle(async (req, res) => {
+  const id = positiveId(req.params.id, "الطلب");
+  if (!id) throw Object.assign(new Error("معرّف الطلب غير صالح"), { status: 400 });
+  const input = correctionRequestDecisionInput.parse(req.body);
+  const updated = await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(administrative_requests)
+      .where(and(
+        eq(administrative_requests.id, id),
+        eq(administrative_requests.type, "correction"),
+      ))
+      .limit(1)
+      .for("update");
+    if (!existing) throw Object.assign(new Error("طلب التصحيح غير موجود"), { status: 404 });
+    if (input.status === "approved" && existing.status !== "approved" && !input.skip_apply) {
+      await applyCorrectionRequestInTransaction(tx, existing, req.user!.id, input.response);
+    }
+    const [row] = await tx
+      .update(administrative_requests)
+      .set({
+        status: input.status,
+        response: input.response || null,
+        responded_at: new Date(),
+      })
+      .where(eq(administrative_requests.id, id))
+      .returning({
+        id: administrative_requests.id,
+        user_id: administrative_requests.user_id,
+        status: administrative_requests.status,
+        response: administrative_requests.response,
+        responded_at: administrative_requests.responded_at,
+        correction_date: administrative_requests.correction_date,
+        correction_action: administrative_requests.correction_action,
+        correction_time: administrative_requests.correction_time,
+        correction_session_id: administrative_requests.correction_session_id,
+      });
+    if (existing.correction_date && existing.correction_action && existing.correction_time) {
+      await notifyEmployeeOfCorrectionDecision(tx, {
+        actorId: req.user!.id,
+        employeeId: existing.user_id,
+        status: input.status,
+        correctionDate: existing.correction_date,
+        correctionAction: existing.correction_action as CorrectionAction,
+        correctionTime: existing.correction_time,
+        response: input.response,
+      });
+    }
+    return row;
+  });
+  res.json(updated);
 }));
 
 router.get("/attendance-corrections", handle(async (req, res) => {

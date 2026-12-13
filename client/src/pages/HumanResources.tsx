@@ -2,9 +2,10 @@ import i18n, { intlLocale, localizedName, translate } from "../i18n";
 import { hrApi as api } from "../lib/hr-api";
 import { Check, ClipboardList, Clock3, Edit3, Eye, FileDown, FileSpreadsheet, MapPin, Plus, Power, Printer, Search, ShieldAlert, Trash2, UserRoundCheck, UsersRound, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useSearchParams } from "wouter";
 import { useAccessibleDialog } from "../lib/use-accessible-dialog";
 
-import HumanResourcesOperations from "./HumanResourcesOperations";
+import HumanResourcesOperations, { type HrAttendanceDeepLink } from "./HumanResourcesOperations";
 import SelfServiceAdmin from "./SelfServiceAdmin";
 import PageHero from "../components/PageHero";
 import "./human-resources.css";
@@ -157,9 +158,60 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [tab, setTab] = useState<"shifts" | "audit" | "report" | "violations" | "requests" | "payroll">(canManageHr ? "shifts" : "payroll");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [tab, setTab] = useState<"shifts" | "audit" | "report" | "violations" | "requests" | "payroll">(() => {
+    const requested = searchParams.get("tab");
+    if (requested === "audit" && canManageHr) return "audit";
+    if (requested === "requests" && canReviewRequests && canManageHr) return "requests";
+    return canManageHr ? "shifts" : "payroll";
+  });
+  const [deepLinkTarget, setDeepLinkTarget] = useState<HrAttendanceDeepLink | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [payrollDirty, setPayrollDirty] = useState(false);
+
+  const urlTab = searchParams.get("tab");
+  const urlDate = searchParams.get("date");
+  const urlUserId = searchParams.get("user_id");
+  const urlCorrect = searchParams.get("correct");
+  const urlRequestId = searchParams.get("request_id");
+
+  useEffect(() => {
+    if (!canManageHr) return;
+    if (urlTab === "audit" && urlDate && /^\d{4}-\d{2}-\d{2}$/.test(urlDate) && urlUserId && /^[1-9]\d*$/.test(urlUserId)) {
+      setTab("audit");
+      setDeepLinkTarget({
+        date: urlDate,
+        userId: Number(urlUserId),
+        autoCorrect: urlCorrect === "1",
+        requestId: urlRequestId && /^[1-9]\d*$/.test(urlRequestId) ? Number(urlRequestId) : undefined,
+        token: `${urlDate}:${urlUserId}:${urlCorrect || ""}:${urlRequestId || ""}`,
+      });
+    } else if (urlTab === "requests" && canReviewRequests) {
+      setTab("requests");
+    }
+  }, [canManageHr, canReviewRequests, urlTab, urlDate, urlUserId, urlCorrect, urlRequestId]);
+
+  const clearAttendanceDeepLink = useCallback(() => {
+    setDeepLinkTarget(null);
+    if (searchParams.has("correct") || searchParams.has("request_id")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("correct");
+      next.delete("request_id");
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  const openAttendanceDay = useCallback((date: string, userId: number, requestId?: number) => {
+    if (!canManageHr) return;
+    setTab("audit");
+    setDeepLinkTarget({
+      date,
+      userId,
+      autoCorrect: true,
+      requestId,
+      token: `${date}:${userId}:1:${requestId ?? ""}:${Date.now()}`,
+    });
+  }, [canManageHr]);
 
   const closeShift = () => {
     if (busy === "shift") return;
@@ -441,7 +493,7 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
     </section>
     </>}
 
-    {tab === "requests" && canReviewRequests && <SelfServiceAdmin mode="requests" refreshToken={refreshToken} />}
+    {tab === "requests" && canReviewRequests && <SelfServiceAdmin mode="requests" refreshToken={refreshToken} onOpenAttendanceDay={openAttendanceDay} />}
     {tab === "payroll" && canViewPayroll && <Suspense fallback={<p role="status">{isEn ? "Loading payroll…" : "جارٍ تحميل المسير…"}</p>}><MonthlyPayroll canManage={canManagePayroll} refreshToken={refreshToken} onDirtyChange={setPayrollDirty} /></Suspense>}
     {canManageHr && tab !== "shifts" && tab !== "requests" && tab !== "payroll" && (
       <HumanResourcesOperations
@@ -451,6 +503,8 @@ export default function HumanResources({ canReviewRequests, canManageHr = true, 
         factorySites={data.factorySites}
         refreshToken={refreshToken}
         canCorrectAttendance={canCorrectAttendance}
+        deepLinkTarget={deepLinkTarget}
+        onDeepLinkConsumed={clearAttendanceDeepLink}
       />
     )}
     </div>
