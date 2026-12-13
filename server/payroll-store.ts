@@ -4,10 +4,17 @@ import {
 } from "@shared/schema";
 import {
   findPayrollSalaryMismatches,
+  PAYROLL_REVIEWS_DEFAULT_LIMIT,
+  PAYROLL_REVIEWS_MAX_LIMIT,
+  PAYROLL_REVIEWS_MAX_OFFSET,
   type PayrollEntry,
   type PayrollMonth,
   type PayrollPayslip,
+  type PayrollReview,
+  type PayrollReviewPage,
+  type PayrollRuleSnapshot,
   type PayrollSavedReport,
+  type SalaryProfile,
   type SelfPayslipSummary,
 } from "@shared/payroll";
 import { db } from "./db";
@@ -35,12 +42,97 @@ export async function readPayrollReview(month: string, revision: number): Promis
     totals: Object.fromEntries(Object.entries(review.totals).filter(([id]) => allowed.has(Number(id)))), employees };
 }
 
-export async function readPayrollMonth(month: string): Promise<PayrollMonth> {
+/** Paginated lightweight metadata for a month's immutable financial reviews; never loads entries/totals blobs. */
+export async function readPayrollReviewsPage(
+  month: string,
+  options?: { limit?: number; offset?: number },
+): Promise<PayrollReviewPage> {
   monthDays(month);
-  const [[snapshot], salaryDefaults, ruleDefaults] = await Promise.all([
+  const limit = options?.limit ?? PAYROLL_REVIEWS_DEFAULT_LIMIT;
+  const offset = options?.offset ?? 0;
+  if (
+    !Number.isInteger(limit) || limit < 1 || limit > PAYROLL_REVIEWS_MAX_LIMIT ||
+    !Number.isInteger(offset) || offset < 0 || offset > PAYROLL_REVIEWS_MAX_OFFSET
+  ) {
+    payrollError("Invalid payroll review pagination.", 400);
+  }
+  const [[countRow], rows] = await Promise.all([
+    db.select({ count: sql<number>`count(*)::int` }).from(payroll_reviews).where(eq(payroll_reviews.month, month)),
+    db.select({
+      id: payroll_reviews.id,
+      revision: payroll_reviews.revision,
+      action: payroll_reviews.action,
+      actor_id: payroll_reviews.actor_id,
+      reason: payroll_reviews.reason,
+      created_at: payroll_reviews.created_at,
+    })
+      .from(payroll_reviews)
+      .where(eq(payroll_reviews.month, month))
+      .orderBy(desc(payroll_reviews.revision))
+      .limit(limit)
+      .offset(offset),
+  ]);
+  const total = countRow?.count ?? 0;
+  return {
+    month,
+    total,
+    limit,
+    offset,
+    hasMore: offset + rows.length < total,
+    reviews: rows.map(row => ({
+      id: row.id,
+      revision: row.revision,
+      action: row.action,
+      actorId: row.actor_id,
+      reason: row.reason,
+      createdAt: row.created_at.toISOString(),
+    })),
+  };
+}
+
+/** Load one immutable saved financial review on demand, respecting attendance visibility. */
+export async function readPayrollReviewDetail(month: string, revision: number): Promise<PayrollReview> {
+  monthDays(month);
+  const [review] = await db.select().from(payroll_reviews).where(and(
+    eq(payroll_reviews.month, month), eq(payroll_reviews.revision, revision),
+  ));
+  if (!review) payrollError("Saved payroll revision was not found for this month.", 404);
+  const referencedIds = Array.from(new Set([
+    ...review.entries.map(entry => entry.userId),
+    ...Object.keys(review.totals).map(Number).filter(id => Number.isInteger(id) && id > 0),
+  ]));
+  const visibleUsers = referencedIds.length
+    ? await db.select({ id: users.id }).from(users).where(and(
+        eq(users.include_in_attendance, true),
+        sql`${users.id} IN (${sql.join(referencedIds.map(id => sql`${id}`), sql`, `)})`,
+      ))
+    : [];
+  const allowed = new Set(visibleUsers.map(user => user.id));
+  return {
+    id: review.id,
+    revision: review.revision,
+    action: review.action,
+    actorId: review.actor_id,
+    reason: review.reason,
+    createdAt: review.created_at.toISOString(),
+    entries: review.entries.filter(entry => allowed.has(entry.userId)),
+    totals: Object.fromEntries(Object.entries(review.totals).filter(([id]) => allowed.has(Number(id)))),
+  };
+}
+
+export async function readPayrollMonth(
+  month: string,
+  options?: { includeReviewCount?: boolean },
+): Promise<PayrollMonth> {
+  monthDays(month);
+  const includeReviewCount = options?.includeReviewCount ?? true;
+  const [[snapshot], salaryDefaults, ruleDefaults, reviewCountRows] = await Promise.all([
     db.select().from(payroll_months).where(eq(payroll_months.month, month)),
     readSalaryDefaults(),
     readPayrollRules(month),
+    includeReviewCount
+      ? db.select({ count: sql<number>`count(*)::int` }).from(payroll_reviews).where(eq(payroll_reviews.month, month))
+      : Promise.resolve([{ count: 0 }]),
   ]);
   const storedEntries = snapshot?.entries ?? [];
   const roster = await db.select({
@@ -56,25 +148,49 @@ export async function readPayrollMonth(month: string): Promise<PayrollMonth> {
   const visibleSalaryDefaults = Object.fromEntries(
     Object.entries(salaryDefaults).filter(([id]) => allowed.has(Number(id))),
   );
-  const reviews = await db.select().from(payroll_reviews).where(eq(payroll_reviews.month, month)).orderBy(payroll_reviews.revision);
-  return { month, revision: snapshot?.revision ?? 0, status: snapshot?.status === "approved" ? "approved" : "draft",
+  return {
+    month,
+    revision: snapshot?.revision ?? 0,
+    status: snapshot?.status === "approved" ? "approved" : "draft",
     canReopen: false,
-    reviews: reviews.map(review => ({ id: review.id, revision: review.revision, action: review.action,
-      totals: Object.fromEntries(Object.entries(review.totals).filter(([id]) => allowed.has(Number(id)))),
-      actorId: review.actor_id, reason: review.reason, createdAt: review.created_at.toISOString(),
-      entries: review.entries.filter(entry => allowed.has(entry.userId)) })),
-    employees: roster, ruleDefaults, configIssues: payrollConfigIssues(entries, snapshot?.status === "approved" || ruleDefaults.configured),
+    reviewCount: reviewCountRows[0]?.count ?? 0,
+    employees: roster,
+    ruleDefaults,
+    configIssues: payrollConfigIssues(entries, snapshot?.status === "approved" || ruleDefaults.configured),
     salaryDefaults: visibleSalaryDefaults,
     salaryMismatches: findPayrollSalaryMismatches(entries, visibleSalaryDefaults),
-    entries, totals: payrollTotals(entries, month) };
+    entries,
+    totals: payrollTotals(entries, month),
+  };
 }
 
-export async function actualPayrollMonth(month: string, previous: PayrollEntry[]) {
+export async function actualPayrollMonth(
+  month: string,
+  previous: PayrollEntry[],
+  context?: {
+    salaryDefaults?: Record<string, SalaryProfile>;
+    ruleDefaults?: PayrollRuleSnapshot & { configured: boolean };
+  },
+) {
   const dates = monthDays(month);
-  const [roster, attendance] = await Promise.all([readPayrollMonth(month),
-    loadReconciledAttendance({ from: dates[0], to: dates[dates.length - 1] })]);
-  return reconciledPayrollEntries(month, attendance.employees, attendance.dailyRows, previous, roster.salaryDefaults ?? {},
-    roster.ruleDefaults!).map(entry => ({ ...entry, ruleSnapshot: validPayrollRules(entry.ruleSnapshot) ? entry.ruleSnapshot : undefined }));
+  const [salaryDefaults, ruleDefaults, attendance] = await Promise.all([
+    context?.salaryDefaults
+      ? Promise.resolve(context.salaryDefaults)
+      : (async () => {
+          const [allDefaults, visibleUsers] = await Promise.all([
+            readSalaryDefaults(),
+            db.select({ id: users.id }).from(users).where(eq(users.include_in_attendance, true)),
+          ]);
+          const allowed = new Set(visibleUsers.map(user => user.id));
+          return Object.fromEntries(
+            Object.entries(allDefaults).filter(([id]) => allowed.has(Number(id))),
+          );
+        })(),
+    context?.ruleDefaults ? Promise.resolve(context.ruleDefaults) : readPayrollRules(month),
+    loadReconciledAttendance({ from: dates[0], to: dates[dates.length - 1] }),
+  ]);
+  return reconciledPayrollEntries(month, attendance.employees, attendance.dailyRows, previous, salaryDefaults, ruleDefaults)
+    .map(entry => ({ ...entry, ruleSnapshot: validPayrollRules(entry.ruleSnapshot) ? entry.ruleSnapshot : undefined }));
 }
 
 function sanitizeSelfPayslipEntry(entry: PayrollEntry): PayrollEntry {

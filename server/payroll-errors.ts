@@ -9,6 +9,7 @@ export function arabicPayrollError(message: string) {
     [/Factory payroll configuration/i, "ثوابت الرواتب في إعدادات المصنع مفقودة أو غير صالحة. راجع ساعات الأساس وعلاوة الإضافي."],
     [/Employee attendance visibility changed/i, "تغير خيار ظهور أحد الموظفين في الحضور. حدّث المسير وأنشئ معاينة جديدة قبل الحفظ."],
     [/Saved payroll revision was not found/i, "المراجعة المحفوظة غير موجودة للشهر المختار."],
+    [/Invalid payroll review pagination/i, "معاملات ترقيم صفحات المراجعات غير صالحة."],
     [/invalid monthly totals/i, "أدخل مجموع ساعات الإضافي من 0 إلى 744 ومجموع أيام الغياب من 0 إلى 30 بأرقام عشرية حتى منزلتين؛ أدخل صفرًا بدل ترك أحد الحقلين فارغًا."],
     [/missing salary profile|missing positive basic salary/i, "سجّل راتبًا أساسيًا موجبًا للموظف في رواتب المستخدمين، أو صحّح راتبه في المسير، ثم أعد المعاينة."],
     [/Invalid monthly payroll summary/i, "إجماليات المسير غير صالحة. تحقق من الراتب وساعات الإضافي وأيام الغياب."],
