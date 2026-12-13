@@ -57,7 +57,7 @@ type ActiveShift = {
 type SessionPolicy = { scheduledAttendance?: boolean; sites?: { id?: string; name?: string; latitude?: number; longitude?: number; radiusMeters: number }[]; gpsAccuracyEnforced?: boolean; gpsAccuracyThresholdMeters?: number; maxSessionMinutes: number; basicWindowMinutes: number; basicBreakMinutes: number; geofenceEnabled: boolean; centerLat: number | null; centerLng: number | null; radiusMeters: number | null; configured: boolean };
 type CurrentSession = { id: number; shiftDate?: string; accountingDay?: string; accountingday?: string; incomplete?: boolean; sessionStatus?: "open" | "completed" | "missing_checkout"; startedAt?: string | null; startAt?: string | null; start?: string | null; checkInAt?: string | null; windowEndAt?: string | null; endedAt?: string | null; end?: string | null; gpsAccuracyEnforced?: boolean; gpsAccuracyThresholdMeters?: number };
 type AttendanceBlockReason = { code: string; messageAr: string; messageEn: string };
-type AttendanceData = { events: AttendanceEvent[]; dayStatuses?: AttendanceDayStatus[]; dayShifts?: Record<string, { nameAr: string; nameEn: string | null }>; absenceAssessmentBlocked?: boolean; status: "out" | "working" | "break"; month: string; daysPresent: number; currentSession?: CurrentSession | null; unresolvedIncompleteSession?: { id: number; shiftDate: string } | null; activeShift: ActiveShift | null; withinShiftWindow: boolean; allowedActions?: string[]; checkInBlockReason?: AttendanceBlockReason | null; policy?: SessionPolicy; serverNow: string; workedSeconds: number; sessionStartedAt: string | null; actionTimes: Partial<Record<AttendanceAction, string>> };
+type AttendanceData = { events: AttendanceEvent[]; dayStatuses?: AttendanceDayStatus[]; offDays?: string[]; dayShifts?: Record<string, { nameAr: string; nameEn: string | null }>; absenceAssessmentBlocked?: boolean; status: "out" | "working" | "break"; month: string; daysPresent: number; currentSession?: CurrentSession | null; unresolvedIncompleteSession?: { id: number; shiftDate: string } | null; activeShift: ActiveShift | null; withinShiftWindow: boolean; allowedActions?: string[]; checkInBlockReason?: AttendanceBlockReason | null; policy?: SessionPolicy; serverNow: string; workedSeconds: number; sessionStartedAt: string | null; actionTimes: Partial<Record<AttendanceAction, string>> };
 
 class ApiError extends Error {
   status: number;
@@ -292,13 +292,33 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
       ? serverActions.filter((action): action is AttendanceAction => valid.has(action as AttendanceAction))
       : legacyAttendanceActions;
   }, [attendance?.allowedActions, legacyAttendanceActions]);
-  const attendanceDays = useMemo(
-    () => groupAttendanceEventsByDay(
+  const attendanceDays = useMemo(() => {
+    const grouped = groupAttendanceEventsByDay(
       attendance?.events ?? [],
       (attendance?.dayStatuses ?? []).filter(({ status }) => !attendance?.absenceAssessmentBlocked || status !== "absent"),
-    ),
-    [attendance?.events, attendance?.dayStatuses, attendance?.absenceAssessmentBlocked],
-  );
+    );
+    const byDay = new Map(grouped.map((entry) => [entry.day, entry]));
+    const offDaySet = new Set(attendance?.offDays ?? []);
+    const month = attendance?.month || riyadhTodayIso().slice(0, 7);
+    const today = attendance?.serverNow
+      ? new Date(new Date(attendance.serverNow).getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10)
+      : riyadhTodayIso();
+
+    for (let dayNum = 1; dayNum <= 31; dayNum++) {
+      const day = `${month}-${String(dayNum).padStart(2, "0")}`;
+      const parsed = new Date(`${day}T00:00:00Z`);
+      if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== day) break;
+      if (day > today) break;
+      const existing = byDay.get(day);
+      if (!existing) {
+        byDay.set(day, { day, events: [], ...(offDaySet.has(day) ? { status: "leave" as const } : {}) });
+      } else if (existing.events.length === 0 && !existing.status && offDaySet.has(day)) {
+        byDay.set(day, { ...existing, status: "leave" as const });
+      }
+    }
+
+    return Array.from(byDay.values()).sort((a, b) => a.day.localeCompare(b.day));
+  }, [attendance?.events, attendance?.dayStatuses, attendance?.offDays, attendance?.absenceAssessmentBlocked, attendance?.month, attendance?.serverNow]);
 
   const correctionDayOptions = useMemo(() => {
     const map = new Map<string, { day: string; events: AttendanceEvent[]; status?: "absent" | "leave" }>();
@@ -760,7 +780,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
                     <span className="self-attendance-event-action"><Icon size={14} aria-hidden="true" />{translate(actionNames[event.action])}</span>
                     <time dateTime={event.occurred_at} aria-label={timestampLabel} title={timestampLabel}>{actionTime(event.occurred_at)}</time>
                   </div>;
-                }) : status && <span className={`self-attendance-day-status status-${status}`}>{translate(status === "absent" ? "غائب" : "إجازة")}</span>}
+                }) : status ? <span className={`self-attendance-day-status status-${status}`}>{translate(status === "absent" ? "غائب" : "إجازة")}</span> : <span className="self-muted">—</span>}
               </div>
             </article>;
             })}
