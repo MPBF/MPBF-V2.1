@@ -67,8 +67,11 @@ body {
 }
 /* Arabic joins need natural spacing. Keep paper typography and explicit English intact. */
 @media screen {
-  html:lang(ar) :is(.shell, .login-redesign, .modal-backdrop, [role="dialog"]) :is(h1,h2,h3,h4,p,label,button,a,th,td,small,span,strong):not(:lang(en)) {
+  html:lang(ar) :is(.shell, .login-redesign, .modal-backdrop, [role="dialog"]) :is(h1,h2,h3,h4,p,div,label,button,a,th,td,small,span,strong):not(:lang(en)) {
     letter-spacing: normal;
+  }
+  html:lang(ar) :is(.shell, .login-redesign, .modal-backdrop, [role="dialog"]) :is(.eyebrow, [class*="kicker"], [class*="eyebrow"], [class*="overline"]):not(:lang(en)) {
+    font-family: var(--font-ui);
   }
 }
 button, input, select, textarea { font: inherit; }
