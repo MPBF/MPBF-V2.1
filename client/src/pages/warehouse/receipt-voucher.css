@@ -100,11 +100,12 @@
   background: #e7f0e5;
 }
 .production .receipt-voucher-saved.is-pending { padding-block: 9px; background: #f0f2e8; border-inline-start-color: #a8784c; }
-.production .receipt-voucher-pending-number { color: #826748; font: 600 10px "IBM Plex Mono", monospace; }
+.production .receipt-voucher-pending-number { color: #826748; font-family: var(--font-ui); font-size: 10px; font-weight: 600; }
 .production .receipt-voucher-saved > div { display: grid; gap: 3px; }
 .production .receipt-voucher-saved strong { color: #37654a; font-size: 12px; }
 .production .receipt-voucher-saved small { color: #849588; font-size: 9px; }
-.production .receipt-voucher-saved bdi { color: #2e5744; font: 700 12px "IBM Plex Mono", monospace; }
+.production .receipt-voucher-saved bdi { color: #2e5744; font-family: var(--font-ui); font-size: 12px; font-weight: 700; }
+.production .receipt-voucher-saved bdi.mono { font-family: "IBM Plex Mono", monospace; }
 .production .receipt-voucher-dialog form { padding: 15px clamp(14px, 3vw, 28px) 22px; }
 .production .receipt-voucher-table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid #dce6dd; }
 .production .receipt-voucher-table { width: 100%; min-width: 0; border-collapse: collapse; table-layout: fixed; }

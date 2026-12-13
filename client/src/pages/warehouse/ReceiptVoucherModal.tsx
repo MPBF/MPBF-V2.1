@@ -264,7 +264,7 @@ export function ReceiptVoucherModal(props: Props) {
               {savedReceipt && <strong>{t.saved}</strong>}
               <small>{t.voucher}</small>
               {savedReceipt ? (
-                <bdi data-receipt-voucher-number>{savedReceipt.voucher_number}</bdi>
+                <bdi className="mono" data-receipt-voucher-number>{savedReceipt.voucher_number}</bdi>
               ) : (
                 <span className="receipt-voucher-pending-number">{t.assignedOnSave}</span>
               )}

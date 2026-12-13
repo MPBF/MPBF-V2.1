@@ -4,7 +4,7 @@
 .roll-label-controls .prod-card-head { align-items: flex-start; }
 .roll-label-controls .prod-card-head h3 { margin: 0; }
 .roll-label-controls .prod-card-head p { margin: 5px 0 0; max-width: 700px; color: var(--prod-muted); font-size: 12px; line-height: 1.55; }
-.roll-label-count { flex: 0 0 auto; padding: 6px 9px; border: 1px solid var(--prod-line); background: var(--theme-roll-labels-roll-label-count-surface); font: 700 11px "IBM Plex Mono", monospace; }
+.roll-label-count { flex: 0 0 auto; padding: 6px 9px; border: 1px solid var(--prod-line); background: var(--theme-roll-labels-roll-label-count-surface); font-family: var(--font-ui); font-size: 11px; font-weight: 700; }
 .roll-label-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .roll-label-search { display: flex; align-items: center; gap: 8px; flex: 1 1 240px; min-width: 190px; min-height: 42px; padding: 0 10px; border: 1px solid var(--theme-roll-labels-roll-label-search-border); background: var(--theme-roll-labels-roll-label-search-surface); }
 .roll-label-search svg { width: 16px; height: 16px; color: var(--prod-muted); flex: 0 0 auto; }

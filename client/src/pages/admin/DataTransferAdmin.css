@@ -13,7 +13,7 @@
 .transfer-facts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1px; border:1px solid var(--line); background:var(--line); }
 .transfer-fact { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 15px; background:var(--panel); min-width:0; }
 .transfer-fact span { font-size:12px; color:var(--muted); }
-.transfer-fact strong { color:var(--teal-deep); font:600 12px "IBM Plex Mono",monospace; direction:ltr; }
+.transfer-fact strong { color:var(--teal-deep); font-family:var(--font-ui); font-size:12px; font-weight:600; }
 .transfer-section { min-width:0; }
 .transfer-section .panel-head { flex-wrap:wrap; }
 .transfer-section .panel-head p { margin:3px 0 0; color:var(--muted); font-size:12px; }
@@ -66,7 +66,7 @@
 .transfer-import-target { margin-top:8px; }
 .transfer-import-target > span { color:var(--muted); }
 .transfer-import-target code { margin-inline-start:auto; direction:ltr; font:10px "IBM Plex Mono",monospace; overflow-wrap:anywhere; }
-.transfer-file-type { padding:8px 10px; background:var(--theme-data-transfer-admin-transfer-statusline-surface); border:1px solid var(--line); color:var(--teal-deep); font:11px "IBM Plex Mono",monospace; }
+.transfer-file-type { padding:8px 10px; background:var(--theme-data-transfer-admin-transfer-statusline-surface); border:1px solid var(--line); color:var(--teal-deep); font-family:var(--font-ui); font-size:11px; }
 .transfer-mapping-heading { padding:10px 0; border-top:1px solid var(--line); }
 .transfer-flow-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px; align-items:start; }
 .transfer-field { display:grid; gap:6px; min-width:0; }

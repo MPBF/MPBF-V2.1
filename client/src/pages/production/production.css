@@ -249,7 +249,7 @@
 .film-group-customer { display:flex; flex-wrap:wrap; align-items:baseline; gap:5px 12px; min-width:0; flex:1; }
 .film-group-customer strong { color:var(--prod-deep); font-size:13px; }
 .film-group-customer > span { font-size:13px; font-weight:700; overflow-wrap:anywhere; }
-.film-group-count { flex:none; color:var(--prod-deep); font:700 12px "IBM Plex Mono",monospace; white-space:nowrap; }
+.film-group-count { flex:none; color:var(--prod-deep); font-family:var(--font-ui); font-size:12px; font-weight:700; white-space:nowrap; }
 .film-group-count span { font-size:10px; font-weight:600; font-family:var(--font-ui); }
 .film-group-count span:lang(en) { font-family:"IBM Plex Mono",monospace; }
 .film-group-content { display:grid; gap:8px; padding:9px; border-top:1px solid var(--theme-production-film-order-group-border); }

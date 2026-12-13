@@ -106,7 +106,7 @@ export default function FilmOperatorOrders(props: Props) {
               <strong className="prod-number">{group.orderNumber}</strong>
               <span>{group.customerName}</span>
             </span>
-            <span className="film-group-count">{number(group.members.length, 0)} <span>{text("ordersUnit")}</span></span>
+            <span className="film-group-count"><bdi className="mono">{number(group.members.length, 0)}</bdi> <span>{text("ordersUnit")}</span></span>
             <ChevronDown aria-hidden="true" className={expanded ? "is-open" : ""} />
           </button>
           <div className="film-group-content" id={panelId} role="region" aria-labelledby={buttonId} hidden={!expanded}>

@@ -598,7 +598,7 @@ export default function RawMixingPage({ user }: RawMixingPageProps) {
             {state.records.map(record => <article className="raw-ops-record" key={record.id}>
               <div className="raw-ops-record-head">
                 <div><div className="raw-ops-record-machine" dir="ltr">{getMachine(record)}-{record.screw === "A" || record.screw === "B" ? record.screw : "—"}</div><div className="raw-ops-record-meta"><span>{tx("actor", en)}: {getActor(record)}</span><time dateTime={record.created_at}>{tx("date", en)}: {dateTime(record.created_at, en)}</time><span className="raw-ops-number">{formatMixNumber(record.id)}</span></div></div>
-                <div className="raw-ops-record-total">{tx("total", en)}: {formatNumber(record.total_kg)} kg</div>
+                <div className="raw-ops-record-total">{tx("total", en)}: <bdi className="mono">{formatNumber(record.total_kg)} kg</bdi></div>
               </div>
               <div className="raw-ops-record-lines">{record.items.map((item, index) => <div className="raw-ops-material-chip" key={`${item.material_id}-${index}`}><span lang="en" dir="ltr">{englishMaterialName(item.name)}</span><b className="raw-ops-number">{formatNumber(item.quantity_kg)} kg</b></div>)}</div>
               {record.notes && <p className="raw-ops-record-notes">{tx("comments", en)}: {record.notes}</p>}

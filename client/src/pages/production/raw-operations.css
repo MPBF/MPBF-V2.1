@@ -81,7 +81,7 @@
 .raw-ops-record-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 .raw-ops-record-machine { font-size: 14px; font-weight: 800; }
 .raw-ops-record-meta { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 4px; color: var(--raw-muted); font-size: 10px; }
-.raw-ops-record-total { color: var(--raw-deep); font: 700 13px "IBM Plex Mono", monospace; white-space: nowrap; }
+.raw-ops-record-total { color: var(--raw-deep); font-family: var(--font-ui); font-size: 13px; font-weight: 700; white-space: nowrap; }
 .raw-ops-record-lines { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }
 .raw-ops-material-chip { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; padding: 6px 8px; border: 1px solid var(--theme-raw-operations-raw-ops-material-chip-border); background: var(--theme-raw-operations-raw-ops-material-chip-surface); font-size: 11px; }
 .raw-ops-material-chip strong { color: var(--raw-deep); font: 700 10px "IBM Plex Mono", monospace; }
