@@ -124,7 +124,7 @@
 - [WhatsApp media retention](whatsapp-media-retention.md) — permanent private retention, 25 MiB/file and 10 GiB total; primary-only capture and separately approved live activation.
 - [Notification test isolation](notification-test-environment.md) — inherited provider settings can override synthetic webhook credentials even with a disposable database.
 - [Manual message confirmation](manual-message-confirmation.md) — preview expiry must not prevent recovery of an already committed batch after a lost response.
-- [Arabic interface typography](arabic-interface-typography.md) — user approved Noto Sans Arabic to improve Arabic UI readability and consistency.
+- [Arabic interface typography](arabic-interface-typography.md) — user switched Arabic UI font to locally hosted IBM Plex Sans Arabic; keep IBM Plex Mono and print/PDF fonts intact.
 - [Mobile layout viewport](mobile-layout-viewport.md) — emulated mobile innerWidth may expand around overflow and falsely pass width checks; compare the layout viewport too.
 - [Live-language validation](live-language-validation.md) — resolve existing validation messages at render time; language switches preserve draft values and selected IDs, not old localized labels.
 - [Legacy WhatsApp callback](whatsapp-legacy-callback.md) — user identified m.modplastic.com as the previous system; moving its receiver requires an approved handover.

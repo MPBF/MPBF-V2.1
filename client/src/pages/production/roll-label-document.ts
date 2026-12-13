@@ -122,7 +122,7 @@ export function buildRollLabelDocument(labels: ProductionRollLabel[], language: 
   <style>
     @page { size: 4in 6in; margin: 0; }
     * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; color: #152d2c; background: #edf1ed; font-family: "Noto Sans Arabic", system-ui, sans-serif; }
+    html, body { margin: 0; padding: 0; color: #152d2c; background: #edf1ed; font-family: "IBM Plex Sans Arabic", system-ui, sans-serif; }
     .preview-toolbar { max-width: 980px; margin: 20px auto; padding: 18px 22px; background: #fff; border: 1px solid #ccd7d0; color: #183c39; }
     .toolbar-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
     .preview-toolbar h1 { margin: 0; font-size: 19px; }

@@ -32,7 +32,7 @@ module.exports = async function auditInterface({ open, wait, evaluate, send, che
       const viewport=document.documentElement.clientWidth;
       return {width:viewport,direction:document.documentElement.dir,
         font:getComputedStyle(document.body).fontFamily,
-        fontLoaded:document.fonts.check('400 14px "Noto Sans Arabic"',document.documentElement.lang==='ar'?'واجهة عربية':'Readable interface'),
+        fontLoaded:document.fonts.check('400 14px "IBM Plex Sans Arabic"',document.documentElement.lang==='ar'?'واجهة عربية':'Readable interface'),
         headingSpacing:heading?getComputedStyle(heading).letterSpacing:null,
         fits:rect.left>=-1&&rect.right<=viewport+1,
         pageFits:document.documentElement.scrollWidth<=viewport+1,

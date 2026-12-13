@@ -580,7 +580,7 @@ export default function LegacyCustomerProductsTab({
 <title>${escapeHtml(translate("القاعدة القديمة"))}</title>
 <style>
   @page { size: A4 landscape; margin: 10mm; }
-  body { font-family: "Noto Sans Arabic", Tahoma, Arial, sans-serif; color: #162426; margin: 0; font-size: 11px; }
+  body { font-family: "IBM Plex Sans Arabic", Tahoma, Arial, sans-serif; color: #162426; margin: 0; font-size: 11px; }
   .print-head { display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid #0e5a5c; padding-bottom: 8px; margin-bottom: 10px; }
   .print-brand { display: flex; align-items: center; gap: 10px; }
   .print-brand h1 { margin: 0; font-size: 15px; color: #0e5a5c; }
