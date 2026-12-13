@@ -202,8 +202,8 @@ const WebSocket = require("ws");
     };
     await scan("client/src");
     verify("all exact shared-backdrop owners accounted for", owners.sort(), [
-      "client/src/App.tsx", "client/src/components/CustomerModal.tsx", "client/src/components/ProductionOrderModal.tsx",
-      "client/src/pages/admin/RolesAdmin.tsx", "client/src/pages/admin/UsersAdmin.tsx",
+      "client/src/App.tsx", "client/src/components/CustomerModal.tsx", "client/src/components/LegacyCustomerProductsTab.tsx",
+      "client/src/components/ProductionOrderModal.tsx", "client/src/pages/admin/RolesAdmin.tsx", "client/src/pages/admin/UsersAdmin.tsx",
     ].sort());
     for (const width of [390, 768, 1280]) {
       await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width === 390 });

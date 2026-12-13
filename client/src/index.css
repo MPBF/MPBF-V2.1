@@ -1,17 +1,52 @@
 @import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap");
 @font-face {
-  font-family: "Noto Sans Arabic";
-  src: url("/fonts/noto-sans-arabic-arabic.woff2") format("woff2");
-  font-weight: 100 900;
+  font-family: "IBM Plex Sans Arabic";
+  src: url("/fonts/IBMPlexSansArabic-Thin.woff2") format("woff2");
+  font-weight: 100;
+  font-style: normal;
   font-display: swap;
-  unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF, U+10E60-10E7F, U+1EE00-1EEFF;
 }
 @font-face {
-  font-family: "Noto Sans Arabic";
-  src: url("/fonts/noto-sans-arabic-latin.woff2") format("woff2");
-  font-weight: 100 900;
+  font-family: "IBM Plex Sans Arabic";
+  src: url("/fonts/IBMPlexSansArabic-ExtraLight.woff2") format("woff2");
+  font-weight: 200;
+  font-style: normal;
   font-display: swap;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("/fonts/IBMPlexSansArabic-Light.woff2") format("woff2");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("/fonts/IBMPlexSansArabic-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("/fonts/IBMPlexSansArabic-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("/fonts/IBMPlexSansArabic-SemiBold.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("/fonts/IBMPlexSansArabic-Bold.woff2") format("woff2");
+  font-weight: 700 900;
+  font-style: normal;
+  font-display: swap;
 }
 @tailwind base;
 @tailwind components;
@@ -24,7 +59,7 @@ body {
   direction: inherit;
   background: var(--paper);
   color: var(--ink);
-  --font-ui: "Noto Sans Arabic", Tahoma, Arial, sans-serif;
+  --font-ui: "IBM Plex Sans Arabic", Tahoma, Arial, sans-serif;
   font-family: var(--font-ui);
   font-size: 14px;
   line-height: 1.55;
@@ -32,7 +67,7 @@ body {
 }
 /* Arabic joins need natural spacing. Keep paper typography and explicit English intact. */
 @media screen {
-  html:lang(ar) :is(.shell, .login-redesign) :is(h1,h2,h3,h4,p,label,button,a,th,td,small,span,strong):not(:lang(en)) {
+  html:lang(ar) :is(.shell, .login-redesign, .modal-backdrop, [role="dialog"]) :is(h1,h2,h3,h4,p,label,button,a,th,td,small,span,strong):not(:lang(en)) {
     letter-spacing: normal;
   }
 }
@@ -179,7 +214,7 @@ input[type="checkbox"] { accent-color:var(--teal); width:16px; height:16px; }
 @media(max-width:700px){ .btn-plain, .admin-tabs button { min-width:44px; min-height:44px; } .role-card-main, .setting-row, .admin-intro, .entity-card { min-width:0; overflow-wrap:anywhere; } .role-card-main strong, .role-card-main .cell-sub, .setting-row strong, .setting-row .cell-sub { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block; max-width:100%; } }
 @media(max-width: 900px){ .sidebar{width:210px;flex-basis:210px}.content{padding:24px 20px}.topbar{padding:0 20px}.stats{grid-template-columns:repeat(3,1fr)} }
 @media(min-width:701px) and (max-width:900px){ .table-wrap table:has(.priority-column) th:not(.priority-column):not(:last-child), .table-wrap table:has(.priority-column) td:not(.priority-column):not(:last-child){display:none}.table-wrap table:has(.priority-column) th:first-child,.table-wrap table:has(.priority-column) td:first-child{display:table-cell}.table-wrap table:has(.priority-column){min-width:0} }
-@media(max-width: 700px){ .sidebar{display:none}.topbar{min-height:66px;gap:10px}.topbar > div:first-child{min-width:0}.topbar h1{font-size:17px;overflow-wrap:anywhere}.top-actions{flex:0 0 auto;gap:6px}.user-chip span{display:none}.content{padding:20px 14px 80px}.page-heading{align-items:flex-start;flex-direction:column}.page-heading h2{font-size:24px}.stats{grid-template-columns:repeat(2,1fr);gap:9px}.stat{padding:13px}.stat strong{font-size:25px}.tools{width:100%;min-width:0;flex-wrap:wrap}.search{min-width:0;flex:1}.panel-head{align-items:stretch;flex-direction:column}.form-grid{grid-template-columns:1fr}.form-grid .wide{grid-column:auto}.login-page{display:block}.login-box{min-height:calc(100dvh - 245px);padding:26px 20px}.admin-intro{padding:18px;align-items:flex-start}.admin-intro h2{font-size:24px}.admin-mark{display:none}.admin-tabs{overflow-x:auto;flex-wrap:nowrap}.admin-tabs button{white-space:nowrap}.check-grid,.permission-grid{grid-template-columns:1fr}.permission-summary{align-items:flex-start;flex-wrap:wrap}.permission-summary span{width:100%;margin-inline-start:0}.setting-row{align-items:stretch;flex-direction:column}.setting-control{min-width:0;width:100%}.role-cards{grid-template-columns:1fr}.modal{max-height:94dvh;overscroll-behavior:contain}.modal header{padding:15px 16px}.form-grid,.permission-groups{padding-inline-end:16px;padding-inline-start:16px}.permission-summary{margin-inline-end:16px;margin-inline-start:16px}.table-wrap table{display:none}.mobile-cards{display:grid;gap:10px;padding:12px}.entity-card{border:1px solid var(--line);background:var(--theme-app-search-surface);padding:14px;display:grid;gap:8px;min-width:0}.entity-card > strong,.entity-card > small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.card-line{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--theme-app-card-line-border);padding-top:7px;font-size:12px}.card-line span{color:var(--muted)}.card-line b{max-width:62%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.entity-card .actions{border-top:1px solid var(--line);padding-top:10px;margin-top:3px}.entity-card .order-row-tools{border-top:1px solid var(--line);padding-top:9px;margin-top:2px;grid-template-rows:repeat(2,minmax(40px,auto));gap:5px}.entity-card .order-row-tools__line{gap:5px;flex-wrap:wrap}.entity-card .order-row-tools__line .btn{min-width:40px;min-height:40px;padding:8px}.entity-card .order-status{min-height:28px;padding-inline:11px}}
+@media(max-width: 700px){ .sidebar{display:none}.topbar{min-height:66px;gap:10px}.topbar > div:first-child{min-width:0}.topbar h1{font-size:17px;overflow-wrap:anywhere}.top-actions{flex:0 0 auto;gap:6px}.user-chip span{display:none}.content{padding:20px 14px 80px}.page-heading{align-items:flex-start;flex-direction:column}.page-heading h2{font-size:24px}.stats{grid-template-columns:repeat(2,1fr);gap:9px}.stat{padding:13px}.stat strong{font-size:25px}.tools{width:100%;min-width:0;flex-wrap:wrap}.search{min-width:0;flex:1}.panel-head{align-items:stretch;flex-direction:column}.form-grid{grid-template-columns:1fr}.form-grid .wide{grid-column:auto}.login-page{display:block}.login-box{min-height:calc(100dvh - 245px);padding:26px 20px}.admin-intro{padding:18px;align-items:flex-start}.admin-intro h2{font-size:24px}.admin-mark{display:none}.admin-tabs{overflow-x:auto;flex-wrap:nowrap}.admin-tabs button{white-space:nowrap;flex:0 0 auto}.check-grid,.permission-grid{grid-template-columns:1fr}.permission-summary{align-items:flex-start;flex-wrap:wrap}.permission-summary span{width:100%;margin-inline-start:0}.setting-row{align-items:stretch;flex-direction:column}.setting-control{min-width:0;width:100%}.role-cards{grid-template-columns:1fr}.modal{max-height:94dvh;overscroll-behavior:contain}.modal header{padding:15px 16px}.form-grid,.permission-groups{padding-inline-end:16px;padding-inline-start:16px}.permission-summary{margin-inline-end:16px;margin-inline-start:16px}.table-wrap table{display:none}.mobile-cards{display:grid;gap:10px;padding:12px}.entity-card{border:1px solid var(--line);background:var(--theme-app-search-surface);padding:14px;display:grid;gap:8px;min-width:0}.entity-card > strong,.entity-card > small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.card-line{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--theme-app-card-line-border);padding-top:7px;font-size:12px}.card-line span{color:var(--muted)}.card-line b{max-width:62%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.entity-card .actions{border-top:1px solid var(--line);padding-top:10px;margin-top:3px}.entity-card .order-row-tools{border-top:1px solid var(--line);padding-top:9px;margin-top:2px;grid-template-rows:repeat(2,minmax(40px,auto));gap:5px}.entity-card .order-row-tools__line{gap:5px;flex-wrap:wrap}.entity-card .order-row-tools__line .btn{min-width:40px;min-height:40px;padding:8px}.entity-card .order-status{min-height:28px;padding-inline:11px}}
 @media(prefers-reduced-motion:reduce){ *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important} }
 .entity-tools-categories { min-width:0; flex-wrap:wrap; }
 .entity-category-filter { display:flex; align-items:center; gap:8px; min-width:210px; }

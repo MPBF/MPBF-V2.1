@@ -19,6 +19,12 @@
   letter-spacing: 1px;
 }
 
+html:lang(ar) .customer-modal-kicker,
+html:lang(ar) .production-order-modal-kicker {
+  font-family: var(--font-ui);
+  letter-spacing: normal;
+}
+
 .customer-modal-close,
 .production-order-modal-close { min-width: 38px; min-height: 38px; padding: 8px !important; }
 
