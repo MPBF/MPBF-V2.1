@@ -40,7 +40,13 @@
 .production .receipt-voucher-print:disabled { opacity: .48; cursor: not-allowed; }
 .production .receipt-voucher-kicker {
   color: #8b9b8e;
-  font: 700 9px "IBM Plex Mono", monospace;
+  font-family: var(--font-ui);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: normal;
+}
+.production .receipt-voucher-kicker:lang(en) {
+  font-family: "IBM Plex Mono", monospace;
   letter-spacing: 1.3px;
 }
 .production .receipt-voucher-header h2 {

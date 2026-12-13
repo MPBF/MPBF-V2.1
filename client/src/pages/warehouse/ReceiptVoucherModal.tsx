@@ -219,7 +219,7 @@ export function ReceiptVoucherModal(props: Props) {
           <ReceiptFactoryHeader branding={branding} loading={brandingLoading} error={brandingError} language={language} copy={t} />
         <header className="receipt-voucher-header">
           <div>
-            <span className="receipt-voucher-kicker">PRODUCTION / STOCK</span>
+            <span className="receipt-voucher-kicker" lang="en">PRODUCTION / STOCK</span>
             <h2 id="receipt-voucher-title">{t.title}</h2>
             <p>{t.subtitle}</p>
           </div>

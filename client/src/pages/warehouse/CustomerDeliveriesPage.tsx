@@ -225,7 +225,7 @@ export default function CustomerDeliveriesPage({ user }: CustomerDeliveriesPageP
               </article>;
             })}
           </div> : <div className="customer-delivery-empty">
-            <span className="customer-delivery-empty-index" aria-hidden="true">04</span>
+            <span className="customer-delivery-empty-index" lang="en" aria-hidden="true">04</span>
             <strong>{tx("empty", en)}</strong><p>{tx("emptyHint", en)}</p>
           </div>}
           {next !== null && hasLoaded && <div className="customer-delivery-load-more">

@@ -72,7 +72,7 @@ module.exports = async function auditInterface({ open, wait, evaluate, send, che
       }
       const tabsNoOverlap=tabOverlaps.length===0;
       const subheadingIssues=[];
-      for(const el of root.querySelectorAll('.prod-eyebrow,.prod-mark,.pm-eyebrow,.admin-mark,.eyebrow,.raw-ops-kicker,.raw-ops-mark,.planning-kicker,.planning-mark,.mix-revisions-overline,.film-group-count span')){
+      for(const el of root.querySelectorAll('.prod-eyebrow,.prod-mark,.pm-eyebrow,.admin-mark,.eyebrow,.raw-ops-kicker,.raw-ops-mark,.planning-kicker,.planning-mark,.mix-revisions-overline,.film-group-count span,.warehouse-section-kicker,.receipt-voucher-kicker,.customer-delivery-eyebrow,.customer-delivery-empty-index')){
         const r=el.getBoundingClientRect();
         const txt=(el.textContent||'').trim();
         if(r.width===0||r.height===0||!txt)continue;
@@ -191,7 +191,7 @@ module.exports = async function auditInterface({ open, wait, evaluate, send, che
         "dashboard", "customers", "customer-products", "orders", "production-orders",
         "film", "mixing", "monitoring", "planning", "warehouse-hall", "finished-inventory",
       ]);
-      const bilingualSubheadRoutes = new Set(["mixing", "monitoring", "planning"]);
+      const bilingualSubheadRoutes = new Set(["mixing", "monitoring", "planning", "warehouse-hall", "finished-inventory", "customer-deliveries"]);
       for (const width of [390, 768, 1280]) {
         await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 700 });
         const captureViewport = language === "ar" && (width === 390 || width === 1280);
