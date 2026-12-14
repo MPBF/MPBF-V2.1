@@ -39,6 +39,7 @@ author = "agent"
 task = "workflow.run"
 args = "Start application"
 
+
 [[workflows.workflow]]
 name = "general-modals"
 author = "agent"
@@ -46,6 +47,17 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "npm run test:general-modals"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "replit-userenv"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run test:replit-userenv"
 
 [workflows.workflow.metadata]
 isValidation = true
