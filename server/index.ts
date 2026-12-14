@@ -14,6 +14,7 @@ import { createWhatsAppWebhook, startNotificationWorker } from "./notifications/
 import { createWhatsAppBridge, startWhatsAppArchiveWorker } from "./notifications/bridge";
 import type { Database } from "./integrations/common";
 import { apiErrorHandler } from "./middleware/api-error-handler";
+import { createLegacyDomainRedirect } from "./middleware/legacy-domain-redirect";
 import { logSafeError } from "./utils/safe-error-log";
 
 const app = express();
@@ -22,6 +23,7 @@ const port = Number(process.env.PORT || 5000);
 
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
+app.use(createLegacyDomainRedirect());
 // Meta signatures cover the exact incoming bytes; never parse JSON first.
 app.use("/api/notifications/webhook", express.raw({ type: "application/json", limit: "256kb" }),
   createWhatsAppWebhook(pool as unknown as Database));
