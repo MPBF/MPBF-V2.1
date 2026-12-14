@@ -18,6 +18,7 @@
     "test:environment-isolation": "tsx scripts/test-environment-isolation.ts && tsx scripts/test-database-runtime-config.ts",
     "test:replit-userenv": "npm run check:replit-userenv && jest --runInBand server/tests/replit-userenv-and-notifications-secrets.test.ts",
     "test:general-modals": "npm run build && node scripts/check-general-modals.cjs",
+    "test:self-gps-accuracy-ui": "npm run build && node scripts/check-self-gps-accuracy-ui.cjs",
     "test:live-language": "npm run build && node scripts/check-deferred-loading.cjs --live-language",
     "test:attendance-readiness:browser": "npm run build && bash scripts/test-attendance-readiness-browser.sh",
     "test:attendance-readiness:load": "bash scripts/test-attendance-notifications-isolated.sh --testNamePattern='bounds concurrent HTTP readiness' --verbose",

@@ -1,7 +1,7 @@
 // Real-browser verification of UserDashboard GPS accuracy badge, rejection alert,
 // punch-time immutability on rejection, and responsive RTL/LTR layout using
 // built UI assets + intercepted synthetic API fixtures + synthetic geolocation.
-// Run after npm run build: node scripts/check-self-gps-accuracy-ui.cjs
+// Run via: npm run test:self-gps-accuracy-ui (or after npm run build: node scripts/check-self-gps-accuracy-ui.cjs)
 const assert = require("node:assert/strict");
 const { spawn, execFileSync } = require("node:child_process");
 const fs = require("node:fs/promises");
@@ -136,6 +136,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
         body = { companyNameAr: "مصنع تجريبي", companyNameEn: "Test Factory", logoSrc: "" };
       } else if (pathname === "/api/self/attendance") {
         body = attendanceFixture;
+      } else if (pathname === "/api/self/payslips") {
+        body = { payslips: [] };
       } else if (
         pathname === "/api/self/recipients"
         || pathname === "/api/self/messages"

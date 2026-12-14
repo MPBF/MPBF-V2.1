@@ -72,6 +72,17 @@ args = "npm run test:environment-isolation"
 [workflows.workflow.metadata]
 isValidation = true
 
+[[workflows.workflow]]
+name = "self-gps-accuracy-ui"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run test:self-gps-accuracy-ui"
+
+[workflows.workflow.metadata]
+isValidation = true
+
 [agent]
 integrations = [
 	"javascript_log_in_with_replit:1.0.0",
