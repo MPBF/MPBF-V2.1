@@ -4,6 +4,8 @@ export default {
   extensionsToTreatAsEsm: [".ts"],
   testEnvironment: "node",
   testMatch: ["**/tests/**/*.test.ts"],
+  modulePathIgnorePatterns: ["<rootDir>/\\.agents/", "<rootDir>/\\.local/", "<rootDir>/dist/"],
+  testPathIgnorePatterns: ["/node_modules/", "<rootDir>/\\.agents/", "<rootDir>/\\.local/", "<rootDir>/dist/"],
   testTimeout: 60000,
   moduleNameMapper: {
     "^@shared/(.*)$": "<rootDir>/shared/$1",
