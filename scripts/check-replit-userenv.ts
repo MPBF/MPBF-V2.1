@@ -6,8 +6,19 @@ import {
   formatUserenvAuditReport,
 } from "./lib/replit-userenv-guard";
 
-const replitPath = resolve(process.cwd(), ".replit");
-const content = readFileSync(replitPath, "utf8");
+const targetArg = process.argv[2];
+const replitPath = targetArg
+  ? resolve(process.cwd(), targetArg)
+  : resolve(process.cwd(), ".replit");
+
+let content: string;
+try {
+  content = readFileSync(replitPath, "utf8");
+} catch {
+  console.error(`FAIL: unable to read target file: ${replitPath}`);
+  process.exit(1);
+}
+
 const result = auditReplitUserenv(content);
 const report = formatUserenvAuditReport(result);
 
