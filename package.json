@@ -15,6 +15,7 @@
     "check:replit-userenv": "tsx scripts/check-replit-userenv.ts",
     "i18n:check": "node scripts/check-i18n-coverage.mjs",
     "test": "jest --runInBand",
+    "test:environment-isolation": "tsx scripts/test-environment-isolation.ts && tsx scripts/test-database-runtime-config.ts",
     "test:replit-userenv": "npm run check:replit-userenv && jest --runInBand server/tests/replit-userenv-and-notifications-secrets.test.ts",
     "test:general-modals": "npm run build && node scripts/check-general-modals.cjs",
     "test:live-language": "npm run build && node scripts/check-deferred-loading.cjs --live-language",
