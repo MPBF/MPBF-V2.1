@@ -61,7 +61,7 @@ are unchanged.
 Run `npx tsx scripts/test-environment-isolation.ts` for synthetic HTTP/database
 checks covering blocked event export/import, blocked production media reads,
 disabled sync with stale peer configuration, retained signed local reception,
-and independent fail-closed attendance authority. It never connects to an
+and bridge authentication enforcement. It never connects to an
 application database or sends a real message.
 
 Run `npx tsx scripts/test-database-runtime-config.ts` to evaluate the actual

@@ -68,12 +68,12 @@ TAQNYAT_SENDER_NAME = "MPBF"
 WHATSAPP_ARCHIVE_SYNC_ENABLED = "false"
 
 [userenv.development]
-PUBLIC_BASE_URL = "https://m.modplastic.com"
+PUBLIC_BASE_URL = "https://v2.mpbf.net"
 TWILIO_ALLOWED_NUMBERS = "+966550609050,+966539911985"
 WHATSAPP_PRIMARY_URL = "https://v2.mpbf.net"
 
 [userenv.production]
-PUBLIC_BASE_URL = "https://m.modplastic.com"
+PUBLIC_BASE_URL = "https://v2.mpbf.net"
 TWILIO_ALLOWED_NUMBERS = "+966550609050,+966539911985"
 
 [postMerge]
