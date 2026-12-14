@@ -184,17 +184,30 @@ export async function synchronizeWhatsAppArchive(db: Database, fetcher: typeof f
 
 export function startWhatsAppArchiveWorker(db: Database) {
   const stopMedia = startWhatsAppMediaWorker(db);
-  let running = false, warned = false;
+  let running = false, consecutiveFailures = 0, warned = false;
+  let timer: ReturnType<typeof setInterval> | null = null;
   const tick = () => {
     if (running) return;
     running = true;
-    void archiveOutbound(db).then(() => synchronizeWhatsAppArchive(db)).then(() => { warned=false; })
+    void archiveOutbound(db).then(() => synchronizeWhatsAppArchive(db))
+      .then(() => { consecutiveFailures = 0; warned = false; })
       .catch(() => {
-        if (!warned) console.error("WhatsApp archive unavailable; check archive migration and synchronization configuration.");
-        warned=true;
-      }).finally(() => { running=false; });
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= 2 && !warned) {
+          console.error("WhatsApp archive unavailable; check archive migration and synchronization configuration.");
+          warned = true;
+        }
+      }).finally(() => { running = false; });
   };
-  const timer = setInterval(tick,15000);
-  timer.unref();
-  return () => {clearInterval(timer);stopMedia();};
+  const startup = setTimeout(() => {
+    tick();
+    timer = setInterval(tick, 15000);
+    timer.unref();
+  }, 12000);
+  startup.unref();
+  return () => {
+    clearTimeout(startup);
+    if (timer) clearInterval(timer);
+    stopMedia();
+  };
 }

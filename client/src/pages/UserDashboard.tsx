@@ -212,7 +212,9 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
   >({ state: "idle" });
   const [needsReconnect, setNeedsReconnect] = useState(false);
   const [payslipRefreshToken, setPayslipRefreshToken] = useState(0);
+  const [geofenceResumeToken, setGeofenceResumeToken] = useState(0);
   const loadController = useRef<AbortController | null>(null);
+  const lastLoadedAtRef = useRef<number>(0);
 
   const load = useCallback(async (quiet = false) => {
     loadController.current?.abort();
@@ -249,6 +251,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
       ? translate("تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت ثم أعد تحميل البيانات.")
       : failures.join(" · "));
     setNeedsReconnect(networkFailure);
+    if (!failures.length) lastLoadedAtRef.current = Date.now();
     setLoading(false);
   }, []);
 
@@ -262,17 +265,43 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
     return () => window.removeEventListener("attendance:updated", update);
   }, [load]);
   useEffect(() => {
-    if (!needsReconnect) return;
-    const recover = () => {
-      if (document.visibilityState !== "hidden" && !loadController.current) void load();
+    let lastHiddenAt = 0;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        lastHiddenAt = Date.now();
+        return;
+      }
+      const hiddenDuration = lastHiddenAt ? Date.now() - lastHiddenAt : 0;
+      const stale = Date.now() - lastLoadedAtRef.current >= 20_000;
+      if ((needsReconnect || stale) && !loadController.current) {
+        void load(!needsReconnect);
+      }
+      if (hiddenDuration >= 10_000 || stale) {
+        setGeofenceResumeToken((n) => n + 1);
+      }
     };
-    window.addEventListener("online", recover);
-    window.addEventListener("focus", recover);
-    document.addEventListener("visibilitychange", recover);
+    const onResume = () => {
+      if (document.visibilityState === "hidden") return;
+      const stale = Date.now() - lastLoadedAtRef.current >= 20_000;
+      if ((needsReconnect || stale) && !loadController.current) {
+        void load(!needsReconnect);
+      }
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        void load(true);
+        setGeofenceResumeToken((n) => n + 1);
+      }
+    };
+    window.addEventListener("online", onResume);
+    window.addEventListener("focus", onResume);
+    window.addEventListener("pageshow", onPageShow);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      window.removeEventListener("online", recover);
-      window.removeEventListener("focus", recover);
-      document.removeEventListener("visibilitychange", recover);
+      window.removeEventListener("online", onResume);
+      window.removeEventListener("focus", onResume);
+      window.removeEventListener("pageshow", onPageShow);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [load, needsReconnect]);
   useEffect(() => {
@@ -559,7 +588,7 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
       active = false;
       navigator.geolocation.clearWatch(watchId);
     };
-  }, [geofenceWatchKey, resolvedGeofenceSites]);
+  }, [geofenceWatchKey, resolvedGeofenceSites, geofenceResumeToken]);
   const locationRadius = factorySites.length === 1 ? factorySites[0].radiusMeters
     : factorySites.length > 1 ? null : attendance?.policy?.radiusMeters ?? attendance?.activeShift?.radiusMeters;
   const sessionGpsAccuracyBadge = formatSessionGpsAccuracyBadge(

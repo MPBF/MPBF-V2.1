@@ -122,15 +122,27 @@ export async function dispatchOne(db: Database, graph: GraphCall = graphCall) {
   return true;
 }
 export function startNotificationWorker(db: Database) {
-  let running = false, warned = false;
-  const timer = setInterval(() => {
+  let running = false, consecutiveFailures = 0, warned = false;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const tick = () => {
     if (running) return;
     running = true;
-    void dispatchOne(db).then(() => { warned = false; }).catch(() => {
-      if (!warned) console.error("Notification queue unavailable; no automatic resend of uncertain messages.");
-      warned = true;
+    void dispatchOne(db).then(() => { consecutiveFailures = 0; warned = false; }).catch(() => {
+      consecutiveFailures += 1;
+      if (consecutiveFailures >= 2 && !warned) {
+        console.error("Notification queue unavailable; no automatic resend of uncertain messages.");
+        warned = true;
+      }
     }).finally(() => { running = false; });
-  }, 6500);
-  timer.unref();
-  return () => clearInterval(timer);
+  };
+  const startup = setTimeout(() => {
+    tick();
+    timer = setInterval(tick, 6500);
+    timer.unref();
+  }, 8000);
+  startup.unref();
+  return () => {
+    clearTimeout(startup);
+    if (timer) clearInterval(timer);
+  };
 }
