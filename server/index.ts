@@ -7,6 +7,7 @@ import session from "express-session";
 import { startAttendanceSessionExpiry } from "./attendance-session-expiry";
 import { enforcePasswordChange, populateUser } from "./auth";
 import { pool, sessionPool } from "./db";
+import { closeLegacyPool } from "./legacy-db";
 import api from "./routes";
 import { serveStatic, setupVite } from "./vite";
 import { createWhatsAppWebhook, startNotificationWorker } from "./notifications/delivery";
@@ -31,11 +32,11 @@ app.use((req, res, next) => {
   }
   next();
 });
+app.use("/api/notifications/bridge", express.json({ limit: "2mb" }), createWhatsAppBridge(pool as unknown as Database));
 app.use("/api/customer-products", express.json({ limit: "16mb" }));
 app.use("/api/orders", express.json({ limit: "16mb" }));
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: false, limit: "10mb" }));
-app.use("/api/notifications/bridge",createWhatsAppBridge(pool as unknown as Database));
 
 app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
 
@@ -89,31 +90,61 @@ app.use("/api", (_req, res) => res.status(404).json({ message: "المسار غ�
 
 app.use(apiErrorHandler);
 
+const SHUTDOWN_TIMEOUT_MS = 10_000;
+
 async function start() {
   const server = http.createServer(app);
   if (!isProduction) await setupVite(app, server);
   else serveStatic(app);
-  const stopAttendanceExpiry = startAttendanceSessionExpiry();
-  server.once("close", stopAttendanceExpiry);
-  server.listen(port, "0.0.0.0", () => {
-    console.log(`Minimal ERP server listening on 0.0.0.0:${port}`);
+
+  let stopAttendanceExpiry: (() => void) | null = null;
+  let stopNotifications: (() => void) | null = null;
+  let stopWhatsAppArchive: (() => void) | null = null;
+  const stopWorkers = () => {
+    stopAttendanceExpiry?.();
+    stopAttendanceExpiry = null;
+    stopNotifications?.();
+    stopNotifications = null;
+    stopWhatsAppArchive?.();
+    stopWhatsAppArchive = null;
+  };
+  const closePools = () => Promise.allSettled([pool.end(), sessionPool.end(), closeLegacyPool()]);
+
+  await new Promise<void>((resolve, reject) => {
+    const onListenError = (error: Error) => reject(error);
+    server.once("error", onListenError);
+    server.listen(port, "0.0.0.0", () => {
+      server.removeListener("error", onListenError);
+      console.log(`Minimal ERP server listening on 0.0.0.0:${port}`);
+      resolve();
+    });
   });
-  const stopNotifications = startNotificationWorker(pool as unknown as Database);
-  const stopWhatsAppArchive = startWhatsAppArchiveWorker(pool as unknown as Database);
-  server.once("close", stopNotifications);
-  server.once("close", stopWhatsAppArchive);
+
+  server.once("error", (error) => {
+    logSafeError(error, "server_start_error");
+    stopWorkers();
+    void closePools().finally(() => {
+      process.exitCode = 1;
+    });
+  });
+
+  stopAttendanceExpiry = startAttendanceSessionExpiry();
+  stopNotifications = startNotificationWorker(pool as unknown as Database);
+  stopWhatsAppArchive = startWhatsAppArchiveWorker(pool as unknown as Database);
+  server.once("close", stopWorkers);
 
   let shuttingDown = false;
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
-    stopAttendanceExpiry();
-    stopNotifications();
-    stopWhatsAppArchive();
-    const forceExit = setTimeout(() => process.exit(0), 2000);
+    stopWorkers();
+    const forceExit = setTimeout(() => {
+      void closePools().finally(() => process.exit(0));
+    }, SHUTDOWN_TIMEOUT_MS);
     forceExit.unref();
     server.close(() => {
-      Promise.allSettled([pool.end(), sessionPool.end()]).finally(() => process.exit(0));
+      clearTimeout(forceExit);
+      void closePools().finally(() => process.exit(0));
     });
   };
   process.once("SIGTERM", shutdown);
@@ -122,7 +153,6 @@ async function start() {
 
 void start().catch((error) => {
   logSafeError(error, "server_start_error");
-  void pool.end();
-  void sessionPool.end();
+  void Promise.allSettled([pool.end(), sessionPool.end(), closeLegacyPool()]);
   process.exitCode = 1;
 });

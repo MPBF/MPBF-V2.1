@@ -34,3 +34,10 @@ export function getLegacyPool(): Pool | null {
 export function isLegacyDbConfigured(): boolean {
   return Boolean(process.env.LEGACY_DATABASE_URL);
 }
+
+export async function closeLegacyPool(): Promise<void> {
+  if (!legacyPool) return;
+  const active = legacyPool;
+  legacyPool = null;
+  await active.end();
+}

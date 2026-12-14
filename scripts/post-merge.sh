@@ -15,6 +15,7 @@ if [ ! -x node_modules/.bin/tsx ] ||
   sha256sum package.json package-lock.json > "$lock_stamp"
 fi
 
+npm run check:replit-userenv
 npm run check
 npm run build
 

@@ -136,11 +136,21 @@ export async function processOneMedia(db: Database, deps: MediaDependencies = {}
 }
 export function startWhatsAppMediaWorker(db: Database) {
   let running = false, consecutiveFailures = 0, warned = false;
+  let schemaMissingUntil = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
   const tick = () => {
     if (running || process.env.NODE_ENV !== "production") return;
+    if (schemaMissingUntil > Date.now()) return;
     running = true;
-    void processOneMedia(db)
+    void (async () => {
+      if (!await mediaSchemaReady(db)) {
+        // Back off schema-readiness checks when optional media tables are absent.
+        schemaMissingUntil = Date.now() + 60_000;
+        return;
+      }
+      schemaMissingUntil = 0;
+      await processOneMedia(db);
+    })()
       .then(() => { consecutiveFailures = 0; warned = false; })
       .catch(() => {
         consecutiveFailures += 1;
