@@ -315,3 +315,15 @@ Meta حاليًا هي إذًا مسار النظام السابق، ولا يج
 `delivered` موقّع أو استقبال رد فعلي؛ وصول الصادر مؤكد بإفادة المستخدم فقط.
 تظل التجربة الحية لإثبات الوارد والرد في المهمة المنفصلة، ولا يدعي هذا
 التقرير إثبات استقبال رسالة حقيقية أو نجاح المزامنة أو الاحتفاظ بالمرفقات.
+
+## تحقق لاحق من أرشيف الإنتاج الحي (2026-12-14)
+
+- **بيانات النشر:** `primaryUrl` هو `https://v2.mpbf.net` بحالة `public` و`hasSuccessfulBuild=true` (Autoscale). يظهر `https://m.modplastic.com` أيضًا ضمن `additionalUrls` للنشر الحالي، بينما المسار الوحيد المركب في `server/index.ts` هو `/api/notifications/webhook` ولا يوجد مسار `/meta`.
+- **فحص GET العام دون أسرار:** أعاد الطلب إلى `https://v2.mpbf.net/api/notifications/webhook` برمز اصطناعي خاطئ حالة `HTTP 403`، ما يؤكد بقاء مسار التحقق متاحًا ومفعلًا.
+- **أدلة الاستقبال الموقّع في قاعدة الإنتاج (قراءة إجمالية فقط دون نصوص أو أرقام أو أسرار):**
+  - `notification_settings`: صف واحد (`id=1`)، `enabled=true`، `graph_version=v23.0`، ومعرفات الحساب والرقم والأسرار المشفرة متوفرة.
+  - `notification_whatsapp_events`: سُجلت **10 أحداث `webhook` لحقل `messages`** من أصل الإنتاج المحلي (`localArchiveOrigin` المقابل لـ `instance_id` في الإنتاج) بين `2026-12-05 14:03:36 UTC` و`2026-12-11 10:28:44 UTC`.
+  - `notification_whatsapp_archive`: سُجلت **10 رسائل `inbound` بحالة `received`** خلال الفترة نفسها (`2026-12-05` إلى `2026-12-11`).
+  - `notification_delivery_events`: لا توجد صفوف إشعارات تسليم (`sent`/`delivered`/`read`) مسجلة حتى وقت الفحص؛ أرشيف الصادر يحوي 3 رسائل `accepted` و3 `queued` (آخر تحديث `2026-11-29`).
+- **الخلاصة:** اكتمل انتقال الاستقبال المعتمد من `m.modplastic.com/api/notifications/webhook/meta` إلى `https://v2.mpbf.net/api/notifications/webhook` مع حفظ فعلي لرسائل واردة موقّعة في أرشيف الإنتاج المحلي. لم تُجرَ أي تعديلات على قاعدة الإنتاج أو إعدادات Meta أو النشر.
+
