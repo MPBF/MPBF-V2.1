@@ -18,7 +18,7 @@ type RequestRecord = {
   correction_date?: string | null; correction_action?: CorrectionAction | null; correction_time?: string | null;
 };
 type Violation = { id: number; user_id: number; user_name: string; title: string; details: string; created_at: string; acknowledged_at: string | null };
-type UserOption = { id: number; username: string; display_name: string | null; display_name_ar: string | null; status: string };
+type UserOption = { id: number; username: string; display_name: string | null; display_name_ar: string | null; status: string; include_in_attendance?: boolean };
 
 const api = async <T,>(path: string, options: RequestInit = {}): Promise<T> => {
   const response = await fetch(`/api${path}`, {
@@ -97,7 +97,7 @@ export default function SelfServiceAdmin({
           api<UserOption[]>("/users?limit=200"),
         ]);
         setViolations(records);
-        setUsers(directory.filter((user) => user.status === "active"));
+        setUsers(directory.filter((user) => user.status === "active" && user.include_in_attendance !== false));
       }
     } catch (cause) { setError((cause as Error).message); }
     finally { setLoading(false); }

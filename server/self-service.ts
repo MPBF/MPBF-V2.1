@@ -879,10 +879,11 @@ router.get("/admin/requests", admin, handle(async (req, res) => {
     .from(administrative_requests)
     .innerJoin(users, eq(administrative_requests.user_id, users.id))
     .where(req.query.missing_leave_dates === "1" ? and(
+      eq(users.include_in_attendance, true),
       eq(administrative_requests.type, "leave"),
       eq(administrative_requests.status, "approved"),
       or(isNull(administrative_requests.leave_start_date), isNull(administrative_requests.leave_end_date)),
-    ) : undefined)
+    ) : eq(users.include_in_attendance, true))
     .orderBy(desc(administrative_requests.created_at), desc(administrative_requests.id))
     .limit(500);
   res.json(rows);
@@ -960,6 +961,7 @@ router.get("/admin/violations", admin, handle(async (_req, res) => {
   })
     .from(user_violations)
     .innerJoin(users, eq(user_violations.user_id, users.id))
+    .where(eq(users.include_in_attendance, true))
     .orderBy(desc(user_violations.created_at), desc(user_violations.id))
     .limit(500);
   res.json(rows);
@@ -969,9 +971,9 @@ router.post("/admin/violations", admin, handle(async (req, res) => {
   const input = violationInput.parse(req.body);
   const user = await db.select({ id: users.id })
     .from(users)
-    .where(and(eq(users.id, input.user_id), eq(users.status, "active")))
+    .where(and(eq(users.id, input.user_id), eq(users.status, "active"), eq(users.include_in_attendance, true)))
     .limit(1);
-  if (!user[0]) throw httpError("المستخدم المحدد غير موجود أو غير نشط", 404);
+  if (!user[0]) throw httpError("المستخدم المحدد غير موجود أو غير مشمول بالحضور", 404);
   const [created] = await db.insert(user_violations).values(input).returning({
     id: user_violations.id,
     user_id: user_violations.user_id,

@@ -174,10 +174,22 @@ router.put("/attendance-policy", handle(async (req, res) => {
 router.get("/attendance-exceptions", handle(async (req, res) => {
   const month = textFilter(req.query.month);
   const { end } = monthRange(month);
-  res.json(await db.select().from(attendance_day_exceptions).where(and(
-    gte(attendance_day_exceptions.accounting_date, `${month}-01`),
-    lt(attendance_day_exceptions.accounting_date, new Date(+end + 10800000).toISOString().slice(0, 10)),
-  )).orderBy(attendance_day_exceptions.accounting_date, attendance_day_exceptions.user_id));
+  const rows = await db.select({
+    id: attendance_day_exceptions.id,
+    user_id: attendance_day_exceptions.user_id,
+    accounting_date: attendance_day_exceptions.accounting_date,
+    reason: attendance_day_exceptions.reason,
+    created_by: attendance_day_exceptions.created_by,
+    created_at: attendance_day_exceptions.created_at,
+  }).from(attendance_day_exceptions)
+    .innerJoin(users, eq(attendance_day_exceptions.user_id, users.id))
+    .where(and(
+      eq(users.include_in_attendance, true),
+      gte(attendance_day_exceptions.accounting_date, `${month}-01`),
+      lt(attendance_day_exceptions.accounting_date, new Date(+end + 10800000).toISOString().slice(0, 10)),
+    ))
+    .orderBy(attendance_day_exceptions.accounting_date, attendance_day_exceptions.user_id);
+  res.json(rows);
 }));
 router.post("/attendance-exceptions", handle(async (req, res) => {
   const input = z.object({ user_id: z.number().int().positive(),
@@ -520,7 +532,10 @@ router.get("/correction-requests", requireAnyPermission("manage_attendance", "ad
   const shiftDate = textFilter(req.query.shift_date, 10);
   const requestId = positiveId(req.query.request_id, "الطلب");
   if (shiftDate) dayRange(shiftDate);
-  const conditions: SQL[] = [eq(administrative_requests.type, "correction")];
+  const conditions: SQL[] = [
+    eq(administrative_requests.type, "correction"),
+    eq(users.include_in_attendance, true),
+  ];
   if (userId) conditions.push(eq(administrative_requests.user_id, userId));
   if (shiftDate) conditions.push(eq(administrative_requests.correction_date, shiftDate));
   if (requestId) conditions.push(eq(administrative_requests.id, requestId));
@@ -540,6 +555,7 @@ router.get("/correction-requests", requireAnyPermission("manage_attendance", "ad
       responded_at: administrative_requests.responded_at,
     })
     .from(administrative_requests)
+    .innerJoin(users, eq(administrative_requests.user_id, users.id))
     .where(and(...conditions))
     .orderBy(desc(administrative_requests.created_at), desc(administrative_requests.id))
     .limit(20);
@@ -605,7 +621,9 @@ router.get("/attendance-corrections", handle(async (req, res) => {
   if (shiftDate) dayRange(shiftDate);
   const limitRaw = Number(req.query.limit ?? 50);
   const limit = Number.isFinite(limitRaw) ? Math.min(200, Math.max(1, Math.floor(limitRaw))) : 50;
-  const conditions: SQL[] = [];
+  const conditions: SQL[] = [
+    sql`EXISTS (SELECT 1 FROM users subject_u WHERE subject_u.id = ${attendance_correction_logs.user_id} AND subject_u.include_in_attendance = true)`,
+  ];
   if (userId) conditions.push(eq(attendance_correction_logs.user_id, userId));
   if (shiftDate) conditions.push(eq(attendance_correction_logs.shift_date, shiftDate));
   const rows = await db.select({
@@ -1009,7 +1027,7 @@ router.get("/attendance-summary", handle(async (req, res) => {
 router.get("/violations", handle(async (req, res) => {
   const userId = positiveId(req.query.user_id, "الموظف");
   const sectionId = textFilter(req.query.section_id, 20);
-  const conditions: SQL[] = [];
+  const conditions: SQL[] = [eq(users.include_in_attendance, true)];
   if (userId) conditions.push(eq(user_violations.user_id, userId));
   if (sectionId) conditions.push(eq(users.section_id, sectionId));
   const rows = await db.select({
@@ -1027,15 +1045,18 @@ router.get("/violations", handle(async (req, res) => {
   }).from(user_violations)
     .innerJoin(users, eq(user_violations.user_id, users.id))
     .leftJoin(sections, eq(users.section_id, sections.id))
-    .where(conditions.length ? and(...conditions) : undefined)
+    .where(and(...conditions))
     .orderBy(desc(user_violations.created_at), desc(user_violations.id));
   res.json(rows);
 }));
 
 router.post("/violations", handle(async (req, res) => {
   const input = violationInput.parse(req.body);
-  const employee = await db.select({ id: users.id }).from(users).where(eq(users.id, input.user_id)).limit(1);
-  if (!employee[0]) return res.status(404).json({ message: "الموظف غير موجود" });
+  const employee = await db.select({ id: users.id }).from(users).where(and(
+    eq(users.id, input.user_id),
+    eq(users.include_in_attendance, true),
+  )).limit(1);
+  if (!employee[0]) return res.status(404).json({ message: "الموظف غير موجود أو غير مشمول بالحضور" });
   const [created] = await db.insert(user_violations).values(input).returning();
   res.status(201).json(created);
 }));

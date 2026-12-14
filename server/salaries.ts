@@ -41,10 +41,16 @@ router.put("/:userId", async (req, res, next) => {
     const result = await db.transaction(async tx => {
       // Serialize creation as well as edits, without touching attendance/month locks.
       await tx.execute(sql`SELECT pg_advisory_xact_lock(18504, ${id})`);
-      const [employee] = await tx.select({ id: users.id, status: users.status, system: users.is_system_user })
-        .from(users).where(eq(users.id, id)).for("share");
+      const [employee] = await tx.select({
+        id: users.id,
+        status: users.status,
+        system: users.is_system_user,
+        included: users.include_in_attendance,
+      }).from(users).where(eq(users.id, id)).for("share");
       const [old] = await tx.select().from(employee_salaries).where(eq(employee_salaries.user_id, id)).for("update");
-      if (!employee || employee.system || (employee.status !== "active" && !old)) payrollError("Employee was not found.", 404);
+      if (!employee || employee.system || !employee.included || (employee.status !== "active" && !old)) {
+        payrollError("Employee was not found.", 404);
+      }
       if (old?.last_request_id === input.requestId) {
         if (old.updated_by !== req.user!.id || old.salary !== money.salary || old.food !== money.food || old.other !== money.other) {
           payrollError("Salary changed. Reload before saving again.", 409);
