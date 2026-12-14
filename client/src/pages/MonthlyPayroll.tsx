@@ -8,7 +8,7 @@ import { PayrollAdjustmentForm } from "../components/payroll/PayrollAdjustmentFo
 import { PayrollSalaryMismatchAlert, salaryFieldLabel } from "../components/payroll/PayrollSalaryMismatchAlert";
 import { calculateMonthlySummary } from "../../../shared/payroll-summary";
 import { openPayrollPrintPreview } from "../lib/payroll-print-preview";
-import { findPayrollSalaryMismatches, PAYROLL_REVIEWS_DEFAULT_LIMIT, type PayrollDay, type PayrollDayStatus, type PayrollEmployee, type PayrollEntry, type PayrollMonth, type PayrollPayslip, type PayrollPayslipsBatch, type PayrollPreview as PayrollPreviewData, type PayrollReview, type PayrollReviewPage, type PayrollTotals } from "../../../shared/payroll";
+import { findPayrollSalaryMismatches, PAYROLL_REVIEWS_DEFAULT_LIMIT, type PayrollDay, type PayrollDayStatus, type PayrollEmployee, type PayrollEntry, type PayrollMonth, type PayrollPayslip, type PayrollPayslipsBatch, type PayrollPreview as PayrollPreviewData, type PayrollReview, type PayrollReviewAction, type PayrollReviewPage, type PayrollReviewSummary, type PayrollTotals } from "../../../shared/payroll";
 import "./monthly-payroll.css";
 
 type DayRow = PayrollDay & { input: string; virtual: boolean };
@@ -77,6 +77,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const [historyOpen, setHistoryOpen] = useState(false);
   const [reviewsPage, setReviewsPage] = useState<PayrollReviewPage | null>(null);
   const [reviewsOffset, setReviewsOffset] = useState(0);
+  const [reviewsActionFilter, setReviewsActionFilter] = useState<"all" | PayrollReviewAction>("all");
   const [reviewsLoading, setReviewsLoading] = useState(false);
   const [reviewsError, setReviewsError] = useState("");
   const [reviewDetails, setReviewDetails] = useState<Record<number, PayrollReview>>({});
@@ -112,7 +113,10 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const resetReviewHistory = useCallback((closePanel = false) => {
     reviewsRequestId.current++;
     reviewDetailRequestIds.current = {};
-    if (closePanel) setHistoryOpen(false);
+    if (closePanel) {
+      setHistoryOpen(false);
+      setReviewsActionFilter("all");
+    }
     setReviewsPage(null);
     setReviewsOffset(0);
     setReviewsLoading(false);
@@ -121,14 +125,23 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     setReviewDetailLoading({});
     setReviewDetailErrors({});
   }, []);
-  const fetchReviewsPage = useCallback(async (targetMonth: string, offset: number) => {
+  const fetchReviewsPage = useCallback(async (
+    targetMonth: string,
+    offset: number,
+    actionFilter: "all" | PayrollReviewAction = "all",
+  ) => {
     const reqId = ++reviewsRequestId.current;
     setReviewsLoading(true);
     setReviewsError("");
     setReviewsOffset(offset);
     try {
+      const params = new URLSearchParams({
+        limit: String(PAYROLL_REVIEWS_DEFAULT_LIMIT),
+        offset: String(offset),
+      });
+      if (actionFilter !== "all") params.set("action", actionFilter);
       const result = await hrApi<PayrollReviewPage>(
-        `/payroll/${encodeURIComponent(targetMonth)}/reviews?limit=${PAYROLL_REVIEWS_DEFAULT_LIMIT}&offset=${offset}`,
+        `/payroll/${encodeURIComponent(targetMonth)}/reviews?${params.toString()}`,
         { headers: { "Content-Type": "application/json", "Accept-Language": i18n.language || "en" } },
       );
       if (reviewsRequestId.current !== reqId || currentMonth.current !== targetMonth) return;
@@ -174,8 +187,8 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   }, [ar]);
   const syncReviewHistoryAfterMutation = useCallback((targetMonth: string) => {
     resetReviewHistory(false);
-    if (historyOpen) void fetchReviewsPage(targetMonth, 0);
-  }, [resetReviewHistory, historyOpen, fetchReviewsPage]);
+    if (historyOpen) void fetchReviewsPage(targetMonth, 0, reviewsActionFilter);
+  }, [resetReviewHistory, historyOpen, fetchReviewsPage, reviewsActionFilter]);
   const fetchPayroll = useCallback(async (targetMonth: string, id: number) => {
     setLoading(true); setBusy(""); setZipProgress(null); setError(""); setNotice(""); setData(null); resetReviewHistory(true);
     try {
@@ -206,6 +219,12 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
   const employeeName = (person: PayrollEmployee) => {
     const fallback = person.username && (ar || !/[\u0600-\u06ff]/.test(person.username)) ? person.username : `${tx("موظف", "Employee")} ${number.format(person.id)}`;
     return localizedName(person.nameAr, person.nameEn, fallback);
+  };
+  const reviewActorName = (review: PayrollReviewSummary) => {
+    const fallback = review.actorUsername && (ar || !/[\u0600-\u06ff]/.test(review.actorUsername))
+      ? review.actorUsername
+      : `${tx("المستخدم", "User")} ${number.format(review.actorId)}`;
+    return localizedName(review.actorNameAr, review.actorNameEn, fallback);
   };
   const peopleById = useMemo(() => new Map((data?.employees || []).map((person) => [person.id, person])), [data?.employees]);
   const entries = draft || data?.entries || [];
@@ -1033,19 +1052,45 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
             if (nextOpen !== historyOpen) {
               setHistoryOpen(nextOpen);
               if (nextOpen && !reviewsPage && !reviewsLoading) {
-                void fetchReviewsPage(month, 0);
+                void fetchReviewsPage(month, 0, reviewsActionFilter);
               }
             }
           }}
         >
           <summary data-testid="payroll-reviews-summary">
-            {tx("سجل المراجعات المالية", "Financial review history")} ({number.format(reviewsPage?.total ?? data.reviewCount ?? 0)})
+            {tx("سجل المراجعات المالية", "Financial review history")} ({number.format(reviewsActionFilter === "all" ? (reviewsPage?.total ?? data.reviewCount ?? 0) : (data.reviewCount ?? 0))})
           </summary>
-          <p>{tx("يبدأ السجل من تفعيل هذه الميزة؛ لا يعيد إنشاء المراجعات التاريخية السابقة.", "History starts when this feature is enabled; earlier revisions are not reconstructed.")}</p>
+          <div className="mp-history-toolbar">
+            <p className="mp-history-note">{tx("يبدأ السجل من تفعيل هذه الميزة؛ لا يعيد إنشاء المراجعات التاريخية السابقة.", "History starts when this feature is enabled; earlier revisions are not reconstructed.")}</p>
+            <div className="mp-history-filter">
+              <select
+                className="mp-filter-select"
+                data-testid="payroll-reviews-action-filter"
+                aria-label={tx("تصفية سجل المراجعات حسب نوع الإجراء", "Filter review history by action")}
+                value={reviewsActionFilter}
+                disabled={reviewsLoading}
+                onChange={(event) => {
+                  const nextFilter = event.target.value as "all" | PayrollReviewAction;
+                  setReviewsActionFilter(nextFilter);
+                  void fetchReviewsPage(month, 0, nextFilter);
+                }}
+              >
+                <option value="all">{tx("كل الإجراءات", "All actions")}</option>
+                <option value="save">{tx("حفظ", "Saved")}</option>
+                <option value="approve">{tx("اعتماد وإقفال", "Approved and locked")}</option>
+                <option value="reopen">{tx("إعادة فتح", "Reopened")}</option>
+              </select>
+              {reviewsPage && reviewsActionFilter !== "all" && (
+                <span className="mp-status-tag" data-testid="payroll-reviews-filtered-count">
+                  {number.format(reviewsPage.total)}
+                </span>
+              )}
+            </div>
+          </div>
           {reviewsError && (
             <div className="mp-alert error" role="alert">
               <span>{reviewsError}</span>{" "}
-              <button type="button" className="mp-btn" disabled={reviewsLoading} onClick={() => void fetchReviewsPage(month, reviewsOffset)}>
+              <button type="button" className="mp-btn" disabled={reviewsLoading} onClick={() => void fetchReviewsPage(month, reviewsOffset, reviewsActionFilter)}>
                 {tx("إعادة المحاولة", "Retry")}
               </button>
             </div>
@@ -1054,7 +1099,11 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
             <p role="status">{tx("جارٍ تحميل سجل المراجعات المالية…", "Loading financial review history…")}</p>
           )}
           {reviewsPage && reviewsPage.reviews.length === 0 && !reviewsLoading && (
-            <p>{tx("لا توجد مراجعات مالية محفوظة لهذا الشهر بعد.", "No saved financial reviews for this month yet.")}</p>
+            <p>
+              {reviewsActionFilter === "all"
+                ? tx("لا توجد مراجعات مالية محفوظة لهذا الشهر بعد.", "No saved financial reviews for this month yet.")
+                : tx("لا توجد مراجعات مطابقة لنوع الإجراء المختار.", "No financial reviews match the selected action.")}
+            </p>
           )}
           {(reviewsPage?.reviews || []).map((review) => {
             const detail = reviewDetails[review.revision];
@@ -1072,7 +1121,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
                 }}
               >
                 <summary>
-                  {tx("مراجعة", "Revision")} {number.format(review.revision)} · {review.action === "save" ? tx("حفظ", "Saved") : review.action === "approve" ? tx("اعتماد وإقفال", "Approved and locked") : tx("إعادة فتح", "Reopened")} · {tx("المستخدم", "User")} {number.format(review.actorId)} · {new Intl.DateTimeFormat(intlLocale(), { calendar: "gregory", dateStyle: "medium", timeStyle: "short" }).format(new Date(review.createdAt))}
+                  {tx("مراجعة", "Revision")} {number.format(review.revision)} · {review.action === "save" ? tx("حفظ", "Saved") : review.action === "approve" ? tx("اعتماد وإقفال", "Approved and locked") : tx("إعادة فتح", "Reopened")} · {reviewActorName(review)} · {new Intl.DateTimeFormat(intlLocale(), { calendar: "gregory", dateStyle: "medium", timeStyle: "short" }).format(new Date(review.createdAt))}
                 </summary>
                 {review.reason && <p>{tx("السبب", "Reason")}: {review.reason}</p>}
                 {detailLoading && (
@@ -1121,7 +1170,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
                   className="mp-btn"
                   data-testid="payroll-reviews-prev"
                   disabled={reviewsLoading || reviewsPage.offset === 0}
-                  onClick={() => void fetchReviewsPage(month, Math.max(0, reviewsPage.offset - reviewsPage.limit))}
+                  onClick={() => void fetchReviewsPage(month, Math.max(0, reviewsPage.offset - reviewsPage.limit), reviewsActionFilter)}
                 >
                   {tx("السابق", "Previous")}
                 </button>
@@ -1130,7 +1179,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
                   className="mp-btn"
                   data-testid="payroll-reviews-next"
                   disabled={reviewsLoading || !reviewsPage.hasMore}
-                  onClick={() => void fetchReviewsPage(month, reviewsPage.offset + reviewsPage.limit)}
+                  onClick={() => void fetchReviewsPage(month, reviewsPage.offset + reviewsPage.limit, reviewsActionFilter)}
                 >
                   {tx("التالي", "Next")}
                 </button>

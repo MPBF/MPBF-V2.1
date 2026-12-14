@@ -4,6 +4,7 @@ import {
 } from "@shared/schema";
 import {
   findPayrollSalaryMismatches,
+  PAYROLL_REVIEW_ACTIONS,
   PAYROLL_REVIEWS_DEFAULT_LIMIT,
   PAYROLL_REVIEWS_MAX_LIMIT,
   PAYROLL_REVIEWS_MAX_OFFSET,
@@ -11,6 +12,7 @@ import {
   type PayrollMonth,
   type PayrollPayslip,
   type PayrollReview,
+  type PayrollReviewAction,
   type PayrollReviewPage,
   type PayrollRuleSnapshot,
   type PayrollSavedReport,
@@ -45,29 +47,40 @@ export async function readPayrollReview(month: string, revision: number): Promis
 /** Paginated lightweight metadata for a month's immutable financial reviews; never loads entries/totals blobs. */
 export async function readPayrollReviewsPage(
   month: string,
-  options?: { limit?: number; offset?: number },
+  options?: { limit?: number; offset?: number; action?: PayrollReviewAction },
 ): Promise<PayrollReviewPage> {
   monthDays(month);
   const limit = options?.limit ?? PAYROLL_REVIEWS_DEFAULT_LIMIT;
   const offset = options?.offset ?? 0;
+  const action = options?.action;
   if (
     !Number.isInteger(limit) || limit < 1 || limit > PAYROLL_REVIEWS_MAX_LIMIT ||
     !Number.isInteger(offset) || offset < 0 || offset > PAYROLL_REVIEWS_MAX_OFFSET
   ) {
     payrollError("Invalid payroll review pagination.", 400);
   }
+  if (action !== undefined && !PAYROLL_REVIEW_ACTIONS.includes(action)) {
+    payrollError("Invalid payroll review action filter.", 400);
+  }
+  const whereClause = action
+    ? and(eq(payroll_reviews.month, month), eq(payroll_reviews.action, action))
+    : eq(payroll_reviews.month, month);
   const [[countRow], rows] = await Promise.all([
-    db.select({ count: sql<number>`count(*)::int` }).from(payroll_reviews).where(eq(payroll_reviews.month, month)),
+    db.select({ count: sql<number>`count(*)::int` }).from(payroll_reviews).where(whereClause),
     db.select({
       id: payroll_reviews.id,
       revision: payroll_reviews.revision,
       action: payroll_reviews.action,
       actor_id: payroll_reviews.actor_id,
+      actor_name_ar: users.display_name_ar,
+      actor_name_en: users.display_name,
+      actor_username: users.username,
       reason: payroll_reviews.reason,
       created_at: payroll_reviews.created_at,
     })
       .from(payroll_reviews)
-      .where(eq(payroll_reviews.month, month))
+      .leftJoin(users, eq(payroll_reviews.actor_id, users.id))
+      .where(whereClause)
       .orderBy(desc(payroll_reviews.revision))
       .limit(limit)
       .offset(offset),
@@ -75,6 +88,7 @@ export async function readPayrollReviewsPage(
   const total = countRow?.count ?? 0;
   return {
     month,
+    action: action ?? null,
     total,
     limit,
     offset,
@@ -84,6 +98,9 @@ export async function readPayrollReviewsPage(
       revision: row.revision,
       action: row.action,
       actorId: row.actor_id,
+      actorNameAr: row.actor_name_ar ?? null,
+      actorNameEn: row.actor_name_en ?? null,
+      actorUsername: row.actor_username ?? null,
       reason: row.reason,
       createdAt: row.created_at.toISOString(),
     })),
@@ -93,9 +110,22 @@ export async function readPayrollReviewsPage(
 /** Load one immutable saved financial review on demand, respecting attendance visibility. */
 export async function readPayrollReviewDetail(month: string, revision: number): Promise<PayrollReview> {
   monthDays(month);
-  const [review] = await db.select().from(payroll_reviews).where(and(
-    eq(payroll_reviews.month, month), eq(payroll_reviews.revision, revision),
-  ));
+  const [review] = await db.select({
+    id: payroll_reviews.id,
+    revision: payroll_reviews.revision,
+    action: payroll_reviews.action,
+    actor_id: payroll_reviews.actor_id,
+    actor_name_ar: users.display_name_ar,
+    actor_name_en: users.display_name,
+    actor_username: users.username,
+    reason: payroll_reviews.reason,
+    entries: payroll_reviews.entries,
+    totals: payroll_reviews.totals,
+    created_at: payroll_reviews.created_at,
+  })
+    .from(payroll_reviews)
+    .leftJoin(users, eq(payroll_reviews.actor_id, users.id))
+    .where(and(eq(payroll_reviews.month, month), eq(payroll_reviews.revision, revision)));
   if (!review) payrollError("Saved payroll revision was not found for this month.", 404);
   const referencedIds = Array.from(new Set([
     ...review.entries.map(entry => entry.userId),
@@ -113,6 +143,9 @@ export async function readPayrollReviewDetail(month: string, revision: number): 
     revision: review.revision,
     action: review.action,
     actorId: review.actor_id,
+    actorNameAr: review.actor_name_ar ?? null,
+    actorNameEn: review.actor_name_en ?? null,
+    actorUsername: review.actor_username ?? null,
     reason: review.reason,
     createdAt: review.created_at.toISOString(),
     entries: review.entries.filter(entry => allowed.has(entry.userId)),

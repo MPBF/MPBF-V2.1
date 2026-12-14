@@ -1293,12 +1293,17 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
     };
 
     try {
+      const managerActorId = baseUserId + employeeCount;
       for (const userId of syntheticUserIds) {
         await pool.query(
           "INSERT INTO users(id,username,display_name,display_name_ar,status,include_in_attendance) VALUES($1,$2,$3,$4,'active',true)",
           [userId, `heavy_${userId}`, `Heavy Employee ${userId}`, `موظف اصطناعي ${userId}`],
         );
       }
+      await pool.query(
+        "INSERT INTO users(id,username,display_name,display_name_ar,status,include_in_attendance) VALUES($1,$2,$3,$4,'active',false)",
+        [managerActorId, "finance_mgr", "Finance Manager", "المدير المالي"],
+      );
       const latestEntries = buildEntries(reviewCount);
       const rev1Entries = buildEntries(1);
       const rev1Totals = payrollTotals(rev1Entries, target);
@@ -1314,10 +1319,11 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
         const revEntries = rev === 1 ? rev1Entries : rev === 33 ? rev33Entries : rev === reviewCount ? latestEntries : rev1Entries;
         const revTotals = rev === 1 ? rev1Totals : rev === 33 ? rev33Totals : rev === reviewCount ? latestTotals : rev1Totals;
         const action = rev % 15 === 0 ? "approve" : rev % 15 === 1 && rev > 1 ? "reopen" : "save";
+        const actorId = action === "save" ? 1 : managerActorId;
         const reason = action === "reopen" ? `Synthetic reopen ${rev}` : "";
         await pool.query(
-          "INSERT INTO payroll_reviews(month,revision,action,actor_id,reason,entries,totals) VALUES($1,$2,$3,1,$4,$5,$6)",
-          [target, rev, action, reason, JSON.stringify(revEntries), JSON.stringify(revTotals)],
+          "INSERT INTO payroll_reviews(month,revision,action,actor_id,reason,entries,totals) VALUES($1,$2,$3,$4,$5,$6,$7)",
+          [target, rev, action, actorId, reason, JSON.stringify(revEntries), JSON.stringify(revTotals)],
         );
       }
 
@@ -1351,11 +1357,28 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       expect(page1Capture.result.status).toBe(200);
       expect(page1Capture.result.cache).toBe("private, no-store");
       expect(page1Capture.result.body).toMatchObject({
-        month: target, total: reviewCount, limit: 20, offset: 0, hasMore: true,
+        month: target, action: null, total: reviewCount, limit: 20, offset: 0, hasMore: true,
       });
       expect(page1Capture.result.body.reviews).toHaveLength(20);
-      expect(page1Capture.result.body.reviews[0].revision).toBe(65);
+      expect(page1Capture.result.body.reviews[0]).toMatchObject({
+        revision: 65,
+        action: "save",
+        actorId: 1,
+        actorNameAr: null,
+        actorNameEn: null,
+        actorUsername: "synthetic1",
+      });
       expect(page1Capture.result.body.reviews[19].revision).toBe(46);
+      // Manager actor (even with include_in_attendance=false) resolves bilingual display names.
+      const approveRowOnPage1 = page1Capture.result.body.reviews.find((r: { revision: number }) => r.revision === 60);
+      expect(approveRowOnPage1).toMatchObject({
+        revision: 60,
+        action: "approve",
+        actorId: managerActorId,
+        actorNameAr: "المدير المالي",
+        actorNameEn: "Finance Manager",
+        actorUsername: "finance_mgr",
+      });
       for (const summary of page1Capture.result.body.reviews) {
         expect(summary.entries).toBeUndefined();
         expect(summary.totals).toBeUndefined();
@@ -1363,6 +1386,64 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       for (const query of page1Capture.queries.filter(q => /payroll_reviews/i.test(q))) {
         expect(query).not.toMatch(/\bentries\b|\btotals\b/i);
       }
+
+      // Action filtering preserves lightweight SQL, localized actor names, and accurate pagination.
+      const approveCapture = await captureQueries(async () => {
+        const res = await fetch(`${origin}/${target}/reviews?action=approve`, {
+          headers: { "X-Permissions": "view_payroll", "Accept-Language": "ar" },
+        });
+        return { status: res.status, body: await res.json() };
+      });
+      expect(approveCapture.result.status).toBe(200);
+      expect(approveCapture.result.body).toMatchObject({
+        month: target, action: "approve", total: 4, limit: 20, offset: 0, hasMore: false,
+      });
+      expect(approveCapture.result.body.reviews.map((r: { revision: number }) => r.revision)).toEqual([60, 45, 30, 15]);
+      for (const summary of approveCapture.result.body.reviews) {
+        expect(summary).toMatchObject({
+          action: "approve",
+          actorId: managerActorId,
+          actorNameAr: "المدير المالي",
+          actorNameEn: "Finance Manager",
+          actorUsername: "finance_mgr",
+        });
+        expect(summary.entries).toBeUndefined();
+        expect(summary.totals).toBeUndefined();
+      }
+      for (const query of approveCapture.queries.filter(q => /payroll_reviews/i.test(q))) {
+        expect(query).not.toMatch(/\bentries\b|\btotals\b/i);
+      }
+
+      const reopenPage1 = await (await fetch(`${origin}/${target}/reviews?action=reopen&limit=2&offset=0`, {
+        headers: { "X-Permissions": "view_payroll", "Accept-Language": "en" },
+      })).json();
+      expect(reopenPage1).toMatchObject({
+        month: target, action: "reopen", total: 4, limit: 2, offset: 0, hasMore: true,
+      });
+      expect(reopenPage1.reviews.map((r: { revision: number }) => r.revision)).toEqual([61, 46]);
+      expect(reopenPage1.reviews[0]).toMatchObject({
+        actorId: managerActorId,
+        actorNameAr: "المدير المالي",
+        actorNameEn: "Finance Manager",
+        actorUsername: "finance_mgr",
+      });
+
+      const reopenPage2 = await (await fetch(`${origin}/${target}/reviews?action=reopen&limit=2&offset=2`, {
+        headers: { "X-Permissions": "view_payroll", "Accept-Language": "en" },
+      })).json();
+      expect(reopenPage2).toMatchObject({
+        month: target, action: "reopen", total: 4, limit: 2, offset: 2, hasMore: false,
+      });
+      expect(reopenPage2.reviews.map((r: { revision: number }) => r.revision)).toEqual([31, 16]);
+
+      const savePageLast = await (await fetch(`${origin}/${target}/reviews?action=save&limit=20&offset=40`, {
+        headers: { "X-Permissions": "view_payroll", "Accept-Language": "en" },
+      })).json();
+      expect(savePageLast).toMatchObject({
+        month: target, action: "save", total: 57, limit: 20, offset: 40, hasMore: false,
+      });
+      expect(savePageLast.reviews).toHaveLength(17);
+      expect(savePageLast.reviews.every((r: { action: string }) => r.action === "save")).toBe(true);
 
       const pageLast = await (await fetch(`${origin}/${target}/reviews?limit=20&offset=60`, {
         headers: { "X-Permissions": "view_payroll", "Accept-Language": "en" },
@@ -1381,23 +1462,45 @@ describeDatabase("real routes with disposable PostgreSQL", () => {
       })).json();
       expect(pagePastEnd).toMatchObject({ total: reviewCount, offset: 100, hasMore: false, reviews: [] });
 
-      for (const badQuery of ["limit=0", "limit=-5", "limit=51", "limit=abc", "offset=-1", "offset=abc", "offset=1000001"]) {
+      for (const badQuery of ["limit=0", "limit=-5", "limit=51", "limit=abc", "offset=-1", "offset=abc", "offset=1000001", "action=invalid", "action=SAVE", "action="]) {
         const res = await fetch(`${origin}/${target}/reviews?${badQuery}`, {
           headers: { "X-Permissions": "view_payroll", "Accept-Language": "en" },
         });
         expect(res.status).toBe(400);
+        const body = await res.json();
+        expect(body.message).not.toMatch(/[\u0600-\u06ff]/);
       }
 
-      // 3. Single-review detail loads full immutable entries & totals on demand.
+      // 3. Single-review detail loads full immutable entries & totals on demand, with actor name.
       const detailRes = await fetch(`${origin}/${target}/reviews/33`, {
         headers: { "X-Permissions": "view_payroll", "Accept-Language": "en" },
       });
       expect(detailRes.status).toBe(200);
       expect(detailRes.headers.get("cache-control")).toBe("private, no-store");
       const detail = await detailRes.json();
-      expect(detail).toMatchObject({ revision: 33, action: "save", actorId: 1 });
+      expect(detail).toMatchObject({
+        revision: 33,
+        action: "save",
+        actorId: 1,
+        actorNameAr: null,
+        actorNameEn: null,
+        actorUsername: "synthetic1",
+      });
       expect(detail.entries).toEqual(rev33Entries);
       expect(detail.totals).toEqual(rev33Totals);
+
+      const managerDetailRes = await fetch(`${origin}/${target}/reviews/60`, {
+        headers: { "X-Permissions": "view_payroll", "Accept-Language": "en" },
+      });
+      expect(managerDetailRes.status).toBe(200);
+      expect(await managerDetailRes.json()).toMatchObject({
+        revision: 60,
+        action: "approve",
+        actorId: managerActorId,
+        actorNameAr: "المدير المالي",
+        actorNameEn: "Finance Manager",
+        actorUsername: "finance_mgr",
+      });
 
       expect((await fetch(`${origin}/${target}/reviews/0`, { headers: { "X-Permissions": "view_payroll" } })).status).toBe(400);
       expect((await fetch(`${origin}/${target}/reviews/abc`, { headers: { "X-Permissions": "view_payroll" } })).status).toBe(400);

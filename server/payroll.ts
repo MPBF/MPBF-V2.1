@@ -6,6 +6,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { payroll_months, payroll_previews, payroll_reviews, users } from "@shared/schema";
 import {
+  PAYROLL_REVIEW_ACTIONS,
   PAYROLL_REVIEWS_DEFAULT_LIMIT,
   PAYROLL_REVIEWS_MAX_LIMIT,
   PAYROLL_REVIEWS_MAX_OFFSET,
@@ -48,6 +49,7 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 3 *
 const reviewPaginationQuery = z.object({
   limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(PAYROLL_REVIEWS_MAX_LIMIT)).optional(),
   offset: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(0).max(PAYROLL_REVIEWS_MAX_OFFSET)).optional(),
+  action: z.enum(PAYROLL_REVIEW_ACTIONS).optional(),
 });
 const positiveRevisionParam = z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.number().int().positive().max(2147483647));
 
@@ -71,13 +73,15 @@ async function savePreview(month: string, base: number, entries: PayrollEntry[],
 }
 router.get("/:month", route(async (req, res) => res.json(await readMonth(req.params.month, req))));
 router.get("/:month/reviews", route(async (req, res) => {
-  const { limit, offset } = reviewPaginationQuery.parse({
+  const { limit, offset, action } = reviewPaginationQuery.parse({
     limit: req.query.limit === undefined ? undefined : String(req.query.limit),
     offset: req.query.offset === undefined ? undefined : String(req.query.offset),
+    action: req.query.action === undefined ? undefined : String(req.query.action),
   });
   res.json(await readPayrollReviewsPage(req.params.month, {
     limit: limit ?? PAYROLL_REVIEWS_DEFAULT_LIMIT,
     offset: offset ?? 0,
+    action,
   }));
 }));
 router.get("/:month/reviews/:revision", route(async (req, res) => {

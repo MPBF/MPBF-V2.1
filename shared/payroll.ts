@@ -117,6 +117,8 @@ export type PayrollSalaryMismatch = {
 export const PAYROLL_REVIEWS_DEFAULT_LIMIT = 20;
 export const PAYROLL_REVIEWS_MAX_LIMIT = 50;
 export const PAYROLL_REVIEWS_MAX_OFFSET = 1_000_000;
+export const PAYROLL_REVIEW_ACTIONS = ["save", "approve", "reopen"] as const;
+export type PayrollReviewAction = (typeof PAYROLL_REVIEW_ACTIONS)[number];
 
 export type PayrollMonth = {
   month: string;
@@ -142,13 +144,17 @@ export type PayrollSavedReport = Pick<PayrollMonth, "month" | "revision" | "stat
 export type PayrollReviewSummary = {
   id: number;
   revision: number;
-  action: "save" | "approve" | "reopen";
+  action: PayrollReviewAction;
   actorId: number;
+  actorNameAr: string | null;
+  actorNameEn: string | null;
+  actorUsername: string | null;
   reason: string;
   createdAt: string;
 };
 export type PayrollReviewPage = {
   month: string;
+  action: PayrollReviewAction | null;
   total: number;
   limit: number;
   offset: number;
