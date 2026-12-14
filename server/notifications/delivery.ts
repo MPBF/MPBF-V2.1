@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { endpoint, httpError, transaction, type Database } from "../integrations/common";
 import { normalizeWhatsAppPhone, safeEqual } from "../integrations/security";
-import { graphCall, GraphError, type GraphCall } from "./provider";
+import { graphCall, GraphError, safeProviderErrorCode, type GraphCall } from "./provider";
 import { readSettings } from "./service";
 import { resolveAppSecret } from "./app-secret";
 import { resolveVerifyToken } from "./verify-token";
@@ -103,9 +103,12 @@ export async function dispatchOne(db: Database, graph: GraphCall = graphCall) {
   } catch (error) {
     const definite = error instanceof GraphError && error.definitive;
     const retryable = definite;
+    const errorCode = error instanceof GraphError
+      ? safeProviderErrorCode(error.code, "PROVIDER_OUTCOME_UNKNOWN")
+      : "PROVIDER_OUTCOME_UNKNOWN";
     await db.query(`UPDATE notification_messages SET status=$2,error_code=$3,retryable=$4,updated_at=clock_timestamp()
       WHERE id=$1 AND status='sending'`, [message.id, definite ? "failed" : "unknown",
-      error instanceof GraphError ? error.code : "PROVIDER_OUTCOME_UNKNOWN", retryable]);
+      errorCode, retryable]);
     return true;
   }
   // A database failure after Meta accepted must not cause another send.
