@@ -16,6 +16,7 @@ import {
   runAttendancePunch,
   type GeofenceEvaluation,
 } from "../lib/self-attendance-gps";
+import { isAttendanceCorrectionRequest } from "../../../shared/attendance-request-classification";
 import "./user-dashboard.css";
 
 import SelfPayslipsPanel from "../components/SelfPayslipsPanel";
@@ -951,8 +952,12 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
             <button className="self-submit" type="submit" disabled={busy === "request"}><Send size={16} />{busy === "request" ? translate("جارٍ الإرسال…") : translate("إرسال الطلب")}</button>
           </form>
           <div className="self-list">
-            {!requests.length ? <div className="self-empty">{translate("لم ترسل أي طلبات حتى الآن.")}</div> : requests.map((request) => <article className="self-request" key={request.id}>
-              <div className="self-request-top"><span className={`self-status status-${request.status}`}>{translate(requestStatus[request.status] || "قيد المراجعة")}</span><small>{translate(requestNames[request.type] || request.type)} · {dateTime(request.created_at)}</small></div>
+            {!requests.length ? <div className="self-empty">{translate("لم ترسل أي طلبات حتى الآن.")}</div> : requests.map((request) => {
+              const displayType = isAttendanceCorrectionRequest(request)
+                ? translate("تصحيح حضور")
+                : translate(requestNames[request.type] || request.type);
+              return <article className="self-request" key={request.id}>
+              <div className="self-request-top"><span className={`self-status status-${request.status}`}>{translate(requestStatus[request.status] || "قيد المراجعة")}</span><small>{displayType} · {dateTime(request.created_at)}</small></div>
               <h4>{request.title}</h4><p>{request.details}</p>
               {request.type === "leave" && (request.leave_start_date || request.leave_end_date) && <small className="self-request-leave-range">{leaveRangeLabel(request.leave_start_date, request.leave_end_date)}</small>}
               {request.type === "correction" && request.correction_date && request.correction_action && request.correction_time && (
@@ -961,7 +966,8 @@ export default function UserDashboard({ user }: { user: DashboardUser }) {
                 </small>
               )}
               {request.response && <div className="self-response"><strong>{translate("رد الإدارة")}</strong><p>{request.response}</p></div>}
-            </article>)}
+            </article>;
+            })}
           </div>
         </section>
       </div>

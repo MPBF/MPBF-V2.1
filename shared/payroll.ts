@@ -114,6 +114,12 @@ export type PayrollSalaryMismatch = {
   userId: number;
   fields: PayrollSalaryFieldDiff[];
 };
+export const PAYROLL_REVIEWS_DEFAULT_LIMIT = 20;
+export const PAYROLL_REVIEWS_MAX_LIMIT = 50;
+export const PAYROLL_REVIEWS_MAX_OFFSET = 1_000_000;
+export const PAYROLL_REVIEW_ACTIONS = ["save", "approve", "reopen"] as const;
+export type PayrollReviewAction = (typeof PAYROLL_REVIEW_ACTIONS)[number];
+
 export type PayrollMonth = {
   month: string;
   revision: number;
@@ -122,7 +128,8 @@ export type PayrollMonth = {
   canReopen: boolean;
   ruleDefaults?: PayrollRuleSnapshot & { configured: boolean };
   configIssues?: PayrollConfigIssue[];
-  reviews: PayrollReview[];
+  /** Total immutable financial reviews recorded for this month; summaries and details load on demand. */
+  reviewCount: number;
   employees: PayrollEmployee[];
   /** Suggestions for new entries only. Saved entries always own their amounts. */
   salaryDefaults?: Record<string, SalaryProfile>;
@@ -133,13 +140,28 @@ export type PayrollMonth = {
 };
 /** Committed report data only; excludes previews, salary defaults and review history. */
 export type PayrollSavedReport = Pick<PayrollMonth, "month" | "revision" | "status" | "employees" | "entries" | "totals">;
-export type PayrollReview = {
+/** Lightweight metadata row for paginated review listings; omits full entries and totals payloads. */
+export type PayrollReviewSummary = {
   id: number;
   revision: number;
-  action: "save" | "approve" | "reopen";
+  action: PayrollReviewAction;
   actorId: number;
+  actorNameAr: string | null;
+  actorNameEn: string | null;
+  actorUsername: string | null;
   reason: string;
   createdAt: string;
+};
+export type PayrollReviewPage = {
+  month: string;
+  action: PayrollReviewAction | null;
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+  reviews: PayrollReviewSummary[];
+};
+export type PayrollReview = PayrollReviewSummary & {
   entries: PayrollEntry[];
   totals: Record<string, PayrollTotals>;
 };

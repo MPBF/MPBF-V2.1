@@ -218,8 +218,13 @@
 .mp-history { padding: 0 14px 12px; }
 .mp-history > summary { padding: 12px 0; font-size: 12px; font-weight: 750; }
 .mp-history > p, .mp-history p { font-size: 11px; color: var(--mp-muted); }
+.mp-history-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.mp-history-note { margin: 0; }
+.mp-history-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .mp-history .mp-change { margin: 8px 0; }
 .mp-history pre { max-height: 260px; overflow: auto; white-space: pre-wrap; }
+.mp-history-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; font-size: 11px; color: var(--mp-muted); }
+.mp-history-pager-actions { display: flex; gap: 6px; }
 .mp-skeleton { height: 44px; margin: 9px; border-radius: 3px; background: linear-gradient(90deg,#e9f0ea 25%,#f5f8f3 50%,#e9f0ea 75%); background-size: 200% 100%; animation: mp-shimmer 1.4s ease-in-out infinite; }
 @keyframes mp-shimmer { to { background-position: -200% 0; } }
 @media (max-width: 760px) {

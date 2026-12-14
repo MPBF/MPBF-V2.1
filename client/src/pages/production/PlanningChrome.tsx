@@ -23,7 +23,7 @@ export function PlanningHeader({
 }) {
   return <header className="planning-header">
     <div className="planning-heading">
-      <div className="planning-kicker">MPBF / PLANNING &amp; MONITORING</div>
+      <div className="planning-kicker" lang="en">MPBF / PLANNING &amp; MONITORING</div>
       <h1>{title}</h1>
       <p>{description}</p>
     </div>
@@ -32,7 +32,7 @@ export function PlanningHeader({
         <RefreshCw aria-hidden="true" />{refreshLabel}
       </button>}
       {children}
-      <div className="planning-mark" aria-hidden="true"><i /><span>PLAN<br />/ CONTROL</span></div>
+      <div className="planning-mark" lang="en" aria-hidden="true"><i /><span>PLAN<br />/ CONTROL</span></div>
     </div>
   </header>;
 }

@@ -95,7 +95,7 @@ export function ProductionHistory({ kind, language, title, orderId, locations = 
         {receipt.notes && <p>{receipt.notes}</p>}
         <div className="warehouse-receipt-items">{receipt.items.map((item, index) => <div className="warehouse-receipt-history-line" key={item.id}>
           <span>{String(item.line_number ?? index + 1).padStart(2, "0")}</span>
-          <div><strong>{item.production_order_number ?? `#${item.production_order_id}`}</strong>
+          <div><strong><bdi className="mono">{item.production_order_number ?? `#${item.production_order_id}`}</bdi></strong>
             <small data-receipt-history-customer>{label("العميل", "Customer")}: {receiptItemName(item, "customer")}</small>
             <small data-receipt-history-item>{label("الصنف", "Item")}: {receiptItemName(item, "product")}</small>
             <small>{item.item_id ?? "—"} · {local(item.location_name_ar, item.location_name)}</small>

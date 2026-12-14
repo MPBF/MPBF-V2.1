@@ -4,6 +4,7 @@ import { httpError, transaction, type Database, type Queryable } from "../integr
 import { readSettings } from "./service";
 import { applyDeliveryEvent } from "./delivery-status";
 import { enqueueMedia, mediaSchemaReady, publicArchiveContent } from "./media";
+import { safeProviderErrorCode } from "./provider";
 
 export const archivePacket = z.discriminatedUnion("kind", [
   z.object({
@@ -128,7 +129,7 @@ async function applyPacket(db: Queryable, packet: ArchivePacket, captureMedia: b
   }
   for (const s of Array.isArray(value.statuses) ? value.statuses : []) {
     if (!s || typeof s.id !== "string" || s.id.length > 300 || !["sent","delivered","read","failed"].includes(s.status)) continue;
-    const error = s.status === "failed" ? safeText(String(s.errors?.[0]?.code ?? "DELIVERY_FAILED"), 80) : null;
+    const error = s.status === "failed" ? safeProviderErrorCode(s.errors?.[0]?.code, "DELIVERY_FAILED") : null;
     const key = createHash("sha256").update(JSON.stringify([s.id,s.status,s.timestamp])).digest("hex");
     await db.query(`INSERT INTO notification_delivery_events(event_key,provider_id,status,error_code)
       VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [key,s.id,s.status,error]);

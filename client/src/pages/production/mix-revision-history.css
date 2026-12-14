@@ -31,7 +31,8 @@
 }
 .mix-revisions-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .mix-revisions-panel-head h3 { margin: 3px 0 0; font-size: 15px; line-height: 1.3; }
-.mix-revisions-overline { color: var(--rev-copper); font: 700 9px "IBM Plex Mono", monospace; letter-spacing: 1px; }
+.mix-revisions-overline { color: var(--rev-copper); font-family: var(--font-ui); font-size: 9px; font-weight: 700; letter-spacing: normal; }
+.mix-revisions-overline:lang(en) { font-family: "IBM Plex Mono", monospace; letter-spacing: 1px; }
 .mix-revision-number { direction: ltr; unicode-bidi: isolate; font-family: "IBM Plex Mono", monospace; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mix-revisions-icon-button {
   display: grid; place-items: center; width: 36px; min-width: 36px; height: 36px; border: 1px solid var(--rev-line);

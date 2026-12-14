@@ -126,7 +126,16 @@ module.exports = function createInterfaceFixture({ customer, product, order, emp
         orders: [productionOrder], rolls: [roll], machines, queues: [], locations: [],
         inventory: [], movements: [], receipts: [],
       });
-      if (path === "/api/production/customer-deliveries") return ok({ records: [], next: null });
+      if (path === "/api/production/customer-deliveries") return ok({
+        records: [{
+          production_order_id: 20, production_order_number: "PO-FIXTURE", order_number: order.order_number,
+          customer_id: customer.id, customer_name: customer.name, customer_name_ar: customer.name_ar,
+          item_id: "ITM001", product: { name: "Fixture product", name_ar: "منتج تجريبي" },
+          delivered_kg: "100.00", last_delivered_at: now,
+          deliveries: [{ id: 1, voucher_number: "FP-Del0001", created_at: now, quantity_kg: "100.00" }],
+        }],
+        next: null,
+      });
       if (path === "/api/production/rolls/9") return ok({
         ...roll, film_duration: { machine_id: "F01", roll_count: 1, duration_seconds: null,
           first_roll_at: now, last_roll_at: now }, created_actor: employee, printed_actor: null, cut_actor: null,

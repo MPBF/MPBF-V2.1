@@ -645,15 +645,15 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
           <span>{tr("البيئة المتصلة", "Connected environment")}</span>
           <strong className="mono">{schema.environment}</strong>
           <span className={`tag ${schema.ready ? "" : "red"}`}>{schema.ready ? tr("جاهز", "Ready") : tr("غير جاهز", "Not ready")}</span>
-          <span className="mono">{tr("الإصدار", "Version")} {schema.version}</span>
+          <span>{tr("الإصدار", "Version")} <bdi className="mono">{schema.version}</bdi></span>
           <div className="transfer-toolbar" style={{ marginInlineStart: "auto" }}>
             <button type="button" className="btn btn-muted" onClick={() => void refreshSchema()} disabled={busy !== "" || Boolean(pendingApply.current)}><RefreshCw size={15} />{tr("تحديث المخطط", "Refresh schema")}</button>
           </div>
         </div>
         <div className="transfer-facts" aria-label={tr("حدود النقل", "Transfer limits")}>
-          <div className="transfer-fact"><span>{tr("الحد الأقصى للملف", "Maximum file size")}</span><strong>{numberLabel(schema.limits.bytes / (1024 * 1024), language)} MB</strong></div>
-          <div className="transfer-fact"><span>{tr("حد صفوف الاستيراد", "Import row limit")}</span><strong>{numberLabel(schema.limits.rows, language)}</strong></div>
-          <div className="transfer-fact"><span>{tr("الاحتفاظ بالنسخ", "Backup retention")}</span><strong>{numberLabel(schema.limits.retentionDays, language)} {tr("يوماً", "days")}</strong></div>
+          <div className="transfer-fact"><span>{tr("الحد الأقصى للملف", "Maximum file size")}</span><strong><bdi className="mono">{numberLabel(schema.limits.bytes / (1024 * 1024), language)} MB</bdi></strong></div>
+          <div className="transfer-fact"><span>{tr("حد صفوف الاستيراد", "Import row limit")}</span><strong><bdi className="mono">{numberLabel(schema.limits.rows, language)}</bdi></strong></div>
+          <div className="transfer-fact"><span>{tr("الاحتفاظ بالنسخ", "Backup retention")}</span><strong><bdi className="mono">{numberLabel(schema.limits.retentionDays, language)}</bdi> {tr("يوماً", "days")}</strong></div>
           <div className="transfer-fact"><span>{tr("نمط الاستيراد", "Import mode")}</span><strong>{tr("السجلات الصالحة فقط", "Valid records only")}</strong></div>
         </div>
         <div className="transfer-footer-note"><ShieldCheck size={16} /><span>{tr("تُضاف السجلات الجديدة الصالحة فقط؛ لا تُحدّث السجلات الموجودة ولا تُحذف. السجلات المرفوضة قابلة للتصحيح أو تنزيل التقرير.", "Only valid new records are added. Existing records are never updated or deleted; rejected records can be corrected or reported.")}</span></div>
@@ -671,7 +671,7 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
           <div className="transfer-groups">
             {groupsList.length === 0 && <div className="transfer-empty"><strong>{tr("لا توجد جداول مكتشفة", "No discovered tables")}</strong>{tr("سيظهر المخطط هنا عند توفره.", "The schema will appear here when available.")}</div>}
             {groupsList.map(([group, tables]) => <details className="transfer-group" key={group}>
-              <summary className="transfer-group-head"><strong>{groups[group]?.[language === "ar" ? 0 : 1] || group}</strong><span className="mono">{tables.length}</span></summary>
+              <summary className="transfer-group-head"><strong>{groups[group]?.[language === "ar" ? 0 : 1] || group}</strong><bdi className="mono">{tables.length}</bdi></summary>
               <div className="transfer-table-grid">
                 {tables.map((table) => <article className="transfer-table-card" key={table.name}>
                   <div className="transfer-table-card__head"><div><strong>{language === "ar" ? table.labelAr : table.labelEn}</strong><small className="cell-sub mono">{table.name}</small></div>
@@ -734,7 +734,7 @@ export default function DataTransferAdmin({ refreshToken = 0, onDirtyChange, onB
               <div className="transfer-field"><label htmlFor="transfer-file-table">{tr("جدول المصدر في الملف", "Source table in file")}</label><select id="transfer-file-table" value={fileTableName} disabled={busy !== "" || Boolean(pendingApply.current)} onChange={(event) => { rememberCurrentMapping(); clearWorkflow(); setFileTableName(event.target.value); }}>
                 {file.tables.map((table) => <option key={table.name} value={table.name}>{table.name} · {table.rows.length} {tr("صف", "rows")}</option>)}
               </select></div>
-              <div className="transfer-field"><label>{tr("تنسيق الملف", "File format")}</label><div className="transfer-file-type">{fileName.split(".").pop()?.toUpperCase() || tr("ملف", "File")}</div></div>
+              <div className="transfer-field"><label>{tr("تنسيق الملف", "File format")}</label><div className="transfer-file-type">{(() => { const ext = fileName.includes(".") ? fileName.split(".").pop()?.trim().toUpperCase() : ""; return ext ? <bdi className="mono">{ext}</bdi> : tr("ملف", "File"); })()}</div></div>
             </div>
             {selectedFileTable && <div style={{ marginTop: 14 }}>
               <div className="transfer-mapping-summary" data-transfer-mapping-summary>

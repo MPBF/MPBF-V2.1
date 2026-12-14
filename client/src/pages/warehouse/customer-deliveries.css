@@ -77,7 +77,13 @@
 }
 .customer-delivery-eyebrow {
   color: var(--theme-warehouse-cards-production-warehouse-section-kicker-text);
-  font: 700 8px "IBM Plex Mono", monospace;
+  font-family: var(--font-ui);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: normal;
+}
+.customer-delivery-eyebrow:lang(en) {
+  font-family: "IBM Plex Mono", monospace;
   letter-spacing: .55px;
   text-transform: uppercase;
 }
@@ -230,7 +236,13 @@
 }
 .customer-delivery-empty-index {
   color: var(--theme-warehouse-cards-production-warehouse-section-kicker-text);
-  font: 700 10px "IBM Plex Mono", monospace;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: normal;
+}
+.customer-delivery-empty-index:lang(en) {
+  font-family: "IBM Plex Mono", monospace;
   letter-spacing: 1px;
 }
 .customer-delivery-empty strong { color: var(--theme-warehouse-cards-production-warehouse-order-number-text); font-size: 14px; }

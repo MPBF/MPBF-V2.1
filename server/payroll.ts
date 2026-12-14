@@ -5,14 +5,22 @@ import multer from "multer";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { payroll_months, payroll_previews, payroll_reviews, users } from "@shared/schema";
-import type { PayrollEntry, PayrollPreview } from "@shared/payroll";
+import {
+  PAYROLL_REVIEW_ACTIONS,
+  PAYROLL_REVIEWS_DEFAULT_LIMIT,
+  PAYROLL_REVIEWS_MAX_LIMIT,
+  PAYROLL_REVIEWS_MAX_OFFSET,
+  type PayrollEntry,
+  type PayrollPreview,
+} from "@shared/payroll";
 import { db } from "./db";
 import { assertPayrollEditable, assertPayrollReady, markManualChanges, mergeAttendance, monthDays, payrollChanges, payrollError, payrollTotals, validateEntries } from "./payroll-engine";
-import { actualPayrollMonth, readPayrollMonth, readPayrollReview } from "./payroll-store";
+import { actualPayrollMonth, readPayrollMonth, readPayrollReview, readPayrollReviewDetail, readPayrollReviewsPage } from "./payroll-store";
 import { createPayrollTemplate, createSavedPayrollWorkbook, parsePayrollWorkbook } from "./payroll-excel";
 import { arabicPayrollError } from "./payroll-errors";
 import { attendanceWorkbookBranding } from "./attendance-workbook-store";
 import { payrollConfigIssues, readPayrollRules, validPayrollRules } from "./payroll-rules";
+import { notifyEmployeesOfApprovedPayroll } from "./payroll-notifications";
 
 const router = Router();
 const permission = (...required: string[]) => (req: Request, res: Response, next: NextFunction) => {
@@ -38,8 +46,15 @@ const previewInput = z.object({
 }).strict();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 3 * 1024 * 1024, files: 1, fields: 1, parts: 2 } });
 
+const reviewPaginationQuery = z.object({
+  limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(PAYROLL_REVIEWS_MAX_LIMIT)).optional(),
+  offset: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(0).max(PAYROLL_REVIEWS_MAX_OFFSET)).optional(),
+  action: z.enum(PAYROLL_REVIEW_ACTIONS).optional(),
+});
+const positiveRevisionParam = z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.number().int().positive().max(2147483647));
+
 async function savePreview(month: string, base: number, entries: PayrollEntry[], actor: number): Promise<PayrollPreview> {
-  const current = await readPayrollMonth(month);
+  const current = await readPayrollMonth(month, { includeReviewCount: false });
   assertPayrollEditable(current.status);
   if (current.revision !== base) payrollError("Payroll changed. Reload the month before previewing.", 409);
   const allowed = new Set(current.employees.map(employee => employee.id));
@@ -57,10 +72,25 @@ async function savePreview(month: string, base: number, entries: PayrollEntry[],
     changes: payrollChanges(current.entries, entries), expiresAt: expires.toISOString() };
 }
 router.get("/:month", route(async (req, res) => res.json(await readMonth(req.params.month, req))));
+router.get("/:month/reviews", route(async (req, res) => {
+  const { limit, offset, action } = reviewPaginationQuery.parse({
+    limit: req.query.limit === undefined ? undefined : String(req.query.limit),
+    offset: req.query.offset === undefined ? undefined : String(req.query.offset),
+    action: req.query.action === undefined ? undefined : String(req.query.action),
+  });
+  res.json(await readPayrollReviewsPage(req.params.month, {
+    limit: limit ?? PAYROLL_REVIEWS_DEFAULT_LIMIT,
+    offset: offset ?? 0,
+    action,
+  }));
+}));
+router.get("/:month/reviews/:revision", route(async (req, res) => {
+  const selectedRevision = positiveRevisionParam.parse(req.params.revision);
+  res.json(await readPayrollReviewDetail(req.params.month, selectedRevision));
+}));
 const exportPayrollExcel = route(async (req, res) => {
-  const selectedRevision = req.params.revision == null ? null
-    : z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.number().int().positive().max(2147483647)).parse(req.params.revision);
-  const current = selectedRevision == null ? await readPayrollMonth(req.params.month)
+  const selectedRevision = req.params.revision == null ? null : positiveRevisionParam.parse(req.params.revision);
+  const current = selectedRevision == null ? await readPayrollMonth(req.params.month, { includeReviewCount: false })
     : await readPayrollReview(req.params.month, selectedRevision);
   const english = req.get("Accept-Language")?.startsWith("en");
   if (current.revision < 1 || !current.entries.length) return res.status(409).json({ message: english
@@ -86,8 +116,8 @@ router.get("/:month/report", route(async (req, res) => {
 // Same financial grants as the month report; returns only committed employee-scoped payslip payloads.
 router.get("/:month/payslips", route(async (req, res) => {
   const expectedRevision = req.query.revision == null ? null
-    : z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.number().int().positive().max(2147483647)).parse(req.query.revision);
-  const current = await readPayrollMonth(req.params.month);
+    : positiveRevisionParam.parse(String(req.query.revision));
+  const current = await readPayrollMonth(req.params.month, { includeReviewCount: false });
   const english = req.get("Accept-Language")?.startsWith("en");
   if (current.revision < 1 || current.entries.length === 0) {
     return res.status(409).json({ message: english
@@ -116,7 +146,7 @@ router.get("/:month/payslips", route(async (req, res) => {
 // Same financial grants as the month report; employee self-service payslips live under /api/self/payslips.
 router.get("/:month/payslips/:userId", route(async (req, res) => {
   const userId = z.coerce.number().int().positive().parse(req.params.userId);
-  const current = await readPayrollMonth(req.params.month);
+  const current = await readPayrollMonth(req.params.month, { includeReviewCount: false });
   const english = req.get("Accept-Language")?.startsWith("en");
   if (current.revision < 1) return res.status(409).json({ message: english
     ? "Save payroll before issuing a payslip." : "احفظ المسير قبل إصدار قسيمة راتب." });
@@ -129,7 +159,7 @@ router.get("/:month/payslips/:userId", route(async (req, res) => {
     employee, entry, totals: current.totals[String(userId)] });
 }));
 router.get("/:month/template", route(async (req, res) => {
-  const current = await readPayrollMonth(req.params.month);
+  const current = await readPayrollMonth(req.params.month, { includeReviewCount: false });
   const branding = await attendanceWorkbookBranding();
   if (!branding.logo) payrollError("Factory logo must be PNG or JPEG.");
   const workbook = await createPayrollTemplate(current.month, current.employees, current.entries, current.salaryDefaults, branding.logo);
@@ -139,12 +169,19 @@ router.get("/:month/template", route(async (req, res) => {
 }));
 router.post("/:month/preview", write, route(async (req, res) => {
   const input = previewInput.parse(req.body), month = req.params.month;
-  const current = await readPayrollMonth(month);
+  const current = await readPayrollMonth(month, { includeReviewCount: false });
   assertPayrollEditable(current.status);
   if (current.revision !== input.revision) payrollError("Payroll changed. Reload the month.", 409);
   let entries: PayrollEntry[];
   if (input.kind === "attendance") {
-    entries = mergeAttendance(current.entries, await actualPayrollMonth(month, current.entries), input.replaceManual ?? false);
+    entries = mergeAttendance(
+      current.entries,
+      await actualPayrollMonth(month, current.entries, {
+        salaryDefaults: current.salaryDefaults,
+        ruleDefaults: current.ruleDefaults,
+      }),
+      input.replaceManual ?? false,
+    );
   } else {
     entries = validateEntries(month, input.entries, new Set(current.employees.map(employee => employee.id)));
     markManualChanges(current.entries, entries);
@@ -177,7 +214,7 @@ router.post("/:month/adjustment-preview", write, route(async (req, res) => {
     type: z.enum(["reward_overtime", "deduction_absence"]), amount: z.number().finite().positive().max(744),
     unit: z.enum(["hours", "days"]), reason: z.string().trim().min(1).max(1000),
   }).strict().parse(req.body);
-  const current = await readPayrollMonth(req.params.month);
+  const current = await readPayrollMonth(req.params.month, { includeReviewCount: false });
   assertPayrollEditable(current.status);
   if (input.revision !== current.revision) payrollError("Payroll changed. Reload the month.", 409);
   if ((input.type === "reward_overtime" && input.unit !== "hours") || (input.unit === "days" && input.amount > 30) ||
@@ -203,7 +240,7 @@ router.post("/:month/import-preview", write, (req, res, next) => {
   if (!req.file || !req.file.originalname.toLowerCase().endsWith(".xlsx") || req.body.revision == null || !revision.safeParse(base).success) {
     payrollError("An XLSX file and a valid month revision are required.");
   }
-  const current = await readPayrollMonth(month);
+  const current = await readPayrollMonth(month, { includeReviewCount: false });
   assertPayrollEditable(current.status);
   if (base !== current.revision) payrollError("Payroll changed. Reload the month.", 409);
   const entries = await parsePayrollWorkbook(req.file.buffer, month, new Set(current.employees.map(employee => employee.id)), current.entries, current.salaryDefaults);
@@ -283,6 +320,12 @@ router.post("/:month/approve", permission("approve_payroll", "admin"), route(asy
       updated_by: req.user!.id, updated_at: new Date() }).where(eq(payroll_months.month, month));
     await tx.insert(payroll_reviews).values({
       month, revision: nextRevision, action: "approve", actor_id: req.user!.id, entries: current!.entries, totals: payrollTotals(current!.entries, month),
+    });
+    await notifyEmployeesOfApprovedPayroll(tx, {
+      actorId: req.user!.id,
+      month,
+      revision: nextRevision,
+      employeeIds: entries.map(entry => entry.userId),
     });
   });
   res.json(await readMonth(month, req));

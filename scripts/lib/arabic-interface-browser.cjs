@@ -47,16 +47,88 @@ module.exports = async function auditInterface({ open, wait, evaluate, send, che
       const missingWeights=requiredWeights.filter(w=>!document.fonts.check(w+' 14px "IBM Plex Sans Arabic"',sample));
       const requested=${JSON.stringify(requestedWidth)};
       const viewportFits=!requested||requested>480||viewport<=requested+1;
-      const tabButtons=[...document.querySelectorAll('.admin-tabs [role=tab]')].map(e=>e.getBoundingClientRect()).filter(r=>r.width>0);
-      let tabsNoOverlap=true;
-      for(let i=0;i<tabButtons.length;i++){
-        for(let j=i+1;j<tabButtons.length;j++){
-          const a=tabButtons[i],b=tabButtons[j];
-          const sameRow=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>4;
-          if(sameRow&&Math.min(a.right,b.right)-Math.max(a.left,b.left)>1){tabsNoOverlap=false;break;}
+      const tabOverlaps=[];
+      let tabListCount=0;
+      for(const list of document.querySelectorAll('[role=tablist]')){
+        const listRect=list.getBoundingClientRect();
+        if(listRect.width===0||listRect.height===0)continue;
+        tabListCount++;
+        const tabs=[...list.querySelectorAll('[role=tab]')]
+          .map(e=>({el:e,rect:e.getBoundingClientRect()}))
+          .filter(({rect})=>rect.width>0&&rect.height>0);
+        for(let i=0;i<tabs.length;i++){
+          for(let j=i+1;j<tabs.length;j++){
+            const a=tabs[i].rect,b=tabs[j].rect;
+            const sameRow=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>4;
+            if(sameRow&&Math.min(a.right,b.right)-Math.max(a.left,b.left)>1){
+              tabOverlaps.push({
+                tablist:String(list.className||list.getAttribute('aria-label')||'tablist'),
+                a:tabs[i].el.textContent.trim().slice(0,40),
+                b:tabs[j].el.textContent.trim().slice(0,40),
+              });
+            }
+          }
         }
-        if(!tabsNoOverlap)break;
       }
+      const tabsNoOverlap=tabOverlaps.length===0;
+      const subheadingIssues=[];
+      for(const el of root.querySelectorAll('.prod-eyebrow,.prod-mark,.pm-eyebrow,.admin-mark,.eyebrow,.raw-ops-kicker,.raw-ops-mark,.planning-kicker,.planning-mark,.mix-revisions-overline,.film-group-count span,.warehouse-section-kicker,.receipt-voucher-kicker,.customer-delivery-eyebrow,.customer-delivery-empty-index')){
+        const r=el.getBoundingClientRect();
+        const txt=(el.textContent||'').trim();
+        if(r.width===0||r.height===0||!txt)continue;
+        const cs=getComputedStyle(el);
+        const hasArabic=/[\u0600-\u06FF]/.test(txt);
+        if(hasArabic){
+          const spacingOk=cs.letterSpacing==='normal'||cs.letterSpacing==='0px';
+          if(!cs.fontFamily.includes('IBM Plex Sans Arabic')||!spacingOk){
+            subheadingIssues.push({cls:el.className,text:txt.slice(0,60),fontFamily:cs.fontFamily,letterSpacing:cs.letterSpacing});
+          }
+        }
+      }
+      const arabicSpacingIssues=[];
+      const arabicFontIssues=[];
+      const subheadingSelector='h1,h2,h3,h4,h5,h6,.eyebrow,[class*=kicker],[class*=eyebrow],[class*=overline],.page-hero-copy span,.hr-section-head span,.hr-ops-head > div:first-child > span';
+      if(document.documentElement.lang==='ar'){
+        const scopes=new Set([root,...document.querySelectorAll('.topbar,[role=dialog],.modal')]);
+        const checked=new Set();
+        for(const scope of scopes){
+          if(!scope)continue;
+          const sr=scope.getBoundingClientRect();
+          if(sr.width===0||sr.height===0)continue;
+          for(const el of [scope,...scope.querySelectorAll('h1,h2,h3,h4,h5,h6,p,div,label,button,a,th,td,small,span,strong,b,bdi,li,dt,dd,.eyebrow,[class*=kicker],[class*=eyebrow],[class*=overline]')]){
+            if(checked.has(el))continue;
+            checked.add(el);
+            if(el.closest('[aria-hidden=true],svg,[lang=en]'))continue;
+            const r=el.getBoundingClientRect();
+            if(r.width===0||r.height===0)continue;
+            const hasDirectArabic=[...el.childNodes].some(n=>n.nodeType===3&&/[\u0600-\u06FF]/.test(n.nodeValue||''));
+            if(!hasDirectArabic)continue;
+            const cs=getComputedStyle(el);
+            const spacingOk=cs.letterSpacing==='normal'||cs.letterSpacing==='0px'||Number.parseFloat(cs.letterSpacing)===0;
+            if(!spacingOk){
+              arabicSpacingIssues.push({
+                tag:el.tagName,
+                className:String(el.className||''),
+                letterSpacing:cs.letterSpacing,
+                text:el.textContent.trim().slice(0,60),
+              });
+            }
+            const inDialog=${dialog}||!!el.closest('[role=dialog],.modal');
+            const isSubheading=el.matches(subheadingSelector);
+            const isExplicitCode=!!el.closest('.mono,code,pre');
+            if((inDialog||isSubheading)&&!isExplicitCode&&!cs.fontFamily.includes('IBM Plex Sans Arabic')){
+              arabicFontIssues.push({
+                tag:el.tagName,
+                className:String(el.className||''),
+                fontFamily:cs.fontFamily,
+                text:el.textContent.trim().slice(0,60),
+              });
+            }
+          }
+        }
+      }
+      const arabicSpacingOk=arabicSpacingIssues.length===0;
+      const arabicFontOk=arabicFontIssues.length===0;
       return {width:viewport,requestedWidth:requested,direction:document.documentElement.dir,
         font:getComputedStyle(document.body).fontFamily,
         fontLoaded:missingWeights.length===0&&loadedFaces.length>0,
@@ -64,7 +136,11 @@ module.exports = async function auditInterface({ open, wait, evaluate, send, che
         headingSpacing:heading?getComputedStyle(heading).letterSpacing:null,
         fits:rect.left>=-1&&rect.right<=viewport+1,
         pageFits:document.documentElement.scrollWidth<=viewport+1&&viewportFits,
-        tabsNoOverlap,
+        tabListCount,tabsNoOverlap,tabOverlaps:tabOverlaps.slice(0,10),
+        subheadingsArabicOk:subheadingIssues.length===0,
+        subheadingIssues,
+        arabicSpacingOk,arabicSpacingIssues:arabicSpacingIssues.slice(0,10),
+        arabicFontOk,arabicFontIssues:arabicFontIssues.slice(0,10),
         heightFits:!${dialog}||(rect.top>=-1&&rect.bottom<=innerHeight+1),
         unlabeled,bounds:{left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom},
         alerts:[...document.querySelectorAll('[role=alert],.prod-error,.hr-alert.error,.self-alert-error')].map(e=>e.textContent.slice(0,180)),
@@ -72,7 +148,7 @@ module.exports = async function auditInterface({ open, wait, evaluate, send, che
     })()`);
     const row = { name, language: await evaluate("document.documentElement.lang"), ...result };
     coverage.push(row);
-    for (const key of ["fits", "pageFits", "tabsNoOverlap", "heightFits", "fontLoaded"]) if (!result[key]) findings.push({ name, width: result.width, key, result });
+    for (const key of ["fits", "pageFits", "tabsNoOverlap", "subheadingsArabicOk", "arabicSpacingOk", "arabicFontOk", "heightFits", "fontLoaded"]) if (!result[key]) findings.push({ name, width: result.width, key, result });
     if (result.unlabeled.length) findings.push({ name, width: result.width, key: "accessibleNames", result });
     if (screenshot) {
       const image = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
@@ -113,14 +189,19 @@ module.exports = async function auditInterface({ open, wait, evaluate, send, che
       setActor({ language });
       const screenshotRoutes = new Set([
         "dashboard", "customers", "customer-products", "orders", "production-orders",
-        "film", "warehouse-hall", "finished-inventory",
+        "film", "mixing", "monitoring", "planning", "warehouse-hall", "finished-inventory",
       ]);
+      const bilingualSubheadRoutes = new Set(["mixing", "monitoring", "planning", "warehouse-hall", "finished-inventory", "customer-deliveries"]);
       for (const width of [390, 768, 1280]) {
         await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 700 });
         const captureViewport = language === "ar" && (width === 390 || width === 1280);
+        const captureBilingual = width === 390 || width === 1280;
         for (const [route, selector, name] of routes) {
           await navigate(route, selector);
-          await inspect(name, ".content", { screenshot: captureViewport && screenshotRoutes.has(name), requestedWidth: width });
+          await inspect(name, ".content", {
+            screenshot: (captureViewport && screenshotRoutes.has(name)) || (captureBilingual && bilingualSubheadRoutes.has(name)),
+            requestedWidth: width,
+          });
         }
         await navigate("/admin", "#admin-panel-users .users-table");
         const adminTabs = await evaluate("[...document.querySelectorAll('.admin-tabs [role=tab]')].map(e=>e.id)");
@@ -129,7 +210,10 @@ module.exports = async function auditInterface({ open, wait, evaluate, send, che
           const panel = id.replace("admin-tab-", "admin-panel-");
           await wait(`!!document.querySelector('#${panel}')&&!document.querySelector('#${panel} [aria-busy=true]')`);
           if (id === "admin-tab-salaries") await wait("!!document.querySelector('.user-salaries .us-workspace')");
-          await inspect(id, ".content", { screenshot: captureViewport && id === "admin-tab-salaries", requestedWidth: width });
+          await inspect(id, ".content", {
+            screenshot: (captureViewport && id === "admin-tab-salaries") || (captureBilingual && id === "admin-tab-settings"),
+            requestedWidth: width,
+          });
         }
         await navigate("/hr", ".hr-tabs");
         const hrTabs = await evaluate("[...document.querySelectorAll('.hr-tabs [role=tab]')].map((e,i)=>({index:i,id:e.id}))");
