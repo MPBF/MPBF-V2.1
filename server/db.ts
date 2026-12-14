@@ -49,7 +49,7 @@ export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   max: MAIN_POOL_MAX,
   idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000,
+  connectionTimeoutMillis: 20_000,
 });
 
 const TRANSIENT_CODES = new Set(["57P01", "ECONNRESET", "ETIMEDOUT", "08006", "08003"]);
@@ -75,7 +75,7 @@ export const sessionPool = new Pool({
   connectionString: process.env.DATABASE_URL,
   max: SESSION_POOL_MAX,
   idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000,
+  connectionTimeoutMillis: 20_000,
 });
 
 sessionPool.on("error", (err: Error) => {

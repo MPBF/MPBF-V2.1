@@ -22,7 +22,7 @@ export function readPerformanceConfig(env: NodeJS.ProcessEnv = process.env): Con
     enabled: env.PRODUCTION_READ_METRICS_ENABLED !== "false",
     sampleRate: numeric(env, "PRODUCTION_READ_METRICS_SAMPLE_RATE", 0.01, 0, 1),
     slowMs: numeric(env, "PRODUCTION_READ_METRICS_SLOW_MS", 1000, 1, 3600000),
-    largeBytes: numeric(env, "PRODUCTION_READ_METRICS_LARGE_BYTES", 262144, 1, 1073741824),
+    largeBytes: numeric(env, "PRODUCTION_READ_METRICS_LARGE_BYTES", 524288, 1, 1073741824),
     intervalMs: numeric(env, "PRODUCTION_READ_METRICS_INTERVAL_MS", 60000, 1000, 3600000),
   };
 }

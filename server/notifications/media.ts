@@ -135,15 +135,32 @@ export async function processOneMedia(db: Database, deps: MediaDependencies = {}
   }
 }
 export function startWhatsAppMediaWorker(db: Database) {
-  let running = false;
-  const timer = setInterval(() => {
+  let running = false, consecutiveFailures = 0, warned = false;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const tick = () => {
     if (running || process.env.NODE_ENV !== "production") return;
     running = true;
-    void processOneMedia(db).catch(() => console.error("WhatsApp attachment worker unavailable."))
-      .finally(() => {running=false;});
-  },5000);
-  timer.unref();
-  return () => clearInterval(timer);
+    void processOneMedia(db)
+      .then(() => { consecutiveFailures = 0; warned = false; })
+      .catch(() => {
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= 2 && !warned) {
+          console.error("WhatsApp attachment worker unavailable.");
+          warned = true;
+        }
+      })
+      .finally(() => { running = false; });
+  };
+  const startup = setTimeout(() => {
+    tick();
+    timer = setInterval(tick, 5000);
+    timer.unref();
+  }, 15000);
+  startup.unref();
+  return () => {
+    clearTimeout(startup);
+    if (timer) clearInterval(timer);
+  };
 }
 
 export async function readStoredMedia(db: Queryable, archiveKey: string, store?: PrivateMediaStore) {

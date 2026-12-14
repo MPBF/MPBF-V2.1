@@ -58,24 +58,56 @@ function cleanStr(v: unknown): string {
   return s;
 }
 
-function cleanWholeStr(v: unknown): string {
+function cleanPositiveWholeStr(v: unknown): string {
+  const s = cleanStr(v);
+  if (!s) return "";
+  const n = Number(s);
+  if (Number.isFinite(n) && Math.round(n) > 0) return String(Math.round(n));
+  return "";
+}
+
+function cleanNonNegativeWholeStr(v: unknown): string {
   const s = cleanStr(v);
   if (!s) return "";
   const n = Number(s);
   if (Number.isFinite(n) && n >= 0) return String(Math.round(n));
-  return s;
+  return "";
+}
+
+function cleanPositiveDecimalStr(v: unknown, maxIntegerDigits = 5, maxDecimalDigits = 3): string {
+  const s = cleanStr(v);
+  if (!s) return "";
+  const n = Number(s);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const formatted = Number(n.toFixed(maxDecimalDigits)).toString();
+  const pattern = new RegExp(`^\\d{1,${maxIntegerDigits}}(?:\\.\\d{1,${maxDecimalDigits}})?$`);
+  return pattern.test(formatted) && Number(formatted) > 0 ? formatted : "";
+}
+
+function mapLegacyCuttingUnit(raw: unknown): string {
+  const s = cleanStr(raw);
+  if (!s) return "كيلو";
+  const lower = s.toLowerCase();
+  if (lower === "kg" || lower === "kg." || lower === "kilo" || s === "كيلو") return "كيلو";
+  if (lower === "roll" || lower === "roll w/core" || lower === "core" || s === "رول") return "رول";
+  if (lower === "pkt" || lower === "packet" || s === "باكت") return "باكت";
+  if (lower === "box" || s === "كرتون") return "كرتون";
+  if (lower === "pcs" || lower === "pcs." || lower === "peace" || lower === "piece" || s === "كيس") return "كيس";
+  return s.slice(0, 20);
 }
 
 export function mapLegacyRowToCustomerProduct(legacy: LegacyProductRow): Row {
   const rawCyl = cleanStr(legacy.printing_cylinder);
   let printing_cylinder = "بدون طباعة";
   if (rawCyl) {
-    const digits = rawCyl.replace(/[^\d]/g, "");
-    const candidate = digits ? `${parseInt(digits, 10)}"` : "";
-    if (candidate && PRINTING_CYLINDERS.includes(candidate)) {
-      printing_cylinder = candidate;
-    } else if (PRINTING_CYLINDERS.includes(rawCyl)) {
+    if (PRINTING_CYLINDERS.includes(rawCyl)) {
       printing_cylinder = rawCyl;
+    } else {
+      const parsed = Number.parseFloat(rawCyl.replace(/[^\d.]/g, ""));
+      const candidate = Number.isFinite(parsed) && parsed > 0 ? `${Math.round(parsed)}"` : "";
+      if (candidate && PRINTING_CYLINDERS.includes(candidate)) {
+        printing_cylinder = candidate;
+      }
     }
   }
 
@@ -83,31 +115,32 @@ export function mapLegacyRowToCustomerProduct(legacy: LegacyProductRow): Row {
   const rawMaterialMap: Record<string, string> = {
     HDPE: "HDPE",
     LDPE: "LDPE",
+    LLDPE: "LLDPE",
     REGRIND: "Regrind",
   };
   const raw_material = rawMaterialMap[rawMatUpper] || "";
 
   const cutting_length_cm =
-    cleanWholeStr(legacy.length_cm) || cleanWholeStr(legacy.cutting_length_cm);
+    cleanPositiveWholeStr(legacy.length_cm) || cleanPositiveWholeStr(legacy.cutting_length_cm);
 
   return {
     __legacy_map: true,
     customer_id: "",
     category_id: "",
     item_id: "",
-    width: cleanWholeStr(legacy.width),
-    left_facing: cleanWholeStr(legacy.left_f),
-    right_facing: cleanWholeStr(legacy.right_f),
-    thickness: cleanWholeStr(legacy.thickness),
+    width: cleanPositiveWholeStr(legacy.width),
+    left_facing: cleanNonNegativeWholeStr(legacy.left_f),
+    right_facing: cleanNonNegativeWholeStr(legacy.right_f),
+    thickness: cleanPositiveWholeStr(legacy.thickness),
     density: "0.95",
     printing_cylinder,
     cutting_length_cm,
     raw_material,
     master_batch_id: "",
-    cutting_unit: cleanStr(legacy.cutting_unit) || "كيلو",
+    cutting_unit: mapLegacyCuttingUnit(legacy.cutting_unit),
     punching: "بدون",
-    unit_weight_kg: cleanStr(legacy.unit_weight_kg) || "1",
-    unit_quantity: cleanWholeStr(legacy.unit_qty) || "20",
+    unit_weight_kg: cleanPositiveDecimalStr(legacy.unit_weight_kg, 5, 3) || "1",
+    unit_quantity: cleanPositiveWholeStr(legacy.unit_qty) || "20",
     notes: cleanStr(legacy.notes),
     status: "active",
   };

@@ -78,8 +78,9 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
   const [newBackColor, setNewBackColor] = useState("#bd4e41");
   const [userCutChanged, setUserCutChanged] = useState(false);
   const [retryIndex, setRetryIndex] = useState(0);
-  const initialEditCut = useRef(Boolean(row.id || row.__legacy_map));
-  const legacyMapRef = useRef(Boolean(row.__legacy_map));
+  const hasPreservableLegacyCut = Boolean(row.__legacy_map && Number(row.cutting_length_cm) > 0);
+  const initialEditCut = useRef(Boolean(row.id || hasPreservableLegacyCut));
+  const legacyMapRef = useRef(hasPreservableLegacyCut);
   const modalRef = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const fileRefs = useRef<Record<Side, HTMLInputElement | null>>({ front: null, back: null });

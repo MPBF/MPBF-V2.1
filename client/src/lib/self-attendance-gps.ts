@@ -157,17 +157,43 @@ export async function locateAttendancePosition(options: {
   const { geolocation, accuracyLimit, improveTimeoutMs = 10_000, messages } = options;
   if (!geolocation) throw new Error(messages.unsupported);
   const geoOptions: PositionOptions = { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 };
-  const first = await new Promise<GeolocationCoordinates>((resolve, reject) => {
+  const readOnce = () => new Promise<GeolocationCoordinates>((resolve, reject) => {
+    let settled = false;
+    // Safety net: mobile browsers resuming from background sometimes fail to invoke
+    // either geolocation callback, which would otherwise lock the attendance buttons.
+    const guard = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(messages.timeout));
+    }, 17_000);
+    const done = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guard);
+      fn();
+    };
     geolocation.getCurrentPosition(
-      ({ coords }) => resolve(coords),
-      (error) => reject(new Error(
+      ({ coords }) => done(() => resolve(coords)),
+      (error) => done(() => reject(Object.assign(new Error(
         error.code === 1 ? messages.permissionDenied
           : error.code === 3 ? messages.timeout
             : messages.unavailable,
-      )),
+      ), { geoCode: error.code }))),
       geoOptions,
     );
   });
+  let first: GeolocationCoordinates;
+  try {
+    first = await readOnce();
+  } catch (err) {
+    // One quick retry on transient POSITION_UNAVAILABLE right after mobile tab resume.
+    if ((err as { geoCode?: number })?.geoCode === 2) {
+      await new Promise((r) => setTimeout(r, 600));
+      first = await readOnce();
+    } else {
+      throw err;
+    }
+  }
   const validAccuracy = (value: number) => Number.isFinite(value) && value >= 0;
   let best = first;
   if (
