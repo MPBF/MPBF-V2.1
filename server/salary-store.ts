@@ -14,7 +14,11 @@ export async function readSalaryRegister(): Promise<SalaryRegister> {
     id: users.id, nameAr: users.display_name_ar, nameEn: users.display_name,
     username: users.username, status: users.status, profile: employee_salaries,
   }).from(users).leftJoin(employee_salaries, eq(employee_salaries.user_id, users.id))
-    .where(and(eq(users.is_system_user, false), or(eq(users.status, "active"), sql`${employee_salaries.user_id} IS NOT NULL`)))
+    .where(and(
+      eq(users.is_system_user, false),
+      eq(users.include_in_attendance, true),
+      or(eq(users.status, "active"), sql`${employee_salaries.user_id} IS NOT NULL`),
+    ))
     .orderBy(users.id);
   return { employees: rows.map(row => ({
     id: row.id, nameAr: row.nameAr, nameEn: row.nameEn, username: row.username,
@@ -25,6 +29,6 @@ export async function readSalaryRegister(): Promise<SalaryRegister> {
 export async function readSalaryDefaults(): Promise<Record<string, SalaryProfile>> {
   const rows = await db.select({ profile: employee_salaries }).from(employee_salaries)
     .innerJoin(users, eq(users.id, employee_salaries.user_id))
-    .where(and(eq(users.status, "active"), eq(users.is_system_user, false)));
+    .where(and(eq(users.status, "active"), eq(users.include_in_attendance, true), eq(users.is_system_user, false)));
   return Object.fromEntries(rows.map(({ profile }) => [profile.user_id, salaryProfile(profile)]));
 }
