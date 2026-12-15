@@ -38,49 +38,49 @@ describe("saved payroll Excel report", () => {
     expect(sheet.getImages()).toHaveLength(1);
     expect(sheet.views[0]).toMatchObject({ state: "frozen", ySplit: 6, rightToLeft: lang === "ar" });
     expect(sheet.pageSetup).toMatchObject({ orientation: "landscape", fitToWidth: 1 });
-    expect(sheet.getCell("C7").value).toBe(28.5);
-    expect(sheet.getCell("D7").value).toBe(10.25);
-    expect(sheet.getCell("E7").value).toBe(1.5);
-    expect(sheet.getCell("F7").value).toBe(192.19);
-    expect(sheet.getCell("G7").value).toBe(3612.25);
-    expect(sheet.getCell("F8").value).toBe(0.19);
-    expect(sheet.getCell("G8").value).toBe(3599.05);
-    expect(sheet.getCell("C9").value).toBeCloseTo(58.49, 10);
-    expect(sheet.getCell("D9").value).toBeCloseTo(10.26, 10);
-    expect(sheet.getCell("E9").value).toBeCloseTo(1.51, 10);
-    expect(sheet.getCell("F9").value).toBe(192.38);
-    expect(sheet.getCell("G9").value).toBe(7211.30);
+    expect(sheet.getCell("C7").value).toBe(28);
+    expect(sheet.getCell("D7").value).toBe(10);
+    expect(sheet.getCell("E7").value).toBe(2);
+    expect(sheet.getCell("F7").value).toBe(188);
+    expect(sheet.getCell("G7").value).toBe(3548);
+    expect(sheet.getCell("F8").value).toBe(0);
+    expect(sheet.getCell("G8").value).toBe(3600);
+    expect(sheet.getCell("C9").value).toBe(58);
+    expect(sheet.getCell("D9").value).toBe(10);
+    expect(sheet.getCell("E9").value).toBe(2);
+    expect(sheet.getCell("F9").value).toBe(188);
+    expect(sheet.getCell("G9").value).toBe(7148);
     for (const address of ["C7", "D7", "E7", "F7", "G7", "F9", "G9"]) {
       expect(sheet.getCell(address).type).toBe(ExcelJS.ValueType.Number);
-      expect(sheet.getCell(address).numFmt).toBe("#,##0.00");
+      expect(sheet.getCell(address).numFmt).toBe("#,##0");
     }
     const archive = await JSZip.loadAsync(buffer);
     expect(Object.keys(archive.files).some(name => /^xl\/media\/.*\.png$/.test(name))).toBe(true);
     expect(saved).toEqual(before);
   });
 
-  test("uses snapshot totals without recalculation, including negative, zero and exact cent sums", async () => {
+  test("uses snapshot totals rounded to nearest whole SAR, including negative, zero and exact sums", async () => {
     const saved = snapshot();
-    saved.totals["1"] = { ...saved.totals["1"], overtime: "0.10", net: "-0.10" };
-    saved.totals["2"] = { ...saved.totals["2"], overtime: "0.20", net: "0.10" };
+    saved.totals["1"] = { ...saved.totals["1"], overtime: "0.60", net: "-1.60" };
+    saved.totals["2"] = { ...saved.totals["2"], overtime: "1.40", net: "1.60" };
     saved.status = "approved";
     const { sheet } = await load(saved);
     expect(sheet.getCell("A4").value).toBe("Approved and locked");
-    expect(sheet.getCell("F9").value).toBe(0.30);
-    expect(sheet.getCell("G7").value).toBe(-0.10);
+    expect(sheet.getCell("F9").value).toBe(2);
+    expect(sheet.getCell("G7").value).toBe(-2);
     expect(sheet.getCell("G9").value).toBe(0);
   });
 
-  test("preserves fractional daily shortfalls and labels incomplete saved data", async () => {
+  test("rounds fractional daily shortfalls to nearest whole day and labels incomplete saved data", async () => {
     const saved = snapshot([{
       userId: 1, salary: "2400.00", food: "200.00",
       days: [{ date: "2026-11-01", minutes: 479, status: "worked", source: "manual", note: "" }],
     }]);
     const { sheet } = await load(saved);
     expect(sheet.getCell("A5").value).toMatch(/incomplete/i);
-    expect(sheet.getCell("E7").value).toBe(1 / 480);
-    expect(sheet.getCell("C7").value).toBe(30 - 1 / 480);
-    expect(sheet.getCell("G7").value).toBe(2599.83);
+    expect(sheet.getCell("E7").value).toBe(0);
+    expect(sheet.getCell("C7").value).toBe(30);
+    expect(sheet.getCell("G7").value).toBe(2600);
   });
 
   test.each(["=HYPERLINK(\"https://invalid.test\")", "+1+1", "-1+1", "@SUM(1)", "\t=1+1", "\r\n+1"])(

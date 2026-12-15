@@ -119,7 +119,12 @@ export function formatCents(value: bigint) {
   const absolute = value < 0n ? -value : value;
   return `${sign}${absolute / 100n}.${String(absolute % 100n).padStart(2, "0")}`;
 }
-const roundRatio = (numerator: bigint, denominator: bigint) => (numerator + denominator / 2n) / denominator;
+const roundWholeRatio = (numerator: bigint, denominator: bigint) => {
+  const unitDenom = denominator * 100n;
+  return ((numerator + unitDenom / 2n) / unitDenom) * 100n;
+};
+const roundCentsWhole = (value: bigint) =>
+  value >= 0n ? ((value + 50n) / 100n) * 100n : -(((-value + 50n) / 100n) * 100n);
 export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTotals {
   if (entry.monthlySummary) {
     monthDays(month);
@@ -165,16 +170,18 @@ export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTot
      const computed = calculatePayrollQuantities(entry, overtimeMinutes, deductionMinutes, pending);
      return hasSourcedOvertime ? { ...computed, overtimeBySource } : computed;
    }
-   // Exact integer cents × rational rate. Round only monthly components, not hours.
+   // Exact integer cents × rational rate; round monthly quantities and money to nearest whole unit.
+  const roundedOvertimeMinutes = Math.round(overtimeMinutes / 60) * 60;
+  const roundedDeductionMinutes = Math.round(deductionMinutes / 480) * 480;
   const basic = cents(entry.salary), food = cents(entry.food), other = cents(entry.other ?? "0");
   const deductionBase = entry.calculationVersion === 2 ? basic + food + other : basic;
-  const overtime = roundRatio(basic * BigInt(Math.round(overtimeMinutes * 1_000_000)) *
+  const overtime = roundWholeRatio(basic * BigInt(Math.round(roundedOvertimeMinutes * 1_000_000)) *
     BigInt(entry.overtimeRatePercent ?? 150), 1_440_000n * 1_000_000n);
-  const deduction = roundRatio(deductionBase * BigInt(Math.round(deductionMinutes * 1_000_000)), 14400n * 1_000_000n);
+  const deduction = roundWholeRatio(deductionBase * BigInt(Math.round(roundedDeductionMinutes * 1_000_000)), 14400n * 1_000_000n);
   return {
-    overtimeMinutes, deductionMinutes, pending, ready: pending === 0 && basic > 0n,
+    overtimeMinutes: roundedOvertimeMinutes, deductionMinutes: roundedDeductionMinutes, pending, ready: pending === 0 && basic > 0n,
     overtime: formatCents(overtime), deduction: formatCents(deduction),
-    net: formatCents(basic + food + other + overtime - deduction),
+    net: formatCents(roundCentsWhole(basic + food + other + overtime - deduction)),
   };
 }
 export const payrollTotals = (entries: PayrollEntry[], month: string) =>
