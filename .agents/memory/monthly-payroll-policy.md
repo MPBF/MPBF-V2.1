@@ -189,3 +189,17 @@ deleting original attendance or financial snapshots. Saving or clearing the
 visible roster must preserve hidden saved entries; restoring the checkbox must
 make retained records visible again. Recheck eligibility before committing an
 older payroll or attendance-import preview.
+
+Round both monthly quantities (overtime hours and absence days) and monetary
+payroll amounts (overtime pay, absence deduction, and net salary) to the
+nearest whole number across all saved and new payroll months, including Excel
+imports, attendance pulls, inline edits, exports, and printed/PDF reports.
+
+**Why:** The user explicitly requested rounding decimal fractions to the
+nearest whole number for both monetary amounts and imported/calculated hours
+and days across all saved and new payroll months.
+
+**How to apply:** Round total overtime minutes to whole hours and deduction
+minutes to whole days before computing money, then round overtime pay, absence
+deduction, and net salary to the nearest whole SAR while keeping `.00` decimal
+text on the wire for schema compatibility.

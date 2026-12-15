@@ -1,8 +1,10 @@
+import { spawnSync } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, jest, test } from "@jest/globals";
 import express from "express";
@@ -23,6 +25,7 @@ jest.mock("../auth", () => {
 });
 
 import {
+  ALLOWED_ENV_KEYS,
   ALLOWED_USERENV_KEYS,
   auditReplitUserenv,
   extractUserenvKeyNames,
@@ -39,24 +42,134 @@ import { createNotificationsRouter } from "../notifications/routes";
 import { readSettings, settingsView } from "../notifications/service";
 import { environmentVerifyToken, hasVerifyToken, resolveVerifyToken } from "../notifications/verify-token";
 
-describe(".replit userenv key-name guard", () => {
-  test("passes on the real repository .replit file", () => {
+describe(".replit [env] and [userenv.*] key-name guard", () => {
+  test("passes on the real repository .replit file covering both [env] and [userenv.*]", () => {
     const content = readFileSync(resolve(process.cwd(), ".replit"), "utf8");
     const result = auditReplitUserenv(content);
 
     expect(result.ok).toBe(true);
     expect(result.violations).toEqual([]);
     expect(result.scannedKeys.length).toBeGreaterThan(0);
+    expect(result.scannedKeys.some((e) => e.section === "env" && e.key === "PORT")).toBe(true);
+    expect(result.scannedKeys.some((e) => e.section.startsWith("userenv."))).toBe(true);
     for (const entry of result.scannedKeys) {
-      expect(ALLOWED_USERENV_KEYS.has(entry.key)).toBe(true);
+      if (entry.section === "env") {
+        expect(ALLOWED_ENV_KEYS.has(entry.key)).toBe(true);
+      } else {
+        expect(ALLOWED_USERENV_KEYS.has(entry.key)).toBe(true);
+      }
       expect(isSensitiveKeyName(entry.key)).toBe(false);
     }
   });
 
-  test("allowlist itself never contains sensitive-looking key names", () => {
+  test("allowlists themselves never contain sensitive-looking key names", () => {
+    for (const key of ALLOWED_ENV_KEYS) {
+      expect(isSensitiveKeyName(key)).toBe(false);
+    }
     for (const key of ALLOWED_USERENV_KEYS) {
       expect(isSensitiveKeyName(key)).toBe(false);
     }
+  });
+
+  test("permits all legitimate non-secret keys in [env] and [userenv.*]", () => {
+    const fixture = [
+      "[env]",
+      `PORT = "5000"`,
+      "",
+      "[userenv.shared]",
+      `TAQNYAT_SENDER_NAME = "MPBF"`,
+      `WHATSAPP_ARCHIVE_SYNC_ENABLED = "false"`,
+      "",
+      "[userenv.development]",
+      `PUBLIC_BASE_URL = "https://v2.mpbf.net"`,
+      `WHATSAPP_PRIMARY_URL = "https://v2.mpbf.net"`,
+      `TWILIO_ALLOWED_NUMBERS = "+966550609050"`,
+      "",
+      "[userenv.production]",
+      `PUBLIC_BASE_URL = "https://v2.mpbf.net"`,
+      `TWILIO_ALLOWED_NUMBERS = "+966550609050"`,
+    ].join("\n");
+
+    const result = auditReplitUserenv(fixture);
+    const report = formatUserenvAuditReport(result);
+
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+    expect(result.scannedKeys.map((e) => `${e.section}.${e.key}`)).toEqual([
+      "env.PORT",
+      "userenv.shared.TAQNYAT_SENDER_NAME",
+      "userenv.shared.WHATSAPP_ARCHIVE_SYNC_ENABLED",
+      "userenv.development.PUBLIC_BASE_URL",
+      "userenv.development.WHATSAPP_PRIMARY_URL",
+      "userenv.development.TWILIO_ALLOWED_NUMBERS",
+      "userenv.production.PUBLIC_BASE_URL",
+      "userenv.production.TWILIO_ALLOWED_NUMBERS",
+    ]);
+    expect(report).toContain("PASS:");
+  });
+
+  test("rejects sensitive keys in [env] (table, dotted root, quoted, inline table) without ever printing values", () => {
+    const canaryValue = "CANARY_ENV_SECRET_445566778899aabb";
+    const fixture = [
+      `env.OPENAI_API_KEY = "${canaryValue}"`,
+      `env = { PORT = "5000", META_ACCESS_TOKEN = "${canaryValue}", PGPASSWORD = "${canaryValue}" }`,
+      "",
+      "[env]",
+      `PORT = "5000"`,
+      `SENDGRID_API_KEY = "${canaryValue}"`,
+      `DB_PASSWORD = "${canaryValue}"`,
+      `"DATABASE_URL" = "postgres://user:${canaryValue}@host/db"`,
+      `'POSTGRES_URL' = "postgres://user:${canaryValue}@host/db"`,
+      `SESSION_SECRET = "${canaryValue}"`,
+      `CLERK_SECRET_KEY = "${canaryValue}"`,
+      `JWT_SECRET = "${canaryValue}"`,
+    ].join("\n");
+
+    const result = auditReplitUserenv(fixture);
+    const report = formatUserenvAuditReport(result);
+
+    expect(result.ok).toBe(false);
+    expect(result.violations.map((v) => v.key)).toEqual([
+      "OPENAI_API_KEY",
+      "META_ACCESS_TOKEN",
+      "PGPASSWORD",
+      "SENDGRID_API_KEY",
+      "DB_PASSWORD",
+      "DATABASE_URL",
+      "POSTGRES_URL",
+      "SESSION_SECRET",
+      "CLERK_SECRET_KEY",
+      "JWT_SECRET",
+    ]);
+    for (const v of result.violations) {
+      expect(v.section).toBe("env");
+      expect(v.reason).toBe("sensitive");
+    }
+
+    expect(JSON.stringify(result)).not.toContain(canaryValue);
+    expect(report).not.toContain(canaryValue);
+    expect(report).toContain("[env] OPENAI_API_KEY");
+    expect(report).toContain("[env] DATABASE_URL");
+    expect(report).toContain("[env] SESSION_SECRET");
+  });
+
+  test("rejects unlisted non-allowlisted keys in [env]", () => {
+    const fixture = [
+      "[env]",
+      `PORT = "5000"`,
+      `CUSTOM_DEBUG_FLAG = "true"`,
+    ].join("\n");
+
+    const result = auditReplitUserenv(fixture);
+    expect(result.ok).toBe(false);
+    expect(result.violations).toEqual([
+      {
+        section: "env",
+        key: "CUSTOM_DEBUG_FLAG",
+        line: 3,
+        reason: "unlisted",
+      },
+    ]);
   });
 
   test("rejects sensitive keys in any userenv section without ever printing values", () => {
@@ -152,9 +265,10 @@ describe(".replit userenv key-name guard", () => {
     expect(report).not.toContain(canaryValue);
   });
 
-  test("ignores comments, non-userenv sections, and multiline string bodies", () => {
+  test("ignores comments, non-env/non-userenv sections, and multiline string bodies", () => {
     const fixture = [
       "[env]",
+      `# OPENAI_API_KEY = "commented-out"`,
       `PORT = "5000"`,
       "",
       "[userenv.shared]",
@@ -169,11 +283,138 @@ describe(".replit userenv key-name guard", () => {
     ].join("\n");
 
     const extracted = extractUserenvKeyNames(fixture);
-    expect(extracted.map((e) => e.key)).toEqual([
-      "TAQNYAT_SENDER_NAME",
-      "WHATSAPP_ARCHIVE_SYNC_ENABLED",
+    expect(extracted.map((e) => `${e.section}.${e.key}`)).toEqual([
+      "env.PORT",
+      "userenv.shared.TAQNYAT_SENDER_NAME",
+      "userenv.shared.WHATSAPP_ARCHIVE_SYNC_ENABLED",
     ]);
     expect(auditReplitUserenv(fixture).ok).toBe(true);
+  });
+
+  describe("scripts/check-replit-userenv.ts CLI exit codes and zero value leakage", () => {
+    const tsxCli = resolve(process.cwd(), "node_modules/tsx/dist/cli.mjs");
+    const checkScript = resolve(process.cwd(), "scripts/check-replit-userenv.ts");
+
+    function runGuardCli(targetPath?: string) {
+      const args = targetPath ? [tsxCli, checkScript, targetPath] : [tsxCli, checkScript];
+      return spawnSync(process.execPath, args, {
+        cwd: process.cwd(),
+        encoding: "utf8",
+      });
+    }
+
+    test("exits 0 on the real repository .replit file when invoked with no arguments", () => {
+      const proc = runGuardCli();
+      expect(proc.status).toBe(0);
+      expect(proc.stdout).toContain("PASS:");
+      expect(proc.stderr).toBe("");
+    });
+
+    test("exits 0 on a valid temporary fixture with allowed [env] and [userenv.*] keys", () => {
+      const dir = mkdtempSync(join(tmpdir(), "replit-guard-valid-"));
+      try {
+        const fixturePath = join(dir, ".replit");
+        writeFileSync(
+          fixturePath,
+          [
+            "[env]",
+            `PORT = "5000"`,
+            "",
+            "[userenv.shared]",
+            `TAQNYAT_SENDER_NAME = "MPBF"`,
+            `WHATSAPP_ARCHIVE_SYNC_ENABLED = "false"`,
+            "",
+            "[userenv.production]",
+            `PUBLIC_BASE_URL = "https://v2.mpbf.net"`,
+          ].join("\n"),
+          "utf8",
+        );
+
+        const proc = runGuardCli(fixturePath);
+        expect(proc.status).toBe(0);
+        expect(proc.stdout).toContain("PASS:");
+        expect(proc.stdout).toContain("env.PORT");
+        expect(proc.stdout).toContain("userenv.shared.TAQNYAT_SENDER_NAME");
+        expect(proc.stderr).toBe("");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("exits non-zero on secrets in [env] and never prints secret values to stdout or stderr", () => {
+      const canaryEnvApiKey = "CANARY_CLI_ENV_API_KEY_a1b2c3d4e5f6";
+      const canaryEnvDbUrl = "postgres://admin:CANARY_CLI_DB_PASS_998877@db.internal/prod";
+      const dir = mkdtempSync(join(tmpdir(), "replit-guard-env-fail-"));
+      try {
+        const fixturePath = join(dir, ".replit");
+        writeFileSync(
+          fixturePath,
+          [
+            "[env]",
+            `PORT = "5000"`,
+            `OPENAI_API_KEY = "${canaryEnvApiKey}"`,
+            `DATABASE_URL = "${canaryEnvDbUrl}"`,
+          ].join("\n"),
+          "utf8",
+        );
+
+        const proc = runGuardCli(fixturePath);
+        expect(proc.status).toBe(1);
+        expect(proc.stdout).toBe("");
+        expect(proc.stderr).toContain("FAIL:");
+        expect(proc.stderr).toContain("line 3 [env] OPENAI_API_KEY");
+        expect(proc.stderr).toContain("line 4 [env] DATABASE_URL");
+        expect(proc.stdout).not.toContain(canaryEnvApiKey);
+        expect(proc.stderr).not.toContain(canaryEnvApiKey);
+        expect(proc.stdout).not.toContain(canaryEnvDbUrl);
+        expect(proc.stderr).not.toContain(canaryEnvDbUrl);
+        expect(proc.stderr).not.toContain("CANARY_CLI_DB_PASS_998877");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("exits non-zero on secrets or unlisted keys in [userenv.*] and never prints values", () => {
+      const canaryToken = "CANARY_CLI_USERENV_TOKEN_ff00ee11dd22";
+      const canaryUnlisted = "CANARY_CLI_UNLISTED_VAL_5544332211";
+      const dir = mkdtempSync(join(tmpdir(), "replit-guard-userenv-fail-"));
+      try {
+        const fixturePath = join(dir, ".replit");
+        writeFileSync(
+          fixturePath,
+          [
+            "[env]",
+            `PORT = "5000"`,
+            "",
+            "[userenv.production]",
+            `META_ACCESS_TOKEN = "${canaryToken}"`,
+            `UNAPPROVED_KEY = "${canaryUnlisted}"`,
+          ].join("\n"),
+          "utf8",
+        );
+
+        const proc = runGuardCli(fixturePath);
+        expect(proc.status).toBe(1);
+        expect(proc.stdout).toBe("");
+        expect(proc.stderr).toContain("FAIL:");
+        expect(proc.stderr).toContain("line 5 [userenv.production] META_ACCESS_TOKEN");
+        expect(proc.stderr).toContain("line 6 [userenv.production] UNAPPROVED_KEY");
+        expect(proc.stdout).not.toContain(canaryToken);
+        expect(proc.stderr).not.toContain(canaryToken);
+        expect(proc.stdout).not.toContain(canaryUnlisted);
+        expect(proc.stderr).not.toContain(canaryUnlisted);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("exits non-zero when target file does not exist", () => {
+      const missingPath = join(tmpdir(), `nonexistent-replit-${Date.now()}.toml`);
+      const proc = runGuardCli(missingPath);
+      expect(proc.status).toBe(1);
+      expect(proc.stdout).toBe("");
+      expect(proc.stderr).toContain("FAIL: unable to read target file");
+    });
   });
 });
 

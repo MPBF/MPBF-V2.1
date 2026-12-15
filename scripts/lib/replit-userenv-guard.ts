@@ -16,6 +16,14 @@ export interface UserenvAuditResult {
 
 /**
  * Explicit allowlist of non-secret configuration keys permitted under
+ * `[env]` in `.replit`.
+ */
+export const ALLOWED_ENV_KEYS: ReadonlySet<string> = new Set([
+  "PORT",
+]);
+
+/**
+ * Explicit allowlist of non-secret configuration keys permitted under
  * `[userenv]` / `[userenv.*]` sections in `.replit`.
  * Any secret, credential, token, API key, or sensitive integration identifier
  * must live in Replit Secrets, never in `.replit`.
@@ -30,14 +38,15 @@ export const ALLOWED_USERENV_KEYS: ReadonlySet<string> = new Set([
 
 /**
  * Patterns identifying sensitive key names that must never appear in `.replit`
- * `userenv` sections or be added to the non-secret allowlist.
+ * `env` or `userenv` sections or be added to any non-secret allowlist.
  */
 export const SENSITIVE_KEY_PATTERNS: readonly RegExp[] = [
   /(?:^|_)(?:SECRET|TOKEN|PASSWORD|PASSWD|PASS|CREDENTIAL|CREDENTIALS|PRIVATE)(?:$|_)/i,
+  /(?:^|_)(?:PGPASSWORD|PGPASSFILE)(?:$|_)/i,
   /(?:^|_)(?:API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|SIGNING_?KEY|ENCRYPTION_?KEY|APP_?KEY|CLIENT_?KEY|AUTH_?KEY)(?:$|_)/i,
   /(?:^|_)(?:CLIENT_ID|CLIENT_SECRET|APP_ID|APP_SECRET|APP_TOKEN|VERIFY_TOKEN|SYNC_SECRET|WEBHOOK_SECRET)(?:$|_)/i,
   /(?:^|_)(?:AUTH|AUTHORIZATION|BEARER|COOKIE|SESSION_SECRET|JWT)(?:$|_)/i,
-  /(?:^|_)(?:DATABASE_URL|DB_URL|CONNECTION_STRING|DSN)(?:$|_)/i,
+  /(?:^|_)(?:DATABASE_URL|DATABASE_URI|DB_URL|DB_URI|POSTGRES(?:QL)?_(?:URL|URI)|MYSQL_(?:URL|URI)|MONGODB?_(?:URL|URI)|REDIS_(?:URL|URI)|CONNECTION_STRING|DSN)(?:$|_)/i,
   /(?:^|_)(?:ACCOUNT_SID|AUTH_TOKEN|SERVICE_SID|CONTENT_SID|MESSAGING_SERVICE_SID)(?:$|_)/i,
   /^(?:ADOBE|META|OPENAI|GEMINI|SENDGRID|CLERK|GITLAB|AIRTABLE|BIOTIME|TAQNYAT_API|TWILIO_ACCOUNT|TWILIO_AUTH|TWILIO_CLIENT|TWILIO_CONTENT|TWILIO_ORGANIZATIONS)_/i,
 ];
@@ -325,9 +334,17 @@ function extractInlineTableKeyNames(
   return foundAny;
 }
 
+function isEnvSection(section: string | null): boolean {
+  return section === "env" || (section !== null && section.startsWith("env."));
+}
+
+function isUserenvSection(section: string | null): boolean {
+  return section === "userenv" || (section !== null && section.startsWith("userenv."));
+}
+
 /**
- * Extracts ONLY section names, key names, and line numbers from `userenv`
- * sections of a `.replit` TOML file. Values are never stored or returned.
+ * Extracts ONLY section names, key names, and line numbers from `env` and
+ * `userenv` sections of a `.replit` TOML file. Values are never stored or returned.
  */
 export function extractUserenvKeyNames(content: string): UserenvKeyEntry[] {
   const entries: UserenvKeyEntry[] = [];
@@ -367,24 +384,37 @@ export function extractUserenvKeyNames(content: string): UserenvKeyEntry[] {
     const segments = splitDottedKey(rawKeyPart);
     if (segments.length === 0) continue;
 
-    const inUserenvSection =
-      currentSection === "userenv" ||
-      (currentSection !== null && currentSection.startsWith("userenv."));
+    const inAuditedSection =
+      isEnvSection(currentSection) || isUserenvSection(currentSection);
 
-    if (!inUserenvSection) {
-      if (currentSection === null && segments[0] === "userenv" && segments.length >= 2) {
-        const section = segments.slice(0, -1).join(".");
-        const key = segments[segments.length - 1];
-        if (rawValuePart.trimStart().startsWith("{")) {
-          const found = extractInlineTableKeyNames(
-            rawValuePart,
-            `${section}.${key}`,
-            lineNumber,
-            entries,
-          );
-          if (!found) entries.push({ section, key, line: lineNumber });
+    if (!inAuditedSection) {
+      if (
+        currentSection === null &&
+        (segments[0] === "env" || segments[0] === "userenv")
+      ) {
+        if (segments.length === 1) {
+          if (rawValuePart.trimStart().startsWith("{")) {
+            extractInlineTableKeyNames(
+              rawValuePart,
+              segments[0],
+              lineNumber,
+              entries,
+            );
+          }
         } else {
-          entries.push({ section, key, line: lineNumber });
+          const section = segments.slice(0, -1).join(".");
+          const key = segments[segments.length - 1];
+          if (rawValuePart.trimStart().startsWith("{")) {
+            const found = extractInlineTableKeyNames(
+              rawValuePart,
+              `${section}.${key}`,
+              lineNumber,
+              entries,
+            );
+            if (!found) entries.push({ section, key, line: lineNumber });
+          } else {
+            entries.push({ section, key, line: lineNumber });
+          }
         }
       }
       continue;
@@ -416,7 +446,8 @@ export function extractUserenvKeyNames(content: string): UserenvKeyEntry[] {
 
 export function auditReplitUserenv(
   content: string,
-  allowedKeys: ReadonlySet<string> = ALLOWED_USERENV_KEYS,
+  allowedUserenvKeys: ReadonlySet<string> = ALLOWED_USERENV_KEYS,
+  allowedEnvKeys: ReadonlySet<string> = ALLOWED_ENV_KEYS,
 ): UserenvAuditResult {
   const scannedKeys = extractUserenvKeyNames(content);
   const violations: UserenvViolation[] = [];
@@ -424,7 +455,11 @@ export function auditReplitUserenv(
   for (const entry of scannedKeys) {
     if (isSensitiveKeyName(entry.key)) {
       violations.push({ ...entry, reason: "sensitive" });
-    } else if (!allowedKeys.has(entry.key)) {
+    } else if (isEnvSection(entry.section)) {
+      if (entry.section !== "env" || !allowedEnvKeys.has(entry.key)) {
+        violations.push({ ...entry, reason: "unlisted" });
+      }
+    } else if (!allowedUserenvKeys.has(entry.key)) {
       violations.push({ ...entry, reason: "unlisted" });
     }
   }
@@ -443,17 +478,17 @@ export function auditReplitUserenv(
 export function formatUserenvAuditReport(result: UserenvAuditResult): string {
   if (result.ok) {
     const keyList = result.scannedKeys.map((k) => `${k.section}.${k.key}`).join(", ");
-    return `PASS: .replit userenv audit passed (${result.scannedKeys.length} allowed non-secret key(s): ${keyList || "none"}).`;
+    return `PASS: .replit env/userenv audit passed (${result.scannedKeys.length} allowed non-secret key(s): ${keyList || "none"}).`;
   }
 
   const lines = [
-    `FAIL: .replit userenv audit found ${result.violations.length} disallowed key(s) (key names only; values are never printed):`,
+    `FAIL: .replit env/userenv audit found ${result.violations.length} disallowed key(s) (key names only; values are never printed):`,
   ];
   for (const v of result.violations) {
     const detail =
       v.reason === "sensitive"
         ? "sensitive key name must be stored in Replit Secrets, not .replit"
-        : "unlisted key name is not in the non-secret userenv allowlist";
+        : "unlisted key name is not in the non-secret allowlist";
     lines.push(`  - line ${v.line} [${v.section}] ${v.key}: ${detail}`);
   }
   return lines.join("\n");

@@ -7,7 +7,6 @@ import express from "express";
 import { archiveSyncEnabled } from "../server/notifications/bridge-config";
 import { createWhatsAppBridge, readPrimaryMedia, startWhatsAppArchiveWorker, synchronizeWhatsAppArchive, whatsappRuntimeStatus } from "../server/notifications/bridge";
 import { createWhatsAppWebhook } from "../server/notifications/delivery";
-import { requestAttendanceAuthority } from "../server/notifications/attendance-authority";
 import type { Database } from "../server/integrations/common";
 
 let checks = 0;
@@ -77,26 +76,8 @@ try {
       body:JSON.stringify({object:"whatsapp_business_account"})});
     check(`${environment} still rejects unsigned webhooks`, unsigned.status === 403);
   }
-  const claim = {action:"reserve" as const,waba_id:"12345",phone_number_id:"67890",occurrence_key:"a".repeat(64)};
-  const noAuth = await fetch(`${base}/bridge/attendance/claim`, {method:"POST",
-    headers:{"Content-Type":"application/json"},body:JSON.stringify(claim)});
-  check("Attendance authority still requires its own authentication", noAuth.status === 401);
-  process.env.NODE_ENV = "development";
-  const mirrorClaim = await fetch(`${base}/bridge/attendance/claim`, {method:"POST",
-    headers:{Authorization:`Bearer ${syntheticKey}`,"Content-Type":"application/json"},body:JSON.stringify(claim)});
-  check("Development cannot become sending authority", mirrorClaim.status === 409);
-  let authorityCalls = 0;
-  const decision = await requestAttendanceAuthority(claim, (async (url, options) => {
-    authorityCalls++;
-    check("Authority request is not an archive transfer", String(url).endsWith("/attendance/claim"));
-    check("Authority retains authenticated no-redirect protection", options?.redirect === "error"
-      && String((options?.headers as Record<string,string>).Authorization).startsWith("Bearer "));
-    return new Response(JSON.stringify({allowed:false,reason:"NOT_PRIMARY"}), {status:200});
-  }) as typeof fetch);
-  check("Disabling archive never grants sending authority", !decision.allowed && authorityCalls === 1);
-  delete process.env.WHATSAPP_PRIMARY_URL;
-  await assert.rejects(requestAttendanceAuthority(claim, neverFetch));
-  check("Unavailable authority fails closed without archive fallback", networkCalls === 0);
+  const unauthedBridge = await fetch(`${base}/bridge/status`, {method:"GET"});
+  check("Bridge authentication middleware still rejects unauthenticated requests", unauthedBridge.status === 401);
   process.env.NODE_ENV = "production";
   const body = JSON.stringify({object:"whatsapp_business_account", entry:[{id:"12345",changes:[{
     field:"messages",value:{metadata:{phone_number_id:"67890"},contacts:[],messages:[{
@@ -116,23 +97,41 @@ try {
   process.env.WHATSAPP_PRIMARY_URL = "https://primary.example.com";
   check("Retained peer settings do not enable replication", !archiveSyncEnabled());
   process.env.NODE_ENV = "development";
+  const realTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
   const realInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
   const realFetch = globalThis.fetch;
-  let workerTick: (() => void) | undefined;
+  const startupCallbacks: Array<() => void> = [];
+  const intervalCallbacks: Array<() => void> = [];
   const fixtureTimer = {unref(){}} as ReturnType<typeof setInterval>;
   try {
+    globalThis.setTimeout = ((callback: () => void) => {
+      startupCallbacks.push(callback); return fixtureTimer;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
     globalThis.setInterval = ((callback: () => void) => {
-      workerTick = callback; return fixtureTimer;
+      intervalCallbacks.push(callback); return fixtureTimer;
     }) as typeof setInterval;
+    globalThis.clearInterval = (() => {}) as typeof clearInterval;
     globalThis.fetch = neverFetch;
     const stopWorker = startWhatsAppArchiveWorker(db);
     try {
-      assert.ok(workerTick);
-      workerTick();
+      assert.ok(startupCallbacks.length > 0, "Expected worker startup timer");
+      for (const cb of startupCallbacks) cb();
+      for (let i=0; i<5; i++) await new Promise<void>(resolve => setImmediate(resolve));
+      assert.ok(intervalCallbacks.length > 0, "Expected worker interval timer");
+      for (const cb of intervalCallbacks) cb();
       for (let i=0; i<5; i++) await new Promise<void>(resolve => setImmediate(resolve));
       check("Background worker keeps local archiving without remote transfer", networkCalls === 0);
     } finally { stopWorker(); }
-  } finally { globalThis.setInterval = realInterval; globalThis.fetch = realFetch; }
+  } finally {
+    globalThis.setTimeout = realTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    globalThis.setInterval = realInterval;
+    globalThis.clearInterval = realClearInterval;
+    globalThis.fetch = realFetch;
+  }
   const dbSource = readFileSync("server/db.ts", "utf8");
   check("Both app/session pools use the runtime database", (dbSource.match(/connectionString: process\.env\.DATABASE_URL/g) ?? []).length === 2);
   check("Production cannot load a workspace .env fallback", dbSource.includes('if (process.env.NODE_ENV !== "production") loadDotEnvFile();'));

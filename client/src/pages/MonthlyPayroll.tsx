@@ -367,11 +367,11 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     if (!draft) ensureDraft();
     const existing = entries.find((item) => item.userId === userId);
     const initial = monthlyInputs[userId] || {
-      overtime: existing?.monthlySummary ? String(existing.monthlySummary.overtimeHours)
-        : existing ? String(Math.round((totalsFor(existing)?.baseOvertimeMinutes ?? totalsFor(existing)?.overtimeMinutes ?? 0) / 60 * 100) / 100) : "",
-      absence: existing?.monthlySummary ? String(existing.monthlySummary.absenceDays)
+      overtime: existing?.monthlySummary ? String(Math.round(existing.monthlySummary.overtimeHours))
+        : existing ? String(Math.round((totalsFor(existing)?.baseOvertimeMinutes ?? totalsFor(existing)?.overtimeMinutes ?? 0) / 60)) : "",
+      absence: existing?.monthlySummary ? String(Math.round(existing.monthlySummary.absenceDays))
         : existing ? String(Math.round((totalsFor(existing)?.baseDeductionMinutes ?? totalsFor(existing)?.deductionMinutes ?? 0) /
-          ((existing.ruleSnapshot?.dailyBasicHours ?? 8) * 60) * 100) / 100) : "",
+          ((existing.ruleSnapshot?.dailyBasicHours ?? 8) * 60))) : "",
     };
     setMonthlyInputs((current) => ({ ...current, [userId]: { ...initial, [field]: value } }));
     setDraft((current) => current || cloneEntries(data?.entries || []));
@@ -412,7 +412,7 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
     const request = requestId.current, requestMonth = month;
     const manualEntries = kind === "manual" ? (draft || []).map((entry) => {
       const input = monthlyInputs[entry.userId];
-      return input ? { ...entry, calculationVersion: 3 as const, monthlySummary: { overtimeHours: Number(input.overtime), absenceDays: Number(input.absence) } } : entry;
+      return input ? { ...entry, calculationVersion: 3 as const, monthlySummary: { overtimeHours: Math.round(Number(input.overtime)), absenceDays: Math.round(Number(input.absence)) } } : entry;
     }) : undefined;
     setBusy(kind === "attendance" ? "attendance" : "commit"); setError(""); setNotice("");
     try {
@@ -652,13 +652,15 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
       setError(tx("أدخل ساعات الإضافي وأيام الغياب صراحةً، بما في ذلك الصفر عند عدم وجودهما.", "Enter both overtime and absence explicitly, including zero when none apply."));
       return;
     }
+    const roundedOt = Math.round(Number(addRow.overtime));
+    const roundedAbsence = Math.round(Number(addRow.absence));
     const fresh: PayrollEntry = {
       userId, salary: profile.salary, food: profile.food, other: profile.other, calculationVersion: 3,
-      monthlySummary: { overtimeHours: Number(addRow.overtime), absenceDays: Number(addRow.absence) }, days: [],
+      monthlySummary: { overtimeHours: roundedOt, absenceDays: roundedAbsence }, days: [],
     };
     const nextCount = entries.length + 1;
     setDraft((current) => [...(current || cloneEntries(data?.entries || [])), fresh]);
-    setMonthlyInputs((current) => ({ ...current, [userId]: { overtime: addRow.overtime, absence: addRow.absence } }));
+    setMonthlyInputs((current) => ({ ...current, [userId]: { overtime: String(roundedOt), absence: String(roundedAbsence) } }));
     setAddRows((current) => normalizeAddRows(current.filter((row) => row.key !== rowKey), nextCount));
     setSelectedId(userId); setError(""); setNotice("");
   };
@@ -923,11 +925,11 @@ export default function MonthlyPayroll({ canManage: managePermission, refreshTok
                   const baseOt = rowTotals?.baseOvertimeMinutes ?? rowTotals?.overtimeMinutes;
                   const baseAbsence = rowTotals?.baseDeductionMinutes ?? rowTotals?.deductionMinutes;
                   const dayMinutes = (entry.ruleSnapshot?.dailyBasicHours ?? 8) * 60;
-                  const otHours = currentMonthly ? input.overtime : entry.monthlySummary ? String(entry.monthlySummary.overtimeHours) : baseOt == null ? "" : String(Math.round(baseOt / 60 * 100) / 100);
-                  const absenceDays = currentMonthly ? input.absence : entry.monthlySummary ? String(entry.monthlySummary.absenceDays) : baseAbsence == null ? "" : String(Math.round(baseAbsence / dayMinutes * 100) / 100);
-                  const attendDays = currentMonthly ? decimalInputValid(input.absence, 30) ? number.format(30 - Number(input.absence)) : "—"
-                    : rowTotals ? number.format(30 - rowTotals.deductionMinutes / dayMinutes)
-                      : entry.monthlySummary ? number.format(30 - entry.monthlySummary.absenceDays) : "—";
+                  const otHours = currentMonthly ? input.overtime : entry.monthlySummary ? String(Math.round(entry.monthlySummary.overtimeHours)) : baseOt == null ? "" : String(Math.round(baseOt / 60));
+                  const absenceDays = currentMonthly ? input.absence : entry.monthlySummary ? String(Math.round(entry.monthlySummary.absenceDays)) : baseAbsence == null ? "" : String(Math.round(baseAbsence / dayMinutes));
+                  const attendDays = currentMonthly ? decimalInputValid(input.absence, 30) ? number.format(30 - Math.round(Number(input.absence))) : "—"
+                    : rowTotals ? number.format(30 - Math.round(rowTotals.deductionMinutes / dayMinutes))
+                      : entry.monthlySummary ? number.format(30 - Math.round(entry.monthlySummary.absenceDays)) : "—";
                   const noSavedEmployee = !data.entries.some((saved) => saved.userId === entry.userId);
                   const rowMismatch = salaryMismatchByUser.get(entry.userId);
                   const isSelected = selectedRowIds.includes(entry.userId);

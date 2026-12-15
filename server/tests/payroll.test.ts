@@ -66,14 +66,14 @@ describe("daily payroll rules", () => {
   test("other monthly allowance increases net without changing overtime or deductions; old entries mean zero", () => {
     const old = calculatePayroll(entry(), month);
     const next = calculatePayroll({ ...entry(), other: "125.25" }, month);
-    expect(next).toEqual({ ...old, net: "2735.25" });
+    expect(next).toEqual({ ...old, net: "2755.00" });
     expect(calculatePayroll({ ...entry(), other: "0.00" }, month)).toEqual(old);
     expect(() => validateEntries(month, [{ ...entry(), other: "-1.00" }], new Set([1]))).toThrow();
     expect(() => validateEntries(month, [{ ...entry(), other: "12.345" }], new Set([1]))).toThrow();
   });
-  test("10h and 6h give overtime30 and deduction20, never monthly netting", () => {
+  test("10h and 6h round monthly quantities to whole hours and days, never monthly netting", () => {
     const result = calculatePayroll(entry(), month);
-    expect(result).toMatchObject({ overtime: "30.00", deduction: "20.00", net: "2610.00", pending: 28, ready: false });
+    expect(result).toMatchObject({ overtime: "30.00", deduction: "0.00", net: "2630.00", pending: 28, ready: false });
   });
   test("whole-day absence costs80, food stays200, pending never becomes absence", () => {
     const value = fullEntry(); value.days[0] = day(`${month}-01`, 0, "absent");
@@ -81,9 +81,9 @@ describe("daily payroll rules", () => {
     value.days[1] = { ...day(`${month}-02`, 0, "pending"), minutes: null };
     expect(calculatePayroll(value, month)).toMatchObject({ deduction: "80.00", ready: false, pending: 1 });
   });
-  test("exact rational cents and full precision money", () => {
+  test("fractional minutes below half an hour round to zero whole hours", () => {
     const value = fullEntry(); value.salary = "2400.01"; value.days[0] = day(`${month}-01`, 481);
-    expect(calculatePayroll(value, month).overtime).toBe("0.25");
+    expect(calculatePayroll(value, month).overtime).toBe("0.00");
   });
   test("paid leave/rest do not deduct, unpaid leave does", () => {
     const value = entry([day(`${month}-01`, 0, "paid_leave"), day(`${month}-02`, 0, "rest"), day(`${month}-03`, 0, "unpaid_leave")]);
@@ -214,7 +214,7 @@ describe("Excel template and parser", () => {
     book.getWorksheet("Employees")!.getCell("D2").value = "300.00";
     imported = await parsePayrollWorkbook(Buffer.from(await book.xlsx.writeBuffer()), month, new Set([1]), [value]);
     expect(imported[0].other).toBe("125.25");
-    expect(calculatePayroll(imported[0], month)).toMatchObject({ deduction: "0.00", net: "2825.25" });
+    expect(calculatePayroll(imported[0], month)).toMatchObject({ deduction: "0.00", net: "2825.00" });
     const legacy = fullEntry();
     imported = await parsePayrollWorkbook(Buffer.from(await book.xlsx.writeBuffer()), month, new Set([1]), [legacy], {
       "1": { userId: 1, salary: "9999.00", food: "999.00", other: "500.00", revision: 1, updatedAt: new Date().toISOString() },
@@ -283,16 +283,18 @@ describe("three-column monthly payroll import", () => {
     expect(entries).toEqual([{ userId: 1, salary: "3000.00", food: "400.00", other: "200.00",
       calculationVersion: 2, days: [], monthlySummary: { overtimeHours: 10, absenceDays: 2 } }]);
     expect(calculatePayroll(entries[0], month)).toEqual({ overtimeMinutes: 600, deductionMinutes: 960,
-      overtime: "187.50", deduction: "240.00", net: "3547.50", pending: 0, ready: true });
+      overtime: "188.00", deduction: "240.00", net: "3548.00", pending: 0, ready: true });
   });
-  test("fractional days/hours use exact cents and round-trip, without invented daily records", async () => {
+  test("fractional days/hours round to nearest whole numbers on import and round-trip cleanly", async () => {
     const entries = await parse(await workbook(10.25, 1.5));
-    expect(calculatePayroll(entries[0], month)).toMatchObject({ overtime: "192.19", deduction: "180.00", net: "3612.19", ready: true });
+    expect(entries[0].monthlySummary).toEqual({ overtimeHours: 10, absenceDays: 2 });
+    expect(calculatePayroll(entries[0], month)).toMatchObject({ overtime: "188.00", deduction: "240.00", net: "3548.00", ready: true });
     const book = new ExcelJS.Workbook();
     await book.xlsx.load(await createMonthlyPayrollTemplate(month, people, entries) as never);
     expect(await parse(book, entries)).toEqual(entries);
     const fraction = await parse(await workbook(0.01, 0.01));
-    expect(calculatePayroll(fraction[0], month)).toMatchObject({ overtime: "0.19", deduction: "1.20", net: "3598.99" });
+    expect(fraction[0].monthlySummary).toEqual({ overtimeHours: 0, absenceDays: 0 });
+    expect(calculatePayroll(fraction[0], month)).toMatchObject({ overtime: "0.00", deduction: "0.00", net: "3600.00" });
   });
   test("saved salary and all historical daily records are retained, but monthly totals take precedence", async () => {
     const old = { ...entry(), salary: "2400.00", other: "100.00" };
@@ -372,7 +374,7 @@ describe("three-column monthly payroll import", () => {
     expect(calculatePayroll(old, month).deduction).toBe("80.00");
     expect(calculatePayroll({ ...old, food: "400.00", other: "200.00", salary: "3000.00", calculationVersion: 2 }, month).deduction).toBe("120.00");
     const shortfall = { ...entry(), salary: "3000.00", food: "400.00", other: "200.00", calculationVersion: 2 as const };
-    expect(calculatePayroll(shortfall, month)).toMatchObject({ overtime: "37.50", deduction: "30.00" });
+    expect(calculatePayroll(shortfall, month)).toMatchObject({ overtime: "38.00", deduction: "0.00" });
     expect(validateEntries(month, [old], new Set([1]))[0].calculationVersion).toBeUndefined();
   });
 });
@@ -381,8 +383,8 @@ test("draft overtime multiplier applies equally to daily and monthly input and d
   const month = "2025-11";
   const input: PayrollEntry = { userId: 1, salary: "2400.00", food: "0.00", overtimeRatePercent: 175,
     days: [{ date: "2025-11-01", status: "worked", minutes: 540, source: "manual", note: "Synthetic work" }] };
-  expect(calculatePayroll(input, month).overtime).toBe("17.50");
-  expect(calculatePayroll({ ...input, monthlySummary: { overtimeHours: 1, absenceDays: 0 } }, month).overtime).toBe("17.50");
+  expect(calculatePayroll(input, month).overtime).toBe("18.00");
+  expect(calculatePayroll({ ...input, monthlySummary: { overtimeHours: 1, absenceDays: 0 } }, month).overtime).toBe("18.00");
   expect(calculatePayroll({ ...input, overtimeRatePercent: undefined }, month).overtime).toBe("15.00");
 });
 

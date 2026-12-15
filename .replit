@@ -15,7 +15,7 @@ run = ["npm", "run", "start"]
 PORT = "5000"
 
 [workflows]
-runButton = "Start application"
+runButton = "Project"
 
 [[workflows.workflow]]
 name = "Start application"
@@ -50,6 +50,39 @@ args = "npm run test:general-modals"
 [workflows.workflow.metadata]
 isValidation = true
 
+[[workflows.workflow]]
+name = "replit-userenv"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run test:replit-userenv"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "environment-isolation"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run test:environment-isolation"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "self-gps-accuracy-ui"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run test:self-gps-accuracy-ui"
+
+[workflows.workflow.metadata]
+isValidation = true
+
 [agent]
 integrations = [
 	"javascript_log_in_with_replit:1.0.0",
@@ -68,12 +101,12 @@ TAQNYAT_SENDER_NAME = "MPBF"
 WHATSAPP_ARCHIVE_SYNC_ENABLED = "false"
 
 [userenv.development]
-PUBLIC_BASE_URL = "https://m.modplastic.com"
+PUBLIC_BASE_URL = "https://v2.mpbf.net"
 TWILIO_ALLOWED_NUMBERS = "+966550609050,+966539911985"
 WHATSAPP_PRIMARY_URL = "https://v2.mpbf.net"
 
 [userenv.production]
-PUBLIC_BASE_URL = "https://m.modplastic.com"
+PUBLIC_BASE_URL = "https://v2.mpbf.net"
 TWILIO_ALLOWED_NUMBERS = "+966550609050,+966539911985"
 
 [postMerge]

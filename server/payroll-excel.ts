@@ -55,26 +55,30 @@ export async function createSavedPayrollWorkbook(snapshot: PayrollSavedReport, l
     if (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER)) payrollError("Saved payroll amount exceeds Excel precision.");
     return Number(value) / 100;
   };
+  const roundCentsWhole = (value: bigint) =>
+    value >= 0n ? ((value + 50n) / 100n) * 100n : -(((-value + 50n) / 100n) * 100n);
   const people = new Map(snapshot.employees.map(person => [person.id, person]));
   snapshot.entries.forEach((entry, index) => {
     const totals = snapshot.totals[String(entry.userId)];
     if (!totals) payrollError("Missing saved payroll totals.");
-    const absence = entry.calculationVersion === 3 ? totals.deductionMinutes / ((entry.ruleSnapshot?.dailyBasicHours ?? 8) * 60)
+    const rawAbsence = entry.calculationVersion === 3 ? totals.deductionMinutes / ((entry.ruleSnapshot?.dailyBasicHours ?? 8) * 60)
       : entry.monthlySummary?.absenceDays ?? totals.deductionMinutes / 480;
-    const overtime = entry.calculationVersion === 3 ? totals.overtimeMinutes / 60 : entry.monthlySummary?.overtimeHours ?? totals.overtimeMinutes / 60;
+    const rawOvertime = entry.calculationVersion === 3 ? totals.overtimeMinutes / 60 : entry.monthlySummary?.overtimeHours ?? totals.overtimeMinutes / 60;
+    const absence = Math.round(rawAbsence);
+    const overtime = Math.round(rawOvertime);
     const attendance = 30 - absence;
     if (![absence, overtime, attendance].every(Number.isFinite)) payrollError("Invalid saved payroll quantities.");
     const person = people.get(entry.userId);
     const name = ar
       ? person?.nameAr?.trim() || person?.nameEn?.trim() || person?.username?.trim() || `الموظف ${entry.userId}`
       : englishText(person?.nameEn) || englishText(person?.username) || `Employee ${entry.userId}`;
-    const pay = exactCents(totals.overtime), net = exactCents(totals.net);
+    const pay = roundCentsWhole(exactCents(totals.overtime)), net = roundCentsWhole(exactCents(totals.net));
     sheet.addRow([index + 1, reportText(name), attendance, overtime, absence, numericMoney(pay), numericMoney(net)]);
     sums[0] += attendance; sums[1] += overtime; sums[2] += absence;
     overtimeCents += pay; netCents += net;
   });
   const total = sheet.addRow(["", tx("الإجمالي", "Total"), ...sums, numericMoney(overtimeCents), numericMoney(netCents)]);
-  for (let column = 3; column <= 7; column++) sheet.getColumn(column).numFmt = "#,##0.00";
+  for (let column = 3; column <= 7; column++) sheet.getColumn(column).numFmt = "#,##0";
   sheet.getColumn(2).numFmt = "@";
   sheet.eachRow(row => {
     row.font = { name: "Arial", size: 11, bold: row.number <= 6 || row.number === total.number };
@@ -289,7 +293,7 @@ function parseMonthlySummary(rows: Record<string, unknown[][]>, month: string, a
       userId: id, salary: existing?.salary ?? profile!.salary, food: existing?.food ?? profile!.food,
       other: existing ? existing.other ?? "0.00" : profile!.other,
       days: existing?.days ?? [], calculationVersion: 2,
-      monthlySummary: { overtimeHours: number(overtime, 744), absenceDays: number(absence, 30) },
+      monthlySummary: { overtimeHours: Math.round(number(overtime, 744)), absenceDays: Math.round(number(absence, 30)) },
     };
     if (!calculatePayroll(entry, month).ready) payrollError(`Payroll row ${rowNumber}: missing positive basic salary.`);
     imported.set(id, entry);

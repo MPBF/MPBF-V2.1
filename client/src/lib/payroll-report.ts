@@ -49,7 +49,10 @@ function formatCents(amount: number, language: Language) {
   const sign = amount < 0 ? "−" : "";
   const absolute = Math.abs(amount);
   const integer = Math.floor(absolute / 100).toLocaleString(language === "en" ? "en-GB" : "ar-SA-u-ca-gregory-nu-latn");
-  return `${sign}${integer}.${String(absolute % 100).padStart(2, "0")} SAR`;
+  const remainder = absolute % 100;
+  return remainder === 0
+    ? `${sign}${integer} SAR`
+    : `${sign}${integer}.${String(remainder).padStart(2, "0")} SAR`;
 }
 
 function money(value: unknown, language: Language) {
@@ -57,17 +60,18 @@ function money(value: unknown, language: Language) {
   return amount === null ? "—" : formatCents(amount, language);
 }
 
-function quantity(value: number | null | undefined, language: Language, maximumFractionDigits = 2) {
+function quantity(value: number | null | undefined, language: Language, maximumFractionDigits = 0) {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  return value.toLocaleString(language === "en" ? "en-GB" : "ar-SA-u-ca-gregory-nu-latn", { maximumFractionDigits });
+  return Math.round(value).toLocaleString(language === "en" ? "en-GB" : "ar-SA-u-ca-gregory-nu-latn", { maximumFractionDigits });
 }
 
 function overtimeHours(line: PayrollLine) {
   if ((line.entry.calculationVersion ?? 1) >= 3 && Number.isFinite(line.totals?.overtimeMinutes)) {
-    return Number(line.totals!.overtimeMinutes) / 60;
+    return Math.round(Number(line.totals!.overtimeMinutes) / 60);
   }
-  return line.entry.monthlySummary?.overtimeHours ??
+  const value = line.entry.monthlySummary?.overtimeHours ??
     (Number.isFinite(line.totals?.overtimeMinutes) ? Number(line.totals?.overtimeMinutes) / 60 : null);
+  return value === null ? null : Math.round(value);
 }
 
 function absenceDays(line: PayrollLine) {
@@ -75,11 +79,11 @@ function absenceDays(line: PayrollLine) {
     const snapshot = (line.entry as typeof line.entry & { ruleSnapshot?: { dailyBasicHours?: number } }).ruleSnapshot;
     const hoursPerDay = Number.isFinite(snapshot?.dailyBasicHours) && Number(snapshot?.dailyBasicHours) > 0
       ? Number(snapshot!.dailyBasicHours) : 8;
-    return Number(line.totals!.deductionMinutes) / (hoursPerDay * 60);
+    return Math.round(Number(line.totals!.deductionMinutes) / (hoursPerDay * 60));
   }
-  if (line.entry.monthlySummary) return line.entry.monthlySummary.absenceDays;
+  if (line.entry.monthlySummary) return Math.round(line.entry.monthlySummary.absenceDays);
   // Include partial-day shortfalls, not only full-day absence records.
-  return Number.isFinite(line.totals?.deductionMinutes) ? Number(line.totals?.deductionMinutes) / 480 : null;
+  return Number.isFinite(line.totals?.deductionMinutes) ? Math.round(Number(line.totals?.deductionMinutes) / 480) : null;
 }
 
 function deductionFormula(entry: PayrollLine["entry"], language: Language) {
