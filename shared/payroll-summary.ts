@@ -67,15 +67,10 @@ export function calculatePayrollQuantities(entry: PayrollEntry, baseOvertimeMinu
   const deductionMinutes = Math.round((baseDeductionMinutes + manualDeductionMinutes) / dayMinutes) * dayMinutes;
   const basic = cents(entry.salary);
   const gross = basic + cents(entry.food) + cents(entry.other ?? "0");
-  const overtime = entry.calculationVersion === 3
-    ? roundWhole(
-      (gross * 100n + basic * BigInt(Math.max(0, overtimeRatePercent - 100))) * BigInt(Math.round(overtimeMinutes * 1_000_000)),
-      monthlyMinutes * 100n * 1_000_000n,
-    )
-    : roundWhole(
-      basic * BigInt(Math.round(overtimeMinutes * 1_000_000)) * BigInt(overtimeRatePercent),
-      monthlyMinutes * 100n * 1_000_000n,
-    );
+  const overtime = roundWhole(
+    basic * BigInt(Math.round(overtimeMinutes * 1_000_000)) * BigInt(overtimeRatePercent),
+    monthlyMinutes * 100n * 1_000_000n,
+  );
   const deduction = roundWhole(
     gross * BigInt(Math.round(deductionMinutes * 1_000_000)),
     monthlyMinutes * 1_000_000n,

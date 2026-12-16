@@ -214,13 +214,9 @@ export function payrollReportHtml(report: PayrollMonth, branding: ReportBranding
   ${preliminary ? `<div class="payroll-warning" role="note">${label(language,
      "تنبيه: هذا كشف أولي وغير نهائي؛ توجد إجماليات غير جاهزة أو مفقودة، أو تفاصيل يومية ناقصة/مكررة، أو عناصر معلّقة. راجع القيم قبل استخدامها.",
      "PRELIMINARY — NON-FINAL: totals are missing or not ready, daily details are missing or duplicated, or items remain pending. Review amounts before use.")}</div>` : ""}
-  <p class="payroll-formulas">${report.entries.some(entry => (entry.calculationVersion ?? 1) >= 3)
-    ? label(language,
-      "المادة 107: (أجر الساعة الإجمالي + (المعامل − 1) × أجر الأساسي للساعة) × ساعات الإضافي. المقسوم عليه: 30 × ساعات الأساس اليومية من لقطة إعدادات المصنع. الخصم من الأساسي والبدلات مرة واحدة. الكميات تشمل التعديلات الموثقة. الإصدارات السابقة محفوظة.",
-      "Article 107: (total hourly wage + (factor − 1) × basic hourly wage) × overtime hours. Divisor: 30 × daily basic hours from the frozen factory rules. Absence is deducted once from basic and allowances. Quantities include audited adjustments. Historical formulas are preserved.")
-    : label(language,
-      "الإضافي: الأساسي ÷ 30 ÷ 8 × الساعات × 1.5. خصم الإصدار 1: الأساسي ÷ 30 × أيام الغياب. خصم الإصدار 2: (الأساسي + بدل الطعام + البدلات الأخرى) ÷ 30 × أيام الغياب. يعرض التقرير ساعات/أيام الملخص الشهري عند توفره، ولا يحوّلها إلى أيام حضور يومية.",
-      "Overtime: base ÷ 30 ÷ 8 × hours × 1.5. Version 1 deduction: base ÷ 30 × absence days. Version 2 deduction: (base + food + other allowances) ÷ 30 × absence days. Monthly summary hours/days are shown as entered and are not converted into daily attendance records.")}</p>
+  <p class="payroll-formulas">${label(language,
+    "الإضافي: (الراتب الأساسي ÷ 30 ÷ ساعات الأساس اليومية) × معامل الإضافي × ساعات الإضافي. خصم الغياب: (الراتب الأساسي + بدل الطعام + البدلات الأخرى) ÷ 30 × أيام الغياب. تُقرَّب الساعات والأيام والمبالغ لأقرب عدد صحيح.",
+    "Overtime: (basic salary ÷ 30 ÷ daily basic hours) × overtime factor × overtime hours. Absence deduction: (basic salary + food + other allowances) ÷ 30 × absence days. Hours, days, and monetary amounts are rounded to the nearest whole number.")}</p>
   <table class="payroll-table"><colgroup>${[26, 14, 10, 12, 12, 12, 14].map(width => `<col style="width:${width}%">`).join("")}</colgroup>
   <thead><tr>${[
     label(language, "الموظف", "Employee"), label(language, "الراتب", "Salary"),

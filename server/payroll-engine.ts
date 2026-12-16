@@ -174,7 +174,7 @@ export function calculatePayroll(entry: PayrollEntry, month: string): PayrollTot
   const roundedOvertimeMinutes = Math.round(overtimeMinutes / 60) * 60;
   const roundedDeductionMinutes = Math.round(deductionMinutes / 480) * 480;
   const basic = cents(entry.salary), food = cents(entry.food), other = cents(entry.other ?? "0");
-  const deductionBase = entry.calculationVersion === 2 ? basic + food + other : basic;
+  const deductionBase = basic + food + other;
   const overtime = roundWholeRatio(basic * BigInt(Math.round(roundedOvertimeMinutes * 1_000_000)) *
     BigInt(entry.overtimeRatePercent ?? 150), 1_440_000n * 1_000_000n);
   const deduction = roundWholeRatio(deductionBase * BigInt(Math.round(roundedDeductionMinutes * 1_000_000)), 14400n * 1_000_000n);

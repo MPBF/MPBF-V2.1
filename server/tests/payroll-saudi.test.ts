@@ -12,17 +12,17 @@ const base = (): PayrollEntry => ({ userId: 1, salary: "3000.00", food: "400.00"
 const adjustment = { id: "08fe0fc0-6b3a-41dd-bb52-c7c00aa83b4f", type: "reward_overtime" as const,
   amount: 2, unit: "hours" as const, reason: "Approved performance reward", actorId: 7, createdAt: "2026-12-01T10:00:00.000Z" };
 
-test("Article 107 pays total hourly wage plus half basic, rounded to nearest whole SAR", () => {
+test("overtime is computed on basic salary only and absence deducts basic plus allowances, rounded to nearest whole SAR", () => {
   const entry = base();
-  expect(calculatePayroll(entry, month)).toMatchObject({ overtime: "213.00", deduction: "240.00", net: "3573.00", ready: true });
+  expect(calculatePayroll(entry, month)).toMatchObject({ overtime: "188.00", deduction: "240.00", net: "3548.00", ready: true });
   expect(calculatePayroll({ ...entry, calculationVersion: 2 }, month).overtime).toBe("188.00");
   expect(calculatePayroll({ ...entry, monthlySummary: { overtimeHours: 0, absenceDays: 0 } }, month).net).toBe("3600.00");
   expect(calculateMonthlySummary(entry)).toEqual(calculatePayroll(entry, month));
 });
 
-test("factory daily divisor and configured basic premium are frozen per entry", () => {
+test("factory daily divisor and configured basic overtime multiplier are frozen per entry", () => {
   const entry = { ...base(), ruleSnapshot: { ...rules, dailyBasicHours: 6, overtimeMultiplier: 1.75 } };
-  expect(calculatePayroll(entry, month)).toMatchObject({ overtime: "325.00", deduction: "240.00", net: "3685.00" });
+  expect(calculatePayroll(entry, month)).toMatchObject({ overtime: "292.00", deduction: "240.00", net: "3652.00" });
   for (const ruleSnapshot of [undefined, { ...rules, overtimeMultiplier: 1.25 }, { ...rules, dailyBasicHours: 0 }])
     expect(calculatePayroll({ ...base(), ruleSnapshot }, month).ready).toBe(false);
   expect(calculatePayroll({ ...base(), salary: "0" }, month).ready).toBe(false);
@@ -33,7 +33,7 @@ test("rewards and absence deductions add once to base quantities, rounded to nea
     adjustments: [adjustment, { ...adjustment, id: "18fe0fc0-6b3a-41dd-bb52-c7c00aa83b4f",
       type: "deduction_absence" as const, amount: 2 }] };
   expect(calculatePayroll(entry, month)).toMatchObject({ baseOvertimeMinutes: 600, rewardOvertimeMinutes: 120,
-    baseDeductionMinutes: 960, manualDeductionMinutes: 120, overtime: "255.00", deduction: "240.00", net: "3615.00" });
+    baseDeductionMinutes: 960, manualDeductionMinutes: 120, overtime: "225.00", deduction: "240.00", net: "3585.00" });
   const days = { ...entry, adjustments: [{ ...adjustment, type: "deduction_absence" as const, amount: 0.25, unit: "days" as const }] };
   expect(calculatePayroll(days, month).manualDeductionMinutes).toBe(120);
   expect(validateEntries(month, [entry], new Set([1]))[0].adjustments).toEqual(entry.adjustments);
@@ -51,7 +51,7 @@ test("recalculation preserves adjustments without applying them twice", () => {
   const second = mergeAttendance(first, [actual], true);
   expect(first[0].adjustments).toEqual([adjustment]);
   expect(second).toEqual(first);
-  expect(calculatePayroll(first[0], month)).toMatchObject({ overtime: "43.00", deduction: "0.00", net: "3643.00" });
+  expect(calculatePayroll(first[0], month)).toMatchObject({ overtime: "38.00", deduction: "0.00", net: "3638.00" });
 });
 
 test("Daily → Period → Payroll reconcile completed sessions, seven-hour entitlement, overtime, shortfall and absence", () => {
@@ -80,10 +80,10 @@ test("Daily → Period → Payroll reconcile completed sessions, seven-hour enti
   expect(summary.absentDays).toBe(1);
   expect(totals.overtimeMinutes).toBe(120);
   expect(totals.deductionMinutes).toBe(480);
-  expect(totals.overtime).toBe("43.00");
+  expect(totals.overtime).toBe("38.00");
   expect(totals.deduction).toBe("120.00");
-  expect(totals.net).toBe("3523.00");
-  expect(Number(totals.net)).toBe(3600 + 43 - 120);
+  expect(totals.net).toBe("3518.00");
+  expect(Number(totals.net)).toBe(3600 + 38 - 120);
   const fridayAt = (hour: number) => new Date(`2026-11-06T${String(hour).padStart(2, "0")}:00:00+03:00`);
   const fridayRows = computeDailyAttendanceRange({ ...input, from: "2026-11-06", to: "2026-11-06",
     sessions: [{ ...input.sessions[0], id: 6, shiftDate: "2026-11-06",
@@ -94,5 +94,5 @@ test("Daily → Period → Payroll reconcile completed sessions, seven-hour enti
   const fridayEntry = reconciledPayrollEntries(month, [employee], fridayRows, [base()], {}, rules)[0];
   expect(fridayEntry.days[5].attendanceTotals?.basicTargetMinutes).toBe(0);
   expect(validateEntries(month, [fridayEntry], new Set([1]))).toHaveLength(1);
-  expect(calculatePayroll(fridayEntry, month)).toMatchObject({ overtime: "149.00", deduction: "0.00", ready: true });
+  expect(calculatePayroll(fridayEntry, month)).toMatchObject({ overtime: "131.00", deduction: "0.00", ready: true });
 });
