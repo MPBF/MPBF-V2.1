@@ -75,11 +75,11 @@ describe("daily payroll rules", () => {
     const result = calculatePayroll(entry(), month);
     expect(result).toMatchObject({ overtime: "30.00", deduction: "0.00", net: "2630.00", pending: 28, ready: false });
   });
-  test("whole-day absence costs80, food stays200, pending never becomes absence", () => {
+  test("whole-day absence deducts basic and allowances, pending never becomes absence", () => {
     const value = fullEntry(); value.days[0] = day(`${month}-01`, 0, "absent");
-    expect(calculatePayroll(value, month)).toMatchObject({ deduction: "80.00", net: "2520.00", ready: true });
+    expect(calculatePayroll(value, month)).toMatchObject({ deduction: "87.00", net: "2513.00", ready: true });
     value.days[1] = { ...day(`${month}-02`, 0, "pending"), minutes: null };
-    expect(calculatePayroll(value, month)).toMatchObject({ deduction: "80.00", ready: false, pending: 1 });
+    expect(calculatePayroll(value, month)).toMatchObject({ deduction: "87.00", ready: false, pending: 1 });
   });
   test("fractional minutes below half an hour round to zero whole hours", () => {
     const value = fullEntry(); value.salary = "2400.01"; value.days[0] = day(`${month}-01`, 481);
@@ -87,7 +87,7 @@ describe("daily payroll rules", () => {
   });
   test("paid leave/rest do not deduct, unpaid leave does", () => {
     const value = entry([day(`${month}-01`, 0, "paid_leave"), day(`${month}-02`, 0, "rest"), day(`${month}-03`, 0, "unpaid_leave")]);
-    expect(calculatePayroll(value, month).deduction).toBe("80.00");
+    expect(calculatePayroll(value, month).deduction).toBe("87.00");
   });
   test("reject duplicate employees, dates, invalid money and hours/status mismatches", () => {
     const allowed = new Set([1]);
@@ -369,9 +369,9 @@ describe("three-column monthly payroll import", () => {
     sheet.getCell("B2").value = 0; sheet.getCell("B1").value = "Changed";
     await expect(parse(book)).rejects.toThrow(/headers/);
   });
-  test("old snapshots keep basic-only deductions; version2 applies the new base for daily input", () => {
+  test("all saved and new entries deduct absence from basic and allowances", () => {
     const old = entry([day(`${month}-01`, 0, "absent")]);
-    expect(calculatePayroll(old, month).deduction).toBe("80.00");
+    expect(calculatePayroll(old, month).deduction).toBe("87.00");
     expect(calculatePayroll({ ...old, food: "400.00", other: "200.00", salary: "3000.00", calculationVersion: 2 }, month).deduction).toBe("120.00");
     const shortfall = { ...entry(), salary: "3000.00", food: "400.00", other: "200.00", calculationVersion: 2 as const };
     expect(calculatePayroll(shortfall, month)).toMatchObject({ overtime: "38.00", deduction: "0.00" });

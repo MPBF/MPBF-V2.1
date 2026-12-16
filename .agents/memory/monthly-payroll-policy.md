@@ -203,3 +203,11 @@ and days across all saved and new payroll months.
 minutes to whole days before computing money, then round overtime pay, absence
 deduction, and net salary to the nearest whole SAR while keeping `.00` decimal
 text on the wire for schema compatibility.
+
+Across all saved and new payroll months (superseding the earlier Article 107 total-wage overtime formula and v1 basic-only absence rule):
+- Absence deduction applies to basic salary plus all allowances: `(basic + food + other) ÷ 30 × absence days`.
+- Overtime pay is calculated on basic salary ONLY: `(basic ÷ 30 ÷ dailyBasicHours) × overtimeMultiplier × overtimeHours`.
+
+**Why:** On 2026-12-16, the user explicitly instructed that basic salary and allowances must be affected by absence, overtime must be calculated on basic salary only, and this formula must apply to all saved and new payroll months.
+
+**How to apply:** Keep both `shared/payroll-summary.ts` and `server/payroll-engine.ts` aligned to this single formula for all calculation versions, and reflect it accurately in Excel templates, printed reports, and Factory Attendance Settings descriptions.

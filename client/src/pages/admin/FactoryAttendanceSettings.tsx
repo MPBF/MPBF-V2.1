@@ -647,7 +647,7 @@ export default function FactoryAttendanceSettings({
                 {[...new Set(["1.25", "1.5", "1.75", "2", settings.overtimeMultiplier])].map(factor =>
                   <option key={factor} value={factor}>{factor}×</option>)}
               </select>
-              <small className="cell-sub">{label("أجر الإضافي = أجر الساعة الإجمالي + (المعامل − 1) × أجر الأساسي للساعة. الحد النظامي 50% (1.5× فأعلى) لاعتماد المسير.", "Overtime = total hourly wage + (factor − 1) × basic hourly wage. Minimum 50% premium (1.5× or higher) is required to approve payroll.")}</small>
+              <small className="cell-sub">{label("أجر الإضافي = (الراتب الأساسي ÷ 30 ÷ ساعات العمل اليومية) × معامل الإضافي × ساعات الإضافي. الحد الأدنى 1.5× لاعتماد المسير.", "Overtime = (basic salary ÷ 30 ÷ daily basic hours) × overtime factor × overtime hours. Minimum 1.5× is required to approve payroll.")}</small>
             </label>
             <label className="field">
               {label("الحد الأقصى للإضافي اليومي (ساعات)", "Maximum daily overtime (hours)")}
