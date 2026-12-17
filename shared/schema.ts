@@ -385,6 +385,7 @@ export const categories = pgTable("categories", {
   code: varchar("code", { length: 20 }),
   parent_id: varchar("parent_id", { length: 20 }),
   overrun_percentage: integer("overrun_percentage").notNull().default(0),
+  punching_types: text("punching_types").array().notNull().default(sql`ARRAY[]::text[]`),
 }, (table) => [
   check("categories_overrun_percentage_allowed", sql`${table.overrun_percentage} IN (0, 5, 10, 20)`),
 ]);
@@ -673,6 +674,7 @@ export const insertShiftDefinitionSchema = createInsertSchema(shift_definitions)
 export const insertCustomerSchema = createInsertSchema(customers).omit({ created_at: true });
 export const insertCategorySchema = createInsertSchema(categories).omit({ id: true }).extend({
   overrun_percentage: z.union([z.literal(0), z.literal(5), z.literal(10), z.literal(20)]).optional(),
+  punching_types: z.array(z.enum(["بدون", "علاقي", "علاقي هوك", "بنانة", "بنانة 6سم"])).refine((v) => new Set(v).size === v.length).optional(),
 });
 export const insertItemSchema = createInsertSchema(items).omit({ id: true });
 export const insertMasterBatchColorSchema = createInsertSchema(master_batch_colors).omit(omitGenerated);

@@ -10,7 +10,20 @@ export function isManualCuttingCategory(name: string): boolean {
   return normalized.includes("سفرة بلاستيكية") || normalized.includes("table cover");
 }
 
-export function punchingOptions(name: string): string[] {
+export const PUNCHING_TYPE_OPTIONS = [
+  "بدون",
+  "علاقي",
+  "علاقي هوك",
+  "بنانة",
+  "بنانة 6سم",
+] as const;
+
+export type PunchingTypeOption = typeof PUNCHING_TYPE_OPTIONS[number];
+
+export function punchingOptions(name: string, configured?: readonly string[] | null): string[] {
+  if (Array.isArray(configured) && configured.length > 0) {
+    return Array.from(new Set(configured.map((item) => String(item).trim()).filter(Boolean)));
+  }
   const normalized = name.toLocaleLowerCase();
   if (normalized.includes("علاقي") || normalized.includes("hanger") || normalized.includes("t-shirt")) {
     return ["علاقي", "علاقي هوك"];
@@ -25,8 +38,11 @@ export function punchingOptions(name: string): string[] {
 }
 
 /** Defaults apply when the user explicitly selects a category, never on load. */
-export function defaultPunching(name: string): string {
-  const options = punchingOptions(name);
+export function defaultPunching(name: string, configured?: readonly string[] | null): string {
+  const options = punchingOptions(name, configured);
+  if (Array.isArray(configured) && configured.length > 0) {
+    return options[0] || "بدون";
+  }
   if (options.includes("علاقي")) return "علاقي";
   const normalized = name.toLocaleLowerCase();
   if (normalized.includes("بنانة") || normalized.includes("banana")) return "بنانة";

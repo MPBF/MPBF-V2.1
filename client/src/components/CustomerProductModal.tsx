@@ -147,7 +147,7 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
 
   const category = options.categories.find((c) => String(c.id) === String(form.category_id));
   const categoryName = [category?.name_ar, category?.name].filter(Boolean).join(" ");
-  const availablePunching = punchingOptions(categoryName);
+  const availablePunching = punchingOptions(categoryName, category?.punching_types);
   const excludedNoPunching = !availablePunching.includes("بدون") && (!form.punching || form.punching === "بدون");
   const computed = useMemo(() => deriveCustomerProductFields(form, categoryName, initialEditCut.current && !userCutChanged), [form, categoryName, userCutChanged]);
   const manualCut = isManualCuttingProduct(form, categoryName);
@@ -193,7 +193,12 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
   const changeCategory = (id: string) => {
     if (!legacyMapRef.current) setUserCutChanged(true);
     const selectedCategory = options.categories.find((category) => String(category.id) === id);
-    setForm((prev) => ({ ...prev, category_id: id, item_id: "", punching: defaultPunching(selectedCategory ? name(selectedCategory) : "") }));
+    setForm((prev) => ({
+      ...prev,
+      category_id: id,
+      item_id: "",
+      punching: defaultPunching(selectedCategory ? name(selectedCategory) : "", selectedCategory?.punching_types),
+    }));
   };
   const changeFacing = (value: string) => {
     setForm((prev) => ({ ...prev, right_facing: value, left_facing: value }));
