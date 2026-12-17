@@ -1444,6 +1444,7 @@ router.get("/items/category-options", itemsRead, async (req, res, next) => {
       id: categories.id,
       name: categories.name,
       name_ar: categories.name_ar,
+      punching_types: categories.punching_types,
     }).from(categories).orderBy(asc(categories.id)).limit(limit).offset(offset);
     res.json(rows);
   } catch (error) { next(error); }
