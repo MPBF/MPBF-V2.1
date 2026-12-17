@@ -8,7 +8,7 @@ import { MESSAGE_STATUSES } from "../../shared/notifications";
 import { WHATSAPP_PERMISSIONS } from "../../shared/internal-notifications";
 import { createInternalNotificationsRouter } from "./internal";
 import { graphCall, providerError, type GraphCall } from "./provider";
-import { enqueueMessages, messageProjection, previewMessage, readSettings, requireConfigured, saveTemplate, sendInput, settingsView, syncTemplates } from "./service";
+import { deleteTemplate, enqueueMessages, messageProjection, previewMessage, readSettings, requireConfigured, saveTemplate, sendInput, settingsView, syncTemplates } from "./service";
 import { environmentAppSecret, hasAppSecret } from "./app-secret";
 import { environmentVerifyToken, hasVerifyToken } from "./verify-token";
 import { readArchive, archiveOutbound } from "./archive";
@@ -163,6 +163,11 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
     });
     await audit(db, req.user!.id, "whatsapp.template_submitted", `template:${input.name}`);
     res.status(201).json({ id: data.id, status: data.status ?? "PENDING" });
+  }));
+  router.delete("/templates/:id", manage, endpoint(async (req, res) => {
+    const id = numericId.parse(req.params.id);
+    const localOnly = req.query.local_only === "true";
+    res.json(await deleteTemplate(db, graph, req.user!.id, id, localOnly));
   }));
   router.get("/sections", endpoint(async (_req, res) => {
     res.json({ rows: (await db.query("SELECT id,name,name_ar FROM sections ORDER BY name LIMIT 500")).rows });

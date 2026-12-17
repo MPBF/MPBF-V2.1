@@ -15,6 +15,7 @@ import {
   Send,
   Settings2,
   Smartphone,
+  Trash2,
   Users,
 } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent, type InputHTMLAttributes } from "react";
@@ -56,6 +57,20 @@ type SmsStatusInfo = {
 };
 
 const tx = (ar: string, en: string) => (i18n.language === "en" ? en : ar);
+const describeRejectionReason = (code: string | null | undefined) => {
+  const normalized = String(code ?? "").trim().toUpperCase();
+  if (!normalized || normalized === "NONE") return null;
+  const map: Record<string, [string, string]> = {
+    INVALID_FORMAT: ["تنسيق المتغيرات أو النص غير صالح (تحقق من الأقواس {{1}} وعدم بدايتها/نهايتها بمتغير)", "Invalid variable or text format (check {{1}} placeholders and surrounding text)"],
+    PROMOTIONAL: ["محتوى ترويجي ضمن فئة خدمات (UTILITY) — أعد إنشاءه كـ MARKETING", "Promotional content submitted under UTILITY — recreate under MARKETING"],
+    ABUSIVE_CONTENT: ["محتوى مخالف لسياسات واتساب أو غير لائق", "Content violates WhatsApp policies (abusive content)"],
+    INCORRECT_CATEGORY: ["فئة القالب غير مطابقة لمحتواه (جرّب تغيير الفئة بين UTILITY و MARKETING)", "Template category does not match its content (try switching UTILITY / MARKETING)"],
+    SCAM: ["تم تصنيفه كمحتوى احتيالي أو مضلل من قِبل Meta", "Flagged as scam or misleading content by Meta"],
+    TAG_CONTENT_MISMATCH: ["عدم تطابق المحتوى مع الوسم أو الفئة المختارة", "Content does not match the selected tag or category"],
+  };
+  const found = map[normalized];
+  return found ? tx(found[0], found[1]) : normalized;
+};
 const canDo = (user: Props["user"], permissions: string[]) =>
   permissions.some((p) => user.permissions?.includes("*") || user.permissions?.includes(p));
 const fmt = (value: string | null | undefined) =>
@@ -126,6 +141,8 @@ export default function NotificationsAdmin({ user, refreshToken = 0, initialSect
   const [templateSearch, setTemplateSearch] = useState("");
   const [templateStatusFilter, setTemplateStatusFilter] = useState("");
   const [templateBusy, setTemplateBusy] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
@@ -298,6 +315,26 @@ export default function NotificationsAdmin({ user, refreshToken = 0, initialSect
       setError((e as Error).message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const deleteTemplate = async (template: WhatsAppTemplate) => {
+    setDeletingId(template.id);
+    setError("");
+    setSaved("");
+    try {
+      const result = await api(`/notifications/templates/${template.id}`, { method: "DELETE" });
+      setTemplates((current) => current.filter((item) => item.id !== template.id));
+      setConfirmDeleteId(null);
+      setSaved(
+        result?.deleted_from_meta
+          ? tx(`تم حذف القالب «${template.name}» من Meta ومن النظام.`, `Template "${template.name}" deleted from Meta and the system.`)
+          : tx(`تم حذف القالب «${template.name}» من النظام.`, `Template "${template.name}" deleted from the system.`),
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -806,12 +843,53 @@ export default function NotificationsAdmin({ user, refreshToken = 0, initialSect
               </div>
 
               <div className="integration-layout">
-                {filteredTemplates.map((t) => (
+                {filteredTemplates.map((t) => {
+                  const statusLower = t.status.toLowerCase();
+                  const rejectionText = describeRejectionReason(t.rejected_reason);
+                  const isRejected = statusLower === "rejected" || !!rejectionText;
+                  return (
                   <article className="notify-template" key={t.id}>
                     <div className="notify-template-head">
                       <strong>{t.name}</strong>
-                      <span className={`notify-tag ${t.status.toLowerCase() === "approved" ? "good" : "unknown"}`}>{t.status}</span>
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <span className={`notify-tag ${statusLower === "approved" ? "good" : statusLower === "rejected" ? "bad" : "unknown"}`}>{t.status}</span>
+                        {manager && confirmDeleteId !== t.id && (
+                          <button
+                            type="button"
+                            className="btn btn-plain"
+                            aria-label={tx(`حذف القالب ${t.name}`, `Delete template ${t.name}`)}
+                            title={tx("حذف القالب", "Delete template")}
+                            disabled={deletingId === t.id}
+                            onClick={() => setConfirmDeleteId(t.id)}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        )}
+                      </div>
                     </div>
+                    {manager && confirmDeleteId === t.id && (
+                      <div className="notify-inline-error" role="alert" style={{ marginTop: 8, marginBottom: 8 }}>
+                        <span>{tx("سيُحذف هذا القالب من Meta ومن النظام. هل أنت متأكد؟", "This deletes the template from Meta and the system. Continue?")}</span>
+                        <div style={{ display: "inline-flex", gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={deletingId === t.id}
+                            onClick={() => void deleteTemplate(t)}
+                          >
+                            {deletingId === t.id ? tx("جارٍ الحذف…", "Deleting…") : tx("تأكيد الحذف", "Confirm delete")}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-muted"
+                            disabled={deletingId === t.id}
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
+                            {tx("إلغاء", "Cancel")}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     <div className="integration-meta">
                       <span>{t.language}</span>
                       <span>{t.category}</span>
@@ -820,6 +898,17 @@ export default function NotificationsAdmin({ user, refreshToken = 0, initialSect
                       </span>
                     </div>
                     <p>{t.body || t.unsupported_reason || tx("لا يوجد نص متاح.", "No body available.")}</p>
+                    {isRejected && (
+                      <div className="notify-inline-error" role="status" style={{ marginTop: 6, marginBottom: 6 }}>
+                        <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+                        <span>
+                          <strong>{tx("سبب الرفض:", "Rejection reason:")}</strong>{" "}
+                          {rejectionText
+                            ? <>{rejectionText}{t.rejected_reason && rejectionText !== t.rejected_reason && <> (<code dir="ltr">{t.rejected_reason}</code>)</>}</>
+                            : tx("غير متوفر حالياً — اضغط «مزامنة القوالب» لجلب السبب من Meta.", "Not synced yet — click Sync templates to fetch the reason from Meta.")}
+                        </span>
+                      </div>
+                    )}
                     {!t.supported && (
                       <span className="notify-tag bad">
                         <AlertTriangle size={13} />
@@ -838,7 +927,8 @@ export default function NotificationsAdmin({ user, refreshToken = 0, initialSect
                       onError={(message) => setError(message)}
                     />
                   </article>
-                ))}
+                  );
+                })}
                 {!filteredTemplates.length && (
                   <div className="notify-empty">
                     <strong>{tx("لا توجد قوالب مطابقة", "No matching templates")}</strong>

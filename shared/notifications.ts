@@ -53,6 +53,7 @@ export type NotificationSettings = {
 export type WhatsAppTemplate = {
   id: number; meta_id: string; name: string; language: string; status: string; category: string;
   body: string; parameter_count: number; supported: boolean; unsupported_reason: string | null;
+  rejected_reason?: string | null;
   synced_at: string;
   template_signature?: string;
   variable_mapping?: TemplateVariableMapping | null;
