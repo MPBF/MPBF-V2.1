@@ -39,7 +39,7 @@ export async function whatsappRuntimeStatus(db: Database): Promise<WhatsAppRunti
   const primary = enabled ? primaryUrl() : null;
   return { environment: production ? "production" : "development", schema_ready: ready, last_webhook_at: last ?? null,
     sync: { mode: production ? "primary" : "mirror", configured: !!secret && (production || !!primary),
-      primary_url: primary, last_success_at: sync?.last_success_at ?? null, error_code: sync?.error_code ?? null } };
+      primary_url: primary, last_success_at: sync?.last_success_at ?? null, error_code: enabled ? (sync?.error_code ?? null) : null } };
 }
 
 async function importEnvelopes(db: Database, entries: Envelope[]) {
