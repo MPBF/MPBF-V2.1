@@ -1,6 +1,6 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, Boxes, Copy, Database, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound } from "lucide-react";
+import { ArrowRight, BellRing, Boxes, Copy, Database, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound } from "lucide-react";
 import { NOTIFICATION_PERMISSIONS } from "../../shared/notifications";
 import { NotificationUnread, useNotificationUnread } from "./components/NotificationUnread";
 import { Link, Redirect, Route, Switch, useLocation, useRoute, useSearchParams } from "wouter";
@@ -61,6 +61,7 @@ const RolesAdmin = lazy(() => import("./pages/admin/RolesAdmin"));
 const SettingsAdmin = lazy(() => import("./pages/admin/SettingsAdmin"));
 const DataTransferAdmin = lazy(() => import("./pages/admin/DataTransferAdmin"));
 const NotificationsPage = lazy(() => import("./pages/NotificationsPage"));
+const NotificationsAdmin = lazy(() => import("./pages/admin/NotificationsAdmin"));
 const ApiIntegrationsAdmin = lazy(() => import("./pages/admin/ApiIntegrationsAdmin"));
 const OrderWorkflowPage = lazy(() => import("./pages/OrderWorkflowPage"));
 
@@ -198,7 +199,7 @@ const nav = [
   ["/warehouse", "المستودع", Boxes, ["view_production_hall", "view_finished_inventory", "receive_production", "manage_finished_warehouse", "view_raw_inventory", "manage_raw_materials"]],
   ["/hr", "الموارد البشرية", UsersRound, ["manage_hr", "manage_attendance", "view_payroll", "manage_payroll", "admin"]],
   ["/notifications", "مركز الإشعارات", FileText, NOTIFICATION_PERMISSIONS],
-  ["/admin", "الإدارة", Shield, ["manage_users", "manage_roles", "manage_sections", "manage_settings", "approve_official_holidays", "manage_machines", "manage_maintenance", "manage_categories", "manage_items", "manage_master_batch", "manage_definitions", "view_orders", "manage_customers", "manage_orders", "view_payroll", "manage_payroll", "admin"]],
+  ["/admin", "الإدارة", Shield, ["manage_users", "manage_roles", "manage_sections", "manage_settings", "approve_official_holidays", "manage_machines", "manage_maintenance", "manage_categories", "manage_items", "manage_master_batch", "manage_definitions", "view_orders", "manage_customers", "manage_orders", "view_payroll", "manage_payroll", "manage_whatsapp", "manage_alerts", "admin"]],
 ] as const;
 
 function mainNavActive(href: string, location: string) {
@@ -815,9 +816,15 @@ function EntityFormModal({ cfg, row, onClose, onSaved }: { cfg: Config; row: Row
 }
 
 function Admin({ user }: { user: Row }) {
-  const tabs = [["users", "المستخدمون", Users, ["manage_users", "admin"]], ["salaries", "الرواتب", Users, ["view_payroll", "manage_payroll", "admin"]], ["roles", "الأدوار والصلاحيات", KeyRound, ["manage_roles", "admin"]], ["sections", "الأقسام", Boxes, ["manage_sections", "admin"]], ["machines", "الماكينات", Cog, ["manage_machines", "admin"]], ["components", "مكونات الصيانة", Wrench, ["manage_maintenance", "admin"]], ["categories", "التصنيفات", Boxes, configs.categories.read], ["items", "الأصناف", Package, configs.items.read], ["colors", "ألوان الماستر باتش", Cog, configs.colors.read], ["settings", "إعدادات المصنع", Settings2, ["manage_settings", "approve_official_holidays", "admin"]], ["api-integrations", "مفاتيح الربط API", KeyRound, ["admin"]], ["data-transfer", "إدارة بيانات القاعدة", Boxes, ["admin"]]] as const;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabs = [["users", "المستخدمون", Users, ["manage_users", "admin"]], ["salaries", "الرواتب", Users, ["view_payroll", "manage_payroll", "admin"]], ["roles", "الأدوار والصلاحيات", KeyRound, ["manage_roles", "admin"]], ["sections", "الأقسام", Boxes, ["manage_sections", "admin"]], ["machines", "الماكينات", Cog, ["manage_machines", "admin"]], ["components", "مكونات الصيانة", Wrench, ["manage_maintenance", "admin"]], ["categories", "التصنيفات", Boxes, configs.categories.read], ["items", "الأصناف", Package, configs.items.read], ["colors", "ألوان الماستر باتش", Cog, configs.colors.read], ["settings", "إعدادات المصنع", Settings2, ["manage_settings", "approve_official_holidays", "admin"]], ["notifications-admin", "إدارة الإشعارات والاتصالات", BellRing, ["manage_whatsapp", "manage_alerts", "admin"]], ["api-integrations", "مفاتيح الربط API", KeyRound, ["admin"]], ["data-transfer", "إدارة بيانات القاعدة", Boxes, ["admin"]]] as const;
   const visibleTabs = tabs.filter(([key, , , permissions]) => key === "data-transfer" ? user.permissions?.includes("admin") : can(user, permissions));
-  const [requestedTab, setTab] = useState(visibleTabs[0]?.[0] || "users");
+  const queryTab = searchParams.get("tab");
+  const querySection = searchParams.get("section");
+  const [requestedTab, setTab] = useState(() => (queryTab && visibleTabs.some(([key]) => key === queryTab) ? queryTab : visibleTabs[0]?.[0] || "users"));
+  useEffect(() => {
+    if (queryTab && visibleTabs.some(([key]) => key === queryTab)) setTab(queryTab);
+  }, [queryTab, visibleTabs]);
   const tab = visibleTabs.some(([key])=>key===requestedTab) ? requestedTab : visibleTabs[0]?.[0] || "users";
   const [refreshToken, setRefreshToken] = useState(0);
   const [salaryDirty, setSalaryDirty] = useState(false);
@@ -829,6 +836,12 @@ function Admin({ user }: { user: Row }) {
     if (tab === "data-transfer" && dataTransferDirty && !window.confirm(i18n.language === "en" ? "Leave data administration and discard its unfinished work?" : "مغادرة إدارة البيانات والتخلي عن العمل غير المكتمل؟")) return;
     if (salaryDirty && !window.confirm(i18n.language === "en" ? "Discard unsaved salary changes?" : "تجاهل تغييرات الرواتب غير المحفوظة؟")) return;
     setTab(next);
+    if (searchParams.get("tab") || searchParams.get("section")) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete("tab");
+      nextParams.delete("section");
+      setSearchParams(nextParams, { replace: true });
+    }
   };
   const refreshAdmin = () => {
     if (tab === "data-transfer" && dataTransferBusy) return;
@@ -837,9 +850,9 @@ function Admin({ user }: { user: Row }) {
   };
   if (!visibleTabs.length) return <div role="alert">{translate("لا تملك صلاحية تنفيذ هذا الإجراء")}</div>;
   // Each tab starts with page 0 and an empty search; EntityPage clears categoryId outside items.
-  return <><PageHero kicker="مركز الإدارة · صلاحياتك مفعلة" title={translate("الإدارة")} description="إدارة الهوية والأصول والتعريفات من مساحة واحدة منظمة." onRefresh={refreshAdmin} actions={<span className="tag"><Shield size={16} /> ADMIN / CORE</span>} /><div className="admin-tabs" role="tablist">{visibleTabs.map(([key, label, Icon]) => <button id={`admin-tab-${key}`} aria-controls={`admin-panel-${key}`} role="tab" aria-selected={tab === key} key={key} className={tab === key ? "active" : ""} onClick={() => selectTab(key)}><Icon size={17} />{key === "salaries" ? i18n.language === "en" ? "Employee salaries" : "الرواتب" : translate(label)}</button>)}</div><div id={`admin-panel-${tab}`} role="tabpanel" aria-labelledby={`admin-tab-${tab}`} style={{ marginTop: 24 }}>
+  return <><PageHero kicker="مركز الإدارة · صلاحياتك مفعلة" title={translate("الإدارة")} description="إدارة الهوية والأصول والتعريفات من مساحة واحدة منظمة." onRefresh={refreshAdmin} actions={<span className="tag"><Shield size={16} /> ADMIN / CORE</span>} /><div className="admin-tabs" role="tablist">{visibleTabs.map(([key, label, Icon]) => <button id={`admin-tab-${key}`} aria-controls={`admin-panel-${key}`} role="tab" aria-selected={tab === key} key={key} className={tab === key ? "active" : ""} onClick={() => selectTab(key)}><Icon size={17} />{key === "salaries" ? i18n.language === "en" ? "Employee salaries" : "الرواتب" : key === "notifications-admin" ? (i18n.language === "en" ? "Notifications & Comms" : "إدارة الإشعارات والاتصالات") : translate(label)}</button>)}</div><div id={`admin-panel-${tab}`} role="tabpanel" aria-labelledby={`admin-tab-${tab}`} style={{ marginTop: 24 }}>
     <DeferredContent key={tab}>
-      {tab === "users" ? <UsersAdmin user={user} refreshToken={refreshToken} /> : tab === "salaries" ? <UserSalaries canManage={can(user, ["manage_payroll", "admin"])} refreshToken={refreshToken} onDirtyChange={setSalaryDirty} /> : tab === "roles" ? <RolesAdmin user={user} refreshToken={refreshToken} writable={can(user, configs.roles.write)} deletable={can(user, configs.roles.del || ["admin"])} /> : tab === "settings" ? <SettingsAdmin user={user} refreshToken={refreshToken} /> : tab === "api-integrations" ? <ApiIntegrationsAdmin user={user} refreshToken={refreshToken} /> : tab === "data-transfer" ? <DataTransferAdmin refreshToken={refreshToken} onDirtyChange={setDataTransferDirty} onBusyChange={setDataTransferBusy} /> : <EntityPage key={tab} kind={tab} user={user} refreshToken={refreshToken} showHero={false} />}
+      {tab === "users" ? <UsersAdmin user={user} refreshToken={refreshToken} /> : tab === "salaries" ? <UserSalaries canManage={can(user, ["manage_payroll", "admin"])} refreshToken={refreshToken} onDirtyChange={setSalaryDirty} /> : tab === "roles" ? <RolesAdmin user={user} refreshToken={refreshToken} writable={can(user, configs.roles.write)} deletable={can(user, configs.roles.del || ["admin"])} /> : tab === "settings" ? <SettingsAdmin user={user} refreshToken={refreshToken} /> : tab === "notifications-admin" ? <NotificationsAdmin user={user} refreshToken={refreshToken} initialSection={querySection} /> : tab === "api-integrations" ? <ApiIntegrationsAdmin user={user} refreshToken={refreshToken} /> : tab === "data-transfer" ? <DataTransferAdmin refreshToken={refreshToken} onDirtyChange={setDataTransferDirty} onBusyChange={setDataTransferBusy} /> : <EntityPage key={tab} kind={tab} user={user} refreshToken={refreshToken} showHero={false} />}
     </DeferredContent>
   </div></>;
 }
