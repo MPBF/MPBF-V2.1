@@ -222,6 +222,7 @@ const english: Record<string, string> = {
   "اللغة الافتراضية": "Default language",
   "اللون (عينة)": "Color (sample)",
   "المادة / اللون": "Material / Color",
+  "نوع التخريم": "Punching Type",
   "المادة الخام": "Raw material",
   "المتابعة الإدارية": "Management follow-up",
   "المخالفات": "Violations",
