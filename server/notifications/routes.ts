@@ -16,6 +16,7 @@ import { readPrimaryMedia, requireArchiveSchema, synchronizeWhatsAppArchive, wha
 import { mediaPolicy, readStoredMedia, sendMedia, type PrivateMediaStore } from "./media";
 import { saveVariableMapping, templateMappings, variableOptions } from "./template-variables";
 import { invalidateBindings, listTemplates, reconcileBindings, saveBinding } from "./template-bindings";
+import { listSmsMessages, readSmsStatus, sendTaqnyatSms } from "./sms";
 
 const page = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -44,6 +45,15 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
       approved_templates: templates.rows[0].count, channels: { whatsapp: settings.enabled, sms: false, internal: true } });
   }));
   router.get("/settings", endpoint(async (_req, res) => res.json(settingsView(await readSettings(db)))));
+  router.get("/sms/status", endpoint(async (_req, res) => res.json(await readSmsStatus(db))));
+  router.get("/sms/messages", endpoint(async (req, res) => {
+    const { limit, offset, search } = page.parse(req.query);
+    const direction = z.enum(["all", "outbound", "inbound"]).parse(req.query.direction ?? "all");
+    res.json(await listSmsMessages(db, limit, offset, search, direction));
+  }));
+  router.post("/sms/send", send, endpoint(async (req, res) => {
+    res.status(201).json(await sendTaqnyatSms(db, req.user!.id, req.body));
+  }));
   router.get("/whatsapp/status", endpoint(async (_req,res) => res.json(await whatsappRuntimeStatus(db))));
   router.get("/whatsapp/media-policy",endpoint(async (_req,res) => res.json(await mediaPolicy(db))));
   router.get("/whatsapp/history/:id/attachment",endpoint(async (req,res) => {
