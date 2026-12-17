@@ -55,11 +55,14 @@ const idSchema = z.coerce.number().int().positive().max(2147483647);
 
 export function createToolsRouter(db: Database = pool as unknown as Database) {
   const router = Router();
-  router.use(requirePermission("admin"));
-  router.use((_req, res, next) => {
-    res.set("Cache-Control", "no-store");
-    next();
-  });
+  const guard = [
+    requirePermission("admin"),
+    (_req: any, res: any, next: any) => {
+      res.set("Cache-Control", "no-store");
+      next();
+    },
+  ];
+  router.use(["/bag-weight-records", "/experimental-blends"], ...guard);
 
   // ==================== Bag Weight Records ====================
   router.get("/bag-weight-records", endpoint(async (req, res) => {
