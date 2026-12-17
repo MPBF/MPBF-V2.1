@@ -116,9 +116,9 @@ export async function deleteTemplate(db: Database, graph: GraphCall, actorId: nu
   }
 
   const pendingMsgs = await db.query(
-    `SELECT 1 FROM notification_messages WHERE template_id=$1 AND status IN ('queued','sending') LIMIT 1`,
-    [templateId],
-  ).catch(() => ({ rows: [] }));
+    `SELECT 1 FROM notification_messages WHERE template_name=$1 AND language=$2 AND status IN ('queued','sending') LIMIT 1`,
+    [template.name, template.language],
+  );
   if (pendingMsgs.rows.length) {
     throw httpError(409, "توجد رسائل قيد الإرسال تستخدم هذا القالب؛ ألغِها أولاً قبل الحذف", "There are queued or sending messages using this template; cancel them first");
   }
@@ -140,8 +140,10 @@ export async function deleteTemplate(db: Database, graph: GraphCall, actorId: nu
   }
 
   await transaction(db, async tx => {
-    await tx.query("DELETE FROM notification_template_bindings WHERE template_id=$1", [templateId]).catch(() => {});
-    await tx.query("UPDATE notification_messages SET template_id=NULL WHERE template_id=$1", [templateId]).catch(() => {});
+    const { rows: reg } = await tx.query("SELECT to_regclass('notification_template_bindings') IS NOT NULL AS exists");
+    if (reg[0]?.exists) {
+      await tx.query("DELETE FROM notification_template_bindings WHERE template_id=$1", [templateId]);
+    }
     await tx.query("DELETE FROM notification_templates WHERE id=$1", [templateId]);
     await audit(tx, actorId, "whatsapp.template_deleted", `template:${template.name}:${template.language}`);
   });
