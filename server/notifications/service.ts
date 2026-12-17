@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { audit, httpError, transaction, type Database, type Queryable } from "../integrations/common";
 import { normalizeWhatsAppPhone } from "../integrations/security";
-import { describeTemplate, type GraphCall } from "./provider";
+import { describeTemplate, providerError, type GraphCall } from "./provider";
 import { environmentAppSecret, hasAppSecret } from "./app-secret";
 import { environmentVerifyToken, hasVerifyToken } from "./verify-token";
 import { NOTIFICATION_PARAMETER_SOURCES } from "../../shared/notifications";
@@ -65,14 +65,17 @@ export function requireConfigured(s: any) {
 export async function saveTemplate(db: Queryable, template: any) {
   const shape = describeTemplate(template);
   if (!template.id || !template.name || !template.language) throw new Error("Invalid Meta template response");
+  const rawReason = typeof template.rejected_reason === "string" ? template.rejected_reason.trim() : "";
+  const rejectedReason = rawReason && rawReason.toUpperCase() !== "NONE" ? rawReason : null;
   const { rows } = await db.query(`INSERT INTO notification_templates(meta_id,name,language,status,category,body,parameter_count,
-    supported,unsupported_reason,components) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)
+    supported,unsupported_reason,rejected_reason,components) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
     ON CONFLICT(name,language) DO UPDATE SET meta_id=EXCLUDED.meta_id,status=EXCLUDED.status,
     category=EXCLUDED.category,body=EXCLUDED.body,parameter_count=EXCLUDED.parameter_count,
-    supported=EXCLUDED.supported,unsupported_reason=EXCLUDED.unsupported_reason,components=EXCLUDED.components,synced_at=clock_timestamp()
+    supported=EXCLUDED.supported,unsupported_reason=EXCLUDED.unsupported_reason,
+    rejected_reason=EXCLUDED.rejected_reason,components=EXCLUDED.components,synced_at=clock_timestamp()
     RETURNING id`,
   [String(template.id), template.name, template.language, template.status ?? "PENDING", template.category ?? "UTILITY",
-    shape.body, shape.parameter_count, shape.supported, shape.unsupported_reason, JSON.stringify(template.components ?? [])]);
+    shape.body, shape.parameter_count, shape.supported, shape.unsupported_reason, rejectedReason, JSON.stringify(template.components ?? [])]);
   return rows[0].id as number;
 }
 export async function syncTemplates(db: Database, graph: GraphCall) {
@@ -80,7 +83,7 @@ export async function syncTemplates(db: Database, graph: GraphCall) {
   let cursor = "", pages = 0;
   const templates: any[] = [];
   do {
-    const data = await graph(`/${s.graph_version}/${s.waba_id}/message_templates?limit=100&fields=id,name,status,language,category,components,parameter_format${cursor ? `&after=${encodeURIComponent(cursor)}` : ""}`);
+    const data = await graph(`/${s.graph_version}/${s.waba_id}/message_templates?limit=100&fields=id,name,status,language,category,components,parameter_format,rejected_reason${cursor ? `&after=${encodeURIComponent(cursor)}` : ""}`);
     if (!Array.isArray(data.data)) throw new Error("Invalid template list");
     templates.push(...data.data);
     cursor = data.paging?.next ? String(data.paging?.cursors?.after ?? "") : "";
@@ -97,6 +100,52 @@ export async function syncTemplates(db: Database, graph: GraphCall) {
     await reconcileBindings(tx);
   });
   return templates.length;
+}
+export async function deleteTemplate(db: Database, graph: GraphCall, actorId: number, templateId: number, localOnly = false) {
+  const { rows } = await db.query("SELECT id,meta_id,name,language,status FROM notification_templates WHERE id=$1", [templateId]);
+  const template = rows[0];
+  if (!template) throw httpError(404, "القالب غير موجود", "Template not found");
+
+  const attendanceRefs = await db.query(
+    `SELECT 1 FROM notification_attendance_settings
+     WHERE check_in_template=$1 OR check_out_template=$1 OR start_template=$1 OR end_template=$1 LIMIT 1`,
+    [templateId],
+  ).catch(() => ({ rows: [] }));
+  if (attendanceRefs.rows.length) {
+    throw httpError(409, "هذا القالب مستخدم حالياً في إعدادات إشعارات الحضور؛ غيّره أولاً قبل الحذف", "This template is used by attendance notification settings; change it before deleting");
+  }
+
+  const pendingMsgs = await db.query(
+    `SELECT 1 FROM notification_messages WHERE template_id=$1 AND status IN ('queued','sending') LIMIT 1`,
+    [templateId],
+  ).catch(() => ({ rows: [] }));
+  if (pendingMsgs.rows.length) {
+    throw httpError(409, "توجد رسائل قيد الإرسال تستخدم هذا القالب؛ ألغِها أولاً قبل الحذف", "There are queued or sending messages using this template; cancel them first");
+  }
+
+  let deletedFromMeta = false;
+  const s = await readSettings(db);
+  const remoteStatus = String(template.status || "").toUpperCase();
+  const shouldDeleteRemote = !localOnly && !!s.waba_id && remoteStatus !== "REMOVED" && remoteStatus !== "STALE";
+  if (shouldDeleteRemote) {
+    const query = new URLSearchParams({ name: template.name });
+    if (template.meta_id) query.set("hsm_id", String(template.meta_id));
+    try {
+      await graph(`/${s.graph_version}/${s.waba_id}/message_templates?${query.toString()}`, { method: "DELETE" });
+      deletedFromMeta = true;
+    } catch (error: any) {
+      // Code 100 means Meta reports the template does not exist anymore; allow local cleanup.
+      if (!(error?.code === "100")) throw error.status ? error : providerError(error);
+    }
+  }
+
+  await transaction(db, async tx => {
+    await tx.query("DELETE FROM notification_template_bindings WHERE template_id=$1", [templateId]).catch(() => {});
+    await tx.query("UPDATE notification_messages SET template_id=NULL WHERE template_id=$1", [templateId]).catch(() => {});
+    await tx.query("DELETE FROM notification_templates WHERE id=$1", [templateId]);
+    await audit(tx, actorId, "whatsapp.template_deleted", `template:${template.name}:${template.language}`);
+  });
+  return { deleted: true, id: templateId, deleted_from_meta: deletedFromMeta };
 }
 export async function previewMessage(db: Queryable, input: z.infer<typeof sendInput>, lock = false,
   actor?: { id: number; permissions: string[] }) {
