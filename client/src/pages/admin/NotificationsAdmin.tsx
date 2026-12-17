@@ -6,7 +6,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
+  Copy,
   FileCheck2,
+  Link2,
   MessageSquareText,
   Printer,
   RefreshCw,
@@ -40,6 +42,18 @@ type Props = {
 
 type Section = { id: string; name: string; name_ar: string | null };
 type AdminSubTab = "connection" | "templates" | "consent" | "queue";
+type SmsStatusInfo = {
+  environment: "production" | "development";
+  provider: "taqnyat";
+  has_api_key: boolean;
+  sender_name: string;
+  has_webhook_token: boolean;
+  schema_ready: boolean;
+  webhooks: {
+    whatsapp: { path: string; production_url: string; development_url: string | null };
+    sms: { path: string; production_url: string; development_url: string | null };
+  };
+};
 
 const tx = (ar: string, en: string) => (i18n.language === "en" ? en : ar);
 const canDo = (user: Props["user"], permissions: string[]) =>
@@ -84,6 +98,8 @@ export default function NotificationsAdmin({ user, refreshToken = 0, initialSect
   const [subTab, setSubTab] = useState<AdminSubTab>(() => normalizeSubTab(initialSection));
   const [overview, setOverview] = useState<NotificationOverview | null>(null);
   const [settings, setSettings] = useState<NotificationSettings | null>(null);
+  const [smsStatus, setSmsStatus] = useState<SmsStatusInfo | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState("");
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
   const [messages, setMessages] = useState<NotificationMessage[]>([]);
   const [sections, setSections] = useState<Section[]>([]);
@@ -125,10 +141,11 @@ export default function NotificationsAdmin({ user, refreshToken = 0, initialSect
 
   const loadCore = useCallback(async () => {
     setError("");
-    const [overviewRes, settingsRes, templatesRes] = await Promise.allSettled([
+    const [overviewRes, settingsRes, templatesRes, smsRes] = await Promise.allSettled([
       api("/notifications/overview"),
       api("/notifications/settings"),
       api("/notifications/templates"),
+      api("/notifications/sms/status"),
     ]);
     if (overviewRes.status === "fulfilled") setOverview(overviewRes.value as NotificationOverview);
     else setError((overviewRes.reason as Error).message || tx("تعذر تحميل ملخص الإشعارات", "Could not load overview"));
@@ -136,7 +153,18 @@ export default function NotificationsAdmin({ user, refreshToken = 0, initialSect
     else setError((settingsRes.reason as Error).message || tx("تعذر تحميل إعدادات واتساب", "Could not load settings"));
     if (templatesRes.status === "fulfilled") setTemplates((templatesRes.value.rows || []) as WhatsAppTemplate[]);
     else setError((templatesRes.reason as Error).message || tx("تعذر تحميل القوالب", "Could not load templates"));
+    if (smsRes.status === "fulfilled") setSmsStatus(smsRes.value as SmsStatusInfo);
   }, []);
+
+  const copyWebhookUrl = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedUrl(url);
+      window.setTimeout(() => setCopiedUrl((prev) => (prev === url ? "" : prev)), 2000);
+    } catch {
+      setError(tx("تعذر النسخ التلقائي؛ انسخ الرابط يدوياً.", "Could not copy automatically; copy the URL manually."));
+    }
+  };
 
   useEffect(() => {
     void loadCore();
@@ -396,13 +424,22 @@ export default function NotificationsAdmin({ user, refreshToken = 0, initialSect
             )}
           </small>
         </article>
-        <article className="notify-channel-card is-disabled">
+        <article className={`notify-channel-card ${smsStatus?.has_api_key ? "is-active" : "is-disabled"}`}>
           <div className="notify-channel-card-head">
             <Smartphone size={18} aria-hidden="true" />
-            <strong>{tx("الرسائل النصية (SMS)", "SMS notifications")}</strong>
-            <span className="notify-tag">{tx("غير مفعّلة", "Not enabled")}</span>
+            <strong>{tx("الرسائل النصية (SMS — Taqnyat)", "SMS (Taqnyat)")}</strong>
+            <span className={`notify-tag ${smsStatus?.has_api_key ? "good" : ""}`}>
+              {smsStatus?.has_api_key ? tx("مهيأة", "Configured") : tx("غير مهيأة", "Not configured")}
+            </span>
           </div>
-          <small>{tx("قناة مهيأة للربط المستقبلي؛ لا يوجد إرسال نصي نشط حالياً.", "Reserved for future gateway connection; no active outbound SMS.")}</small>
+          <small>
+            {smsStatus?.has_api_key
+              ? tx(
+                  `اسم المرسل: ${smsStatus.sender_name} · الإرسال من مركز الإشعارات والاستقبال عبر Webhook.`,
+                  `Sender: ${smsStatus.sender_name} · Send from Notification Center, receive via Webhook.`,
+                )
+              : tx("أضف TAQNYAT_API_KEY في أسرار المشروع لتفعيل الإرسال النصي.", "Add TAQNYAT_API_KEY in project Secrets to enable SMS sending.")}
+          </small>
         </article>
       </section>
 
@@ -460,6 +497,71 @@ export default function NotificationsAdmin({ user, refreshToken = 0, initialSect
                 <div className="notify-note warning" style={{ marginBottom: 14 }}>
                   {tx("إعدادات للعرض فقط. التعديل يتطلب صلاحية إدارة واتساب أو الإدارة.", "Read-only view. Editing requires WhatsApp management or admin permission.")}
                 </div>
+              )}
+              {smsStatus && (
+                <section className="notify-runtime" style={{ marginBottom: 18 }} aria-label={tx("روابط Webhook للتطوير والإنتاج", "Development & Production Webhook URLs")}>
+                  <div className="notify-runtime-head">
+                    <div>
+                      <span className="notify-runtime-kicker">{tx("روابط الاستقبال (WEBHOOKS)", "WEBHOOK ENDPOINTS")}</span>
+                      <h4>
+                        <Link2 size={15} style={{ verticalAlign: "middle", marginInlineEnd: 6 }} />
+                        {tx("روابط التطوير والإنتاج للواتساب والرسائل النصية", "Development & Production URLs for WhatsApp & SMS")}
+                      </h4>
+                    </div>
+                  </div>
+                  <div className="notify-grid" style={{ gap: 12 }}>
+                    <div className="notify-webhook-address">
+                      <span>{tx("واتساب — رابط الإنتاج (Meta)", "WhatsApp — Production URL (Meta)")}</span>
+                      <div className="notify-toolbar">
+                        <code dir="ltr" style={{ flex: 1 }}>{smsStatus.webhooks.whatsapp.production_url}</code>
+                        <button type="button" className="btn btn-muted" title={tx("نسخ", "Copy")} onClick={() => void copyWebhookUrl(smsStatus.webhooks.whatsapp.production_url)}>
+                          {copiedUrl === smsStatus.webhooks.whatsapp.production_url ? <Check size={14} /> : <Copy size={14} />}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="notify-webhook-address">
+                      <span>{tx("واتساب — رابط التطوير (خاص ومؤقت)", "WhatsApp — Development URL (private)")}</span>
+                      <div className="notify-toolbar">
+                        <code dir="ltr" style={{ flex: 1 }}>
+                          {smsStatus.webhooks.whatsapp.development_url || smsStatus.webhooks.whatsapp.path}
+                        </code>
+                        {smsStatus.webhooks.whatsapp.development_url && (
+                          <button type="button" className="btn btn-muted" title={tx("نسخ", "Copy")} onClick={() => void copyWebhookUrl(smsStatus.webhooks.whatsapp.development_url!)}>
+                            {copiedUrl === smsStatus.webhooks.whatsapp.development_url ? <Check size={14} /> : <Copy size={14} />}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="notify-webhook-address">
+                      <span>{tx("الرسائل النصية SMS — رابط الإنتاج (Taqnyat)", "SMS — Production URL (Taqnyat)")}</span>
+                      <div className="notify-toolbar">
+                        <code dir="ltr" style={{ flex: 1 }}>{smsStatus.webhooks.sms.production_url}</code>
+                        <button type="button" className="btn btn-muted" title={tx("نسخ", "Copy")} onClick={() => void copyWebhookUrl(smsStatus.webhooks.sms.production_url)}>
+                          {copiedUrl === smsStatus.webhooks.sms.production_url ? <Check size={14} /> : <Copy size={14} />}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="notify-webhook-address">
+                      <span>{tx("الرسائل النصية SMS — رابط التطوير (خاص ومؤقت)", "SMS — Development URL (private)")}</span>
+                      <div className="notify-toolbar">
+                        <code dir="ltr" style={{ flex: 1 }}>
+                          {smsStatus.webhooks.sms.development_url || smsStatus.webhooks.sms.path}
+                        </code>
+                        {smsStatus.webhooks.sms.development_url && (
+                          <button type="button" className="btn btn-muted" title={tx("نسخ", "Copy")} onClick={() => void copyWebhookUrl(smsStatus.webhooks.sms.development_url!)}>
+                            {copiedUrl === smsStatus.webhooks.sms.development_url ? <Check size={14} /> : <Copy size={14} />}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <p className="notify-runtime-footnote">
+                    {tx(
+                      "رابط الإنتاج عام ومتاح للاستقبال المباشر. رابط التطوير خاص افتراضياً؛ لاختباره من مزود خارجي استخدم Development External Access Token من إعدادات النشر.",
+                      "Production URLs are public and ready for direct provider callbacks. Development URLs are private by default; use a Development External Access Token from Publishing settings to test external callbacks.",
+                    )}
+                  </p>
+                </section>
               )}
               <WhatsAppRuntimePanel />
               <form className="notify-grid" onSubmit={saveSettings}>

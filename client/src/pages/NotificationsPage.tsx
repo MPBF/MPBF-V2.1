@@ -34,6 +34,7 @@ import i18n from "../i18n";
 import { api } from "../lib/app-api";
 
 import InternalNotifications from "./notifications/InternalNotifications";
+import SmsNotificationsPanel from "./notifications/SmsNotificationsPanel";
 import VariableValueFields from "./notifications/VariableValueFields";
 import WhatsAppArchive from "./notifications/WhatsAppArchive";
 
@@ -489,45 +490,20 @@ export default function NotificationsPage({ user }: Props) {
         )}
 
         {tab === "sms" && (
-          <>
-            <div className="notify-panel-head">
-              <div>
-                <h3>{tx("الإشعارات النصية (SMS)", "SMS notifications")}</h3>
-                <small className="cell-sub">{tx("إرسال التنبيهات القصيرة عبر بوابة الرسائل النصية.", "Short text alerts via SMS gateway.")}</small>
-              </div>
-              <span className="notify-tag unknown">{tx("غير مفعّلة حالياً", "Currently inactive")}</span>
-            </div>
+          whatsapp ? (
+            <SmsNotificationsPanel
+              sender={sender}
+              adminAccess={adminAccess}
+              whatsappEnabled={Boolean(settings?.enabled)}
+              onOpenTemplates={() => setTab("whatsapp-templates")}
+            />
+          ) : (
             <div className="notify-panel-body">
-              <div className="notify-channel-placeholder">
-                <div className="notify-channel-placeholder-icon" aria-hidden="true">
-                  <Smartphone size={28} />
-                </div>
-                <div className="notify-channel-placeholder-copy">
-                  <h4>{tx("قناة الرسائل النصية غير مفعّلة بعد", "SMS channel is not enabled yet")}</h4>
-                  <p>
-                    {tx(
-                      "هذه المساحة مخصصة لإرسال ومتابعة الرسائل النصية القصيرة. لتفعيلها، يلزم ربط مزود الخدمة واعتماد الإرسال الخارجي من إدارة الإشعارات والاتصالات.",
-                      "This tab is ready for outbound SMS alerts and tracking. To activate it, configure an SMS gateway and approve outbound sending in Administration.",
-                    )}
-                  </p>
-                  <div className="notify-toolbar" style={{ marginTop: 12 }}>
-                    {adminAccess && (
-                      <Link href="/admin?tab=notifications-admin&section=connection" className="btn btn-muted">
-                        <Settings2 size={15} />
-                        {tx("فتح إدارة الإشعارات والاتصالات", "Open Notifications & Comms Admin")}
-                      </Link>
-                    )}
-                    {whatsapp && (
-                      <button type="button" className="btn btn-primary" onClick={() => setTab("whatsapp-templates")}>
-                        <FileCheck2 size={15} />
-                        {tx("استخدام قوالب الواتساب", "Use WhatsApp templates")}
-                      </button>
-                    )}
-                  </div>
-                </div>
+              <div className="notify-note warning">
+                {tx("لا تملك صلاحية الوصول إلى قناة الرسائل النصية.", "You do not have permission to access the SMS channel.")}
               </div>
             </div>
-          </>
+          )
         )}
 
         {tab === "whatsapp-templates" && whatsapp && (
