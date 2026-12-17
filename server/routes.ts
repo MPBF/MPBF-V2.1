@@ -70,6 +70,7 @@ import factoryProduction from "./production/routes";
 import dataTransfer from "./data-transfer/routes";
 import databaseBackups from "./database-backups/routes";
 import { createIntegrationRouter, createScopedApiRouter } from "./integrations/routes";
+import { createToolsRouter } from "./tools/routes";
 import { createNotificationsRouter } from "./notifications/routes";
 import legacyRouter from "./legacy-routes";
 
@@ -654,6 +655,7 @@ router.use("/database-backups", databaseBackups);
 router.use("/notifications", createNotificationsRouter());
 router.use("/integrations", createIntegrationRouter());
 router.use("/integration/v1", createScopedApiRouter());
+router.use("/", createToolsRouter());
 router.use("/legacy", legacyRouter);
 type PublicBrandingPayload = {
   companyNameAr: string;

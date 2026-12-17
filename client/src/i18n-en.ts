@@ -22,6 +22,7 @@ const english: Record<string, string> = {
   "آخر تغييرات الورديات": "Recent shift changes",
   "أحداث الحضور": "Attendance events",
   "التنقل الرئيسي": "Main navigation",
+  "الأدوات": "Tools",
   "جميع الصفحات": "All pages",
   "المزيد": "More",
   "الصفحة الحالية": "Current page",
