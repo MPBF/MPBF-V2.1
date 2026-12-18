@@ -223,6 +223,7 @@ const english: Record<string, string> = {
   "اللون (عينة)": "Color (sample)",
   "المادة / اللون": "Material / Color",
   "نوع التخريم": "Punching Type",
+  "المراقبة": "Monitoring",
   "المادة الخام": "Raw material",
   "المتابعة الإدارية": "Management follow-up",
   "المخالفات": "Violations",
