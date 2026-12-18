@@ -70,9 +70,43 @@ export type RecentErrorEvent = {
   browser: string;
 };
 
+export type DbChangeAction = "create" | "update" | "delete";
+export type DbChangeDomain =
+  | "customers"
+  | "orders"
+  | "production"
+  | "warehouse"
+  | "users"
+  | "hr"
+  | "settings"
+  | "notifications"
+  | "integrations"
+  | "tools"
+  | "other";
+
+export type DbChangeEvent = {
+  id: string;
+  timestamp: string;
+  action: DbChangeAction;
+  domain: DbChangeDomain;
+  table_label_ar: string;
+  table_label_en: string;
+  resource: string;
+  summary_ar: string;
+  summary_en: string;
+  actor_id: number | null;
+  actor_name: string | null;
+  actor_name_ar: string | null;
+  actor_username: string | null;
+  source: "live" | "database";
+  method?: string;
+  duration_ms?: number;
+};
+
 const MAX_CLIENTS = 500;
 const MAX_ENDPOINTS = 300;
 const MAX_RECENT_ERRORS = 120;
+const MAX_DB_MUTATIONS = 400;
 const MAX_LATENCY_SAMPLES = 400;
 const GEO_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const GEO_CACHE_MAX = 500;
@@ -80,6 +114,7 @@ const GEO_CACHE_MAX = 500;
 const clients = new Map<string, TrackedClient>();
 const endpoints = new Map<string, EndpointMetric>();
 const recentErrors: RecentErrorEvent[] = [];
+const recentDbMutations: DbChangeEvent[] = [];
 const latencySamples: number[] = [];
 const minuteBuckets = new Map<number, { count: number; errors: number }>();
 const geoCache = new Map<string, { info: GeoInfo; expiresAt: number }>();
@@ -91,6 +126,7 @@ let status3xx = 0;
 let status4xx = 0;
 let status5xx = 0;
 let errorSeq = 1;
+let mutationSeq = 1;
 let eventLoopLagMs = 0;
 const startedAt = Date.now();
 
@@ -410,9 +446,130 @@ export function monitoringMiddleware(req: Request, res: Response, next: NextFunc
       });
       if (recentErrors.length > MAX_RECENT_ERRORS) recentErrors.length = MAX_RECENT_ERRORS;
     }
+
+    // Record successful API data mutations in bounded memory (zero DB overhead).
+    if (
+      cleanPath.startsWith("/api/") &&
+      status >= 200 &&
+      status < 300 &&
+      ["POST", "PUT", "PATCH", "DELETE"].includes(req.method) &&
+      !isIgnoredMutationPath(cleanPath)
+    ) {
+      const classified = classifyMutation(req.method, cleanPath);
+      recentDbMutations.unshift({
+        id: `live-${mutationSeq++}`,
+        timestamp: new Date(now).toISOString(),
+        action: classified.action,
+        domain: classified.domain,
+        table_label_ar: classified.ar,
+        table_label_en: classified.en,
+        resource: classified.resource,
+        summary_ar: classified.summary_ar,
+        summary_en: classified.summary_en,
+        actor_id: user?.id ?? null,
+        actor_name: user?.display_name ?? null,
+        actor_name_ar: user?.display_name_ar ?? null,
+        actor_username: user?.username ?? null,
+        source: "live",
+        method: req.method,
+        duration_ms: latency,
+      });
+      if (recentDbMutations.length > MAX_DB_MUTATIONS) recentDbMutations.length = MAX_DB_MUTATIONS;
+    }
   });
 
   next();
+}
+
+function isIgnoredMutationPath(path: string): boolean {
+  return (
+    path === "/api/login" ||
+    path === "/api/logout" ||
+    path === "/api/production/labels" ||
+    path.startsWith("/api/monitoring/") ||
+    path.startsWith("/api/notifications/webhook") ||
+    path.startsWith("/api/notifications/sms/webhook") ||
+    path.startsWith("/api/mcp")
+  );
+}
+
+function classifyMutation(method: string, path: string): {
+  action: DbChangeAction;
+  domain: DbChangeDomain;
+  ar: string;
+  en: string;
+  resource: string;
+  summary_ar: string;
+  summary_en: string;
+} {
+  const lower = path.toLowerCase();
+  const segments = path.replace(/^\/api\//, "").split("/").filter(Boolean);
+  const idMatch = path.match(/\/([0-9]+|C-[0-9]+|O-[0-9-]+|JO-[0-9-]+|M[0-9]+|CAT-[0-9]+|ITM-[0-9]+|ITEM-[0-9]+)(?:\/|$)/i);
+  const resource = idMatch ? idMatch[1] : segments.slice(0, 2).join("/");
+
+  let action: DbChangeAction =
+    method === "DELETE" ? "delete" : method === "PUT" || method === "PATCH" ? "update" : "create";
+  if (/(?:\/remove|\/delete|\/revoke|\/cancel)(?:\/|$)/.test(lower)) action = "delete";
+  else if (/(?:\/reorder|\/start|\/close-film|\/print|\/cut|\/rotate|\/toggle|\/approve|\/reject|\/status|\/folder)(?:\/|$)/.test(lower)) action = "update";
+
+  const rules: Array<[RegExp, DbChangeDomain, string, string]> = [
+    [/^\/api\/customers/, "customers", "العملاء", "Customers"],
+    [/^\/api\/customer-products/, "customers", "منتجات العملاء", "Customer products"],
+    [/^\/api\/categories/, "customers", "التصنيفات", "Categories"],
+    [/^\/api\/items/, "customers", "الأصناف", "Items"],
+    [/^\/api\/master-batch-colors/, "customers", "ألوان الماستر باتش", "Master batch colors"],
+    [/^\/api\/orders/, "orders", "الطلبات", "Orders"],
+    [/^\/api\/production-orders/, "production", "أوامر الإنتاج", "Production orders"],
+    [/^\/api\/production\/queues/, "production", "طوابير الماكينات", "Machine queues"],
+    [/^\/api\/production\/rolls/, "production", "رولات الإنتاج", "Production rolls"],
+    [/^\/api\/production\/mixing/, "production", "خلط المواد الخام", "Raw material mixing"],
+    [/^\/api\/production\/receipts/, "warehouse", "سندات الاستلام", "Warehouse receipts"],
+    [/^\/api\/production\/deliveries/, "warehouse", "تسليمات العملاء", "Customer deliveries"],
+    [/^\/api\/production\/locations/, "warehouse", "مواقع التخزين", "Storage locations"],
+    [/^\/api\/production\/raw-materials/, "warehouse", "حركات الخام", "Raw material movements"],
+    [/^\/api\/production/, "production", "تشغيل الإنتاج", "Production execution"],
+    [/^\/api\/machines/, "production", "الماكينات", "Machines"],
+    [/^\/api\/users/, "users", "المستخدمون", "Users"],
+    [/^\/api\/roles/, "users", "الأدوار والصلاحيات", "Roles & permissions"],
+    [/^\/api\/sections/, "users", "الأقسام", "Sections"],
+    [/^\/api\/payroll/, "hr", "مسير الرواتب", "Monthly payroll"],
+    [/^\/api\/salaries/, "hr", "الرواتب", "Employee salaries"],
+    [/^\/api\/attendance/, "hr", "الحضور والانصراف", "Attendance"],
+    [/^\/api\/hr|\/api\/shifts|\/api\/holidays|\/api\/violations|\/api\/administrative-requests/, "hr", "الموارد البشرية", "Human resources"],
+    [/^\/api\/settings|\/api\/company-profile|\/api\/factory-settings/, "settings", "إعدادات المصنع", "Factory settings"],
+    [/^\/api\/data-transfer|\/api\/database-backups/, "settings", "نقل ونسخ البيانات", "Data transfer & backups"],
+    [/^\/api\/notifications/, "notifications", "الإشعارات وواتساب", "Notifications & WhatsApp"],
+    [/^\/api\/integrations/, "integrations", "الربط ومفاتيح API", "Integrations & API"],
+    [/^\/api\/tools/, "tools", "أدوات الإدارة", "Admin tools"],
+  ];
+
+  let domain: DbChangeDomain = "other";
+  let ar = "بيانات النظام";
+  let en = "System data";
+  for (const [pattern, d, labelAr, labelEn] of rules) {
+    if (pattern.test(lower)) {
+      domain = d;
+      ar = labelAr;
+      en = labelEn;
+      break;
+    }
+  }
+
+  const verbAr = action === "create" ? "إضافة في" : action === "delete" ? "حذف من" : "تعديل في";
+  const verbEn = action === "create" ? "Created in" : action === "delete" ? "Deleted from" : "Updated in";
+  return {
+    action,
+    domain,
+    ar,
+    en,
+    resource,
+    summary_ar: `${verbAr} ${ar}${resource ? ` (${resource})` : ""}`,
+    summary_en: `${verbEn} ${en}${resource ? ` (${resource})` : ""}`,
+  };
+}
+
+export function getRecentDbMutations(): DbChangeEvent[] {
+  return [...recentDbMutations];
 }
 
 export function getMonitoringSnapshot() {
