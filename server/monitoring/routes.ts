@@ -6,8 +6,12 @@ import { audit, endpoint, httpError, type Database } from "../integrations/commo
 import {
   clearRecentErrors,
   getMonitoringSnapshot,
+  getRecentDbMutations,
   hashSessionId,
   refreshPendingGeolocations,
+  type DbChangeAction,
+  type DbChangeDomain,
+  type DbChangeEvent,
 } from "./tracker";
 
 export function createMonitoringRouter(db: Database = pool as unknown as Database) {
@@ -290,6 +294,258 @@ export function createMonitoringRouter(db: Database = pool as unknown as Databas
   router.post("/errors/clear", endpoint(async (_req, res) => {
     clearRecentErrors();
     res.json({ cleared: true });
+  }));
+
+  // Admin-only lightweight database & live mutation event feed (no DB triggers, bounded queries).
+  router.get("/events", endpoint(async (req, res) => {
+    const rawLimit = Number(req.query.limit ?? 40);
+    const limit = Number.isFinite(rawLimit) ? Math.max(10, Math.min(100, Math.trunc(rawLimit))) : 40;
+    const actionFilter = String(req.query.action ?? "").trim() as "" | DbChangeAction;
+    const domainFilter = String(req.query.domain ?? "").trim() as "" | DbChangeDomain;
+    const sourceFilter = String(req.query.source ?? "").trim() as "" | "live" | "database";
+    const search = String(req.query.search ?? "").trim().toLowerCase().slice(0, 120);
+
+    const liveEvents: DbChangeEvent[] = sourceFilter === "database" ? [] : getRecentDbMutations();
+    const dbEvents: DbChangeEvent[] = [];
+
+    if (sourceFilter !== "live") {
+      const perTable = Math.min(20, Math.max(8, Math.ceil(limit / 3)));
+      const [auditRes, ordersRes, prodEventsRes, receiptsRes, deliveriesRes, hrCorrRes, transferRes] = await Promise.all([
+        db.query(`
+          SELECT a.id, a.actor_id, a.action, a.resource, a.created_at,
+                 u.username, u.display_name, u.display_name_ar
+          FROM integration_audit a
+          LEFT JOIN users u ON u.id = a.actor_id
+          ORDER BY a.id DESC
+          LIMIT $1
+        `, [perTable]).catch(() => ({ rows: [] })),
+        db.query(`
+          SELECT o.id, o.order_number, o.status, o.created_at, o.created_by,
+                 u.username, u.display_name, u.display_name_ar
+          FROM orders o
+          LEFT JOIN users u ON u.id = o.created_by
+          ORDER BY o.id DESC
+          LIMIT $1
+        `, [perTable]).catch(() => ({ rows: [] })),
+        db.query(`
+          SELECT e.id, e.stage, e.roll_id, e.machine_id, e.weight_kg, e.registered_at, e.actor_id,
+                 r.roll_number, u.username, u.display_name, u.display_name_ar
+          FROM factory_production_events e
+          LEFT JOIN factory_rolls r ON r.id = e.roll_id
+          LEFT JOIN users u ON u.id = e.actor_id
+          ORDER BY e.id DESC
+          LIMIT $1
+        `, [perTable]).catch(() => ({ rows: [] })),
+        db.query(`
+          SELECT r.id, r.voucher_number, r.created_at, r.created_by,
+                 u.username, u.display_name, u.display_name_ar
+          FROM factory_receipts r
+          LEFT JOIN users u ON u.id = r.created_by
+          ORDER BY r.id DESC
+          LIMIT $1
+        `, [perTable]).catch(() => ({ rows: [] })),
+        db.query(`
+          SELECT d.id, d.voucher_number, d.created_at, d.created_by,
+                 u.username, u.display_name, u.display_name_ar
+          FROM factory_deliveries d
+          LEFT JOIN users u ON u.id = d.created_by
+          ORDER BY d.id DESC
+          LIMIT $1
+        `, [perTable]).catch(() => ({ rows: [] })),
+        db.query(`
+          SELECT c.id, c.user_id, c.work_date, c.reason, c.created_at, c.corrected_by,
+                 u.username, u.display_name, u.display_name_ar
+          FROM attendance_correction_logs c
+          LEFT JOIN users u ON u.id = c.corrected_by
+          ORDER BY c.id DESC
+          LIMIT $1
+        `, [perTable]).catch(() => ({ rows: [] })),
+        db.query(`
+          SELECT d.id, d.operation_type, d.target_table, d.status, d.created_at, d.actor_id,
+                 u.username, u.display_name, u.display_name_ar
+          FROM data_transfer_operations d
+          LEFT JOIN users u ON u.id = d.actor_id
+          ORDER BY d.id DESC
+          LIMIT $1
+        `, [perTable]).catch(() => ({ rows: [] })),
+      ]);
+
+      for (const row of auditRes.rows as any[]) {
+        const actStr = String(row.action || "");
+        const action: DbChangeAction = /(?:delete|revoke|remove)/i.test(actStr)
+          ? "delete"
+          : /(?:create|submit|queue|record)/i.test(actStr)
+            ? "create"
+            : "update";
+        const isNotif = actStr.startsWith("whatsapp.") || actStr.startsWith("sms.");
+        const isSys = actStr.startsWith("monitoring.");
+        dbEvents.push({
+          id: `db-audit-${row.id}`,
+          timestamp: new Date(row.created_at).toISOString(),
+          action,
+          domain: isNotif ? "notifications" : isSys ? "settings" : "integrations",
+          table_label_ar: isNotif ? "الإشعارات وواتساب" : isSys ? "أمان النظام" : "سجل التدقيق والربط",
+          table_label_en: isNotif ? "Notifications & WhatsApp" : isSys ? "System Security" : "Audit & Integrations",
+          resource: String(row.resource || `#${row.id}`),
+          summary_ar: `${actStr} — ${row.resource || ""}`.trim(),
+          summary_en: `${actStr} — ${row.resource || ""}`.trim(),
+          actor_id: row.actor_id ?? null,
+          actor_name: row.display_name ?? null,
+          actor_name_ar: row.display_name_ar ?? null,
+          actor_username: row.username ?? null,
+          source: "database",
+        });
+      }
+
+      for (const row of ordersRes.rows as any[]) {
+        dbEvents.push({
+          id: `db-order-${row.id}`,
+          timestamp: new Date(row.created_at).toISOString(),
+          action: "create",
+          domain: "orders",
+          table_label_ar: "الطلبات",
+          table_label_en: "Orders",
+          resource: String(row.order_number || `#${row.id}`),
+          summary_ar: `طلب عميل ${row.order_number || `#${row.id}`} (${row.status || "—"})`,
+          summary_en: `Customer order ${row.order_number || `#${row.id}`} (${row.status || "—"})`,
+          actor_id: row.created_by ?? null,
+          actor_name: row.display_name ?? null,
+          actor_name_ar: row.display_name_ar ?? null,
+          actor_username: row.username ?? null,
+          source: "database",
+        });
+      }
+
+      for (const row of prodEventsRes.rows as any[]) {
+        const stageAr = row.stage === "film" ? "فيلم" : row.stage === "printing" ? "طباعة" : "قص";
+        const stageEn = row.stage === "film" ? "Film" : row.stage === "printing" ? "Printing" : "Cutting";
+        dbEvents.push({
+          id: `db-prod-${row.id}`,
+          timestamp: new Date(row.registered_at).toISOString(),
+          action: "create",
+          domain: "production",
+          table_label_ar: "أحداث الإنتاج",
+          table_label_en: "Production events",
+          resource: String(row.roll_number || `#${row.roll_id}`),
+          summary_ar: `تسجيل ${stageAr} · ${row.roll_number || `#${row.roll_id}`} · ${row.weight_kg ?? 0} كجم (${row.machine_id || "—"})`,
+          summary_en: `${stageEn} recorded · ${row.roll_number || `#${row.roll_id}`} · ${row.weight_kg ?? 0} kg (${row.machine_id || "—"})`,
+          actor_id: row.actor_id ?? null,
+          actor_name: row.display_name ?? null,
+          actor_name_ar: row.display_name_ar ?? null,
+          actor_username: row.username ?? null,
+          source: "database",
+        });
+      }
+
+      for (const row of receiptsRes.rows as any[]) {
+        dbEvents.push({
+          id: `db-receipt-${row.id}`,
+          timestamp: new Date(row.created_at).toISOString(),
+          action: "create",
+          domain: "warehouse",
+          table_label_ar: "سندات الاستلام",
+          table_label_en: "Warehouse receipts",
+          resource: String(row.voucher_number || `#${row.id}`),
+          summary_ar: `سند استلام مخزني ${row.voucher_number || `#${row.id}`}`,
+          summary_en: `Warehouse receipt ${row.voucher_number || `#${row.id}`}`,
+          actor_id: row.created_by ?? null,
+          actor_name: row.display_name ?? null,
+          actor_name_ar: row.display_name_ar ?? null,
+          actor_username: row.username ?? null,
+          source: "database",
+        });
+      }
+
+      for (const row of deliveriesRes.rows as any[]) {
+        dbEvents.push({
+          id: `db-delivery-${row.id}`,
+          timestamp: new Date(row.created_at).toISOString(),
+          action: "create",
+          domain: "warehouse",
+          table_label_ar: "تسليمات العملاء",
+          table_label_en: "Customer deliveries",
+          resource: String(row.voucher_number || `#${row.id}`),
+          summary_ar: `سند تسليم عميل ${row.voucher_number || `#${row.id}`}`,
+          summary_en: `Customer delivery ${row.voucher_number || `#${row.id}`}`,
+          actor_id: row.created_by ?? null,
+          actor_name: row.display_name ?? null,
+          actor_name_ar: row.display_name_ar ?? null,
+          actor_username: row.username ?? null,
+          source: "database",
+        });
+      }
+
+      for (const row of hrCorrRes.rows as any[]) {
+        dbEvents.push({
+          id: `db-hr-${row.id}`,
+          timestamp: new Date(row.created_at).toISOString(),
+          action: "update",
+          domain: "hr",
+          table_label_ar: "تصحيحات الحضور",
+          table_label_en: "Attendance corrections",
+          resource: `User #${row.user_id} (${row.work_date || ""})`,
+          summary_ar: `تصحيح حضور للموظف #${row.user_id}${row.work_date ? ` بتاريخ ${row.work_date}` : ""}`,
+          summary_en: `Attendance correction for user #${row.user_id}${row.work_date ? ` on ${row.work_date}` : ""}`,
+          actor_id: row.corrected_by ?? null,
+          actor_name: row.display_name ?? null,
+          actor_name_ar: row.display_name_ar ?? null,
+          actor_username: row.username ?? null,
+          source: "database",
+        });
+      }
+
+      for (const row of transferRes.rows as any[]) {
+        dbEvents.push({
+          id: `db-transfer-${row.id}`,
+          timestamp: new Date(row.created_at).toISOString(),
+          action: "update",
+          domain: "settings",
+          table_label_ar: "نقل البيانات",
+          table_label_en: "Data transfer",
+          resource: String(row.target_table || `#${row.id}`),
+          summary_ar: `عملية ${row.operation_type || "نقل"} على ${row.target_table || "قاعدة البيانات"} (${row.status || "—"})`,
+          summary_en: `${row.operation_type || "Transfer"} on ${row.target_table || "database"} (${row.status || "—"})`,
+          actor_id: row.actor_id ?? null,
+          actor_name: row.display_name ?? null,
+          actor_name_ar: row.display_name_ar ?? null,
+          actor_username: row.username ?? null,
+          source: "database",
+        });
+      }
+    }
+
+    const merged = [...liveEvents, ...dbEvents]
+      .filter((ev) => {
+        if (actionFilter && ev.action !== actionFilter) return false;
+        if (domainFilter && ev.domain !== domainFilter) return false;
+        if (sourceFilter && ev.source !== sourceFilter) return false;
+        if (search) {
+          const hay = [
+            ev.table_label_ar,
+            ev.table_label_en,
+            ev.resource,
+            ev.summary_ar,
+            ev.summary_en,
+            ev.actor_name_ar,
+            ev.actor_name,
+            ev.actor_username,
+          ]
+            .filter(Boolean)
+            .join(" ")
+            .toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+
+    res.json({
+      events: merged.slice(0, limit),
+      total: merged.length,
+      live_count: liveEvents.length,
+      db_count: dbEvents.length,
+      generated_at: new Date().toISOString(),
+    });
   }));
 
   return router;
