@@ -369,6 +369,719 @@
   .planning-page .prod-management-order { padding: 11px; gap: 8px; }
 }
 
+/* ===== Planning & Monitoring Upgraded Workspace ===== */
+.planning-page .planning-nav a {
+  gap: 7px;
+}
+.planning-page .planning-nav-icon {
+  display: inline-flex;
+  align-items: center;
+}
+.planning-page .planning-nav-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.planning-page .planning-nav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--planning-accent) 14%, var(--planning-surface));
+  color: var(--planning-accent);
+  font-size: 11px;
+  font-weight: 800;
+}
+.planning-page .planning-spin {
+  animation: planningSpin 0.9s linear infinite;
+}
+@keyframes planningSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.plan-workspace {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* KPI Strip */
+.plan-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.plan-kpi-grid-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.plan-kpi {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 12px 14px;
+  border: 1px solid var(--planning-line);
+  border-radius: 6px;
+  background: var(--planning-surface);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--planning-ink) 4%, transparent);
+  text-decoration: none;
+  color: inherit;
+  min-width: 0;
+}
+.plan-kpi-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--planning-muted);
+}
+.plan-kpi-label svg {
+  width: 14px;
+  height: 14px;
+  color: var(--planning-accent);
+  flex: none;
+}
+.plan-kpi strong {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--planning-ink);
+  line-height: 1.2;
+}
+.plan-kpi small {
+  font-size: 10.5px;
+  color: var(--planning-muted);
+  line-height: 1.35;
+}
+.plan-kpi-warn {
+  border-color: color-mix(in srgb, var(--planning-highlight) 55%, var(--planning-line));
+  background: color-mix(in srgb, var(--planning-highlight) 7%, var(--planning-surface));
+}
+.plan-kpi-warn strong {
+  color: var(--planning-highlight);
+}
+.plan-kpi-link {
+  border-color: color-mix(in srgb, var(--planning-accent) 45%, var(--planning-line));
+  transition: transform .15s ease, border-color .15s ease, background .15s ease;
+}
+.plan-kpi-link:hover {
+  transform: translateY(-1px);
+  background: var(--planning-paper);
+  border-color: var(--planning-accent);
+}
+.plan-kpi-link small {
+  color: var(--planning-accent);
+  font-weight: 700;
+}
+
+/* Stage Quick Pills */
+.plan-stage-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.plan-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 6px 13px;
+  border: 1px solid var(--planning-line);
+  border-radius: 999px;
+  background: var(--planning-surface);
+  color: var(--planning-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.plan-pill:hover {
+  background: var(--planning-paper);
+  color: var(--planning-ink);
+}
+.plan-pill.active {
+  border-color: var(--planning-accent);
+  background: color-mix(in srgb, var(--planning-accent) 12%, var(--planning-surface));
+  color: var(--planning-accent);
+}
+.plan-pill b {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--planning-ink) 8%, transparent);
+  font-size: 11px;
+}
+.plan-pill.active b {
+  background: var(--planning-accent);
+  color: #fff;
+}
+
+/* Card Header Extensions */
+.plan-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.plan-card-head h3 {
+  margin: 0;
+}
+.plan-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--planning-muted);
+  font-weight: 500;
+}
+.plan-count-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--planning-line);
+  background: var(--planning-paper);
+  color: var(--planning-muted);
+  font-size: 11px;
+  font-weight: 700;
+  margin-inline-start: 6px;
+}
+.plan-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.plan-toggle-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--planning-muted);
+  cursor: pointer;
+}
+.plan-toggle-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--planning-accent);
+}
+
+/* Machine Load Board */
+.plan-machine-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 9px;
+}
+.plan-machine-card {
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px;
+  border: 1px solid var(--planning-line);
+  border-radius: 6px;
+  background: var(--planning-paper);
+  color: var(--planning-ink);
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color .15s ease, transform .15s ease, background .15s ease;
+}
+.plan-machine-card:hover {
+  border-color: var(--planning-accent);
+  transform: translateY(-1px);
+}
+.plan-machine-card.is-selected {
+  border-color: var(--planning-accent);
+  background: color-mix(in srgb, var(--planning-accent) 10%, var(--planning-surface));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--planning-accent) 22%, transparent);
+}
+.plan-machine-card.is-idle {
+  opacity: 0.78;
+}
+.plan-machine-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.plan-machine-top strong {
+  font-size: 12.5px;
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.plan-machine-top small {
+  font-size: 10px;
+  color: var(--planning-muted);
+}
+.plan-stage-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--planning-accent);
+}
+.plan-stage-dot.stage-printing { background: #7c3aed; }
+.plan-stage-dot.stage-cutting { background: var(--planning-highlight); }
+.plan-machine-stats {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 11px;
+  color: var(--planning-muted);
+}
+.plan-machine-stats b {
+  color: var(--planning-ink);
+}
+.plan-load-track {
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--planning-ink) 10%, transparent);
+  overflow: hidden;
+}
+.plan-load-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--planning-accent);
+  transition: width .25s ease;
+}
+.plan-machine-card.stage-printing .plan-load-fill { background: #7c3aed; }
+.plan-machine-card.stage-cutting .plan-load-fill { background: var(--planning-highlight); }
+
+/* Assignment Form & Quick Backlog */
+.plan-assign-form {
+  display: grid;
+  grid-template-columns: minmax(120px, .7fr) minmax(170px, 1fr) minmax(240px, 1.8fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+.plan-assign-submit {
+  display: flex;
+  align-items: flex-end;
+}
+.plan-backlog-drawer {
+  margin-top: 14px;
+  border: 1px solid var(--planning-line);
+  border-radius: 6px;
+  background: var(--planning-paper);
+}
+.plan-backlog-drawer summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--planning-ink);
+}
+.plan-backlog-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 7px;
+  padding: 0 12px 12px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.plan-backlog-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--planning-line);
+  border-radius: 5px;
+  background: var(--planning-surface);
+  min-width: 0;
+}
+.plan-backlog-info {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.plan-backlog-info strong {
+  font-size: 12px;
+}
+.plan-backlog-info small {
+  font-size: 10.5px;
+  color: var(--planning-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.plan-backlog-kg {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--planning-accent);
+  white-space: nowrap;
+}
+.plan-quick-add-btn {
+  min-height: 32px !important;
+  padding: 4px 10px !important;
+  font-size: 11.5px !important;
+}
+
+/* Search, Filter & Toolbar Bar */
+.plan-toolbar-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--planning-line);
+  border-radius: 6px;
+  background: var(--planning-surface);
+}
+.plan-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 12px;
+}
+.plan-toolbar-card .plan-filter-bar {
+  margin-bottom: 0;
+}
+.plan-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+.plan-search-box svg {
+  position: absolute;
+  inset-inline-start: 10px;
+  width: 15px;
+  height: 15px;
+  color: var(--planning-muted);
+  pointer-events: none;
+}
+.plan-search-box input {
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+  padding-inline-start: 32px;
+  border: 1px solid var(--planning-line);
+  border-radius: 5px;
+  background: var(--planning-surface);
+  color: var(--planning-ink);
+  font: inherit;
+  font-size: 12.5px;
+}
+.plan-filter-bar select {
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--planning-line);
+  border-radius: 5px;
+  background: var(--planning-surface);
+  color: var(--planning-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}
+.plan-clear-btn {
+  min-height: 38px !important;
+  padding: 6px 10px !important;
+  font-size: 12px !important;
+}
+.plan-toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.plan-view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--planning-line);
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--planning-paper);
+}
+.plan-view-toggle button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 5px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--planning-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.plan-view-toggle button svg { width: 14px; height: 14px; }
+.plan-view-toggle button.active {
+  background: var(--planning-surface);
+  color: var(--planning-accent);
+}
+.plan-preset-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.plan-preset-pills button {
+  min-height: 32px;
+  padding: 4px 9px;
+  border: 1px solid var(--planning-line);
+  border-radius: 4px;
+  background: var(--planning-paper);
+  color: var(--planning-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.plan-preset-pills button:hover {
+  border-color: var(--planning-accent);
+  color: var(--planning-accent);
+}
+
+/* A4 Selectable Tables & Progress */
+.plan-table-wrap {
+  overflow-x: auto;
+}
+.plan-a4-table {
+  width: 100%;
+  font-size: 12px;
+}
+.plan-a4-table tr.is-selected td {
+  background: color-mix(in srgb, var(--planning-accent) 8%, var(--planning-surface)) !important;
+}
+.plan-col-check {
+  width: 34px;
+  text-align: center;
+}
+.plan-col-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--planning-accent);
+  cursor: pointer;
+}
+.plan-col-pos {
+  width: 44px;
+  text-align: center;
+}
+.plan-col-actions {
+  width: 110px;
+  text-align: center;
+}
+.plan-pos-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  background: var(--planning-paper);
+  border: 1px solid var(--planning-line);
+  font-size: 11px;
+  font-weight: 800;
+}
+.plan-cell-stack {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.plan-cell-stack strong {
+  font-size: 12px;
+  line-height: 1.3;
+}
+.plan-cell-stack small {
+  font-size: 10.5px;
+  color: var(--planning-muted);
+  line-height: 1.25;
+}
+.plan-stage-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  background: color-mix(in srgb, var(--planning-accent) 12%, var(--planning-surface));
+  color: var(--planning-accent);
+  border: 1px solid color-mix(in srgb, var(--planning-accent) 28%, transparent);
+}
+.plan-stage-badge.stage-printing {
+  background: color-mix(in srgb, #7c3aed 12%, var(--planning-surface));
+  color: #6d28d9;
+  border-color: color-mix(in srgb, #7c3aed 28%, transparent);
+}
+.plan-stage-badge.stage-cutting {
+  background: color-mix(in srgb, var(--planning-highlight) 12%, var(--planning-surface));
+  color: var(--planning-highlight);
+  border-color: color-mix(in srgb, var(--planning-highlight) 28%, transparent);
+}
+.plan-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--planning-paper);
+  color: var(--planning-muted);
+  border: 1px solid var(--planning-line);
+}
+.plan-status-pill.status-in_production,
+.plan-status-pill.status-active {
+  background: color-mix(in srgb, #0d9488 12%, var(--planning-surface));
+  color: #0f766e;
+  border-color: color-mix(in srgb, #0d9488 30%, transparent);
+}
+.plan-status-pill.status-completed {
+  background: color-mix(in srgb, #16a34a 12%, var(--planning-surface));
+  color: #15803d;
+  border-color: color-mix(in srgb, #16a34a 30%, transparent);
+}
+.plan-progress-cell {
+  display: grid;
+  gap: 4px;
+  min-width: 120px;
+}
+.plan-progress-nums {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11px;
+}
+.plan-progress-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--planning-ink) 10%, transparent);
+  overflow: hidden;
+  flex: 1;
+}
+.plan-progress-bar > div {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--planning-accent);
+}
+.plan-card-progress-row {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.plan-card-progress-row > strong {
+  font-size: 11px;
+  color: var(--planning-accent);
+  white-space: nowrap;
+}
+.plan-order-queue-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--planning-accent) 10%, var(--planning-surface));
+  border: 1px solid color-mix(in srgb, var(--planning-accent) 26%, transparent);
+  color: var(--planning-accent);
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.plan-order-queue-chip svg { width: 12px; height: 12px; flex: none; }
+
+.plan-icon-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.plan-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--planning-line);
+  border-radius: 5px;
+  background: var(--planning-surface);
+  color: var(--planning-ink);
+  cursor: pointer;
+}
+.plan-icon-btn svg { width: 14px; height: 14px; }
+.plan-icon-btn:hover:not(:disabled) {
+  border-color: var(--planning-accent);
+  color: var(--planning-accent);
+  background: var(--planning-paper);
+}
+.plan-icon-btn.danger:hover:not(:disabled) {
+  border-color: #dc2626;
+  color: #dc2626;
+  background: color-mix(in srgb, #dc2626 8%, var(--planning-surface));
+}
+.plan-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.plan-empty-note {
+  margin: 0;
+  padding: 18px;
+  text-align: center;
+  color: var(--planning-muted);
+  font-size: 12.5px;
+}
+.pm-mix-id-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.pm-mix-id-top input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--planning-accent);
+  cursor: pointer;
+}
+.pm-mix-card.is-selected {
+  border-color: var(--planning-accent);
+  background: color-mix(in srgb, var(--planning-accent) 5%, var(--planning-surface));
+}
+
+@media (max-width: 1100px) {
+  .plan-kpi-grid,
+  .plan-kpi-grid-5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .plan-assign-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 700px) {
+  .plan-kpi-grid,
+  .plan-kpi-grid-5 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .plan-assign-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .plan-toolbar-card {
+    padding: 9px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .planning-page *, .planning-page *::before, .planning-page *::after { transition-duration: .01ms !important; }
+  .planning-page *, .planning-page *::before, .planning-page *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }

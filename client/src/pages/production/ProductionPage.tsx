@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, ChevronRight, Factory, Plus, RefreshCw, Settings2, X } from "lucide-react";
+import { Activity, ChevronRight, Factory, FilterX, LayoutGrid, ListOrdered, Plus, Printer, RefreshCw, Search, Settings2, Table2, X } from "lucide-react";
 import { Link } from "wouter";
 import FilmOperatorOrders from "./FilmOperatorOrders";
 import RollOperatorOrders from "./RollOperatorOrders";
 import RollLabelControls from "./RollLabelControls";
 import FinishedInventory from "../warehouse/FinishedInventory";
+import { PlanningQueuesTab } from "./PlanningQueuesTab";
+import { printPlanningTable } from "../../lib/planning-print";
 import "./roll-labels.css";
 import {
   canStartFilmProductionOrder, eligibleForCutting, hasProductionPermission, machineStage,
@@ -29,7 +31,7 @@ import { ReceiptVoucherModal, type ReceiptDraft } from "../warehouse/ReceiptVouc
 import { normalizeReceiptQuantity } from "../../../../shared/receipt-draft";
 import { printReceipt } from "../../lib/receipt-print";
 
-export type ProductionView = "management" | "film" | "printing" | "cutting" | "hall" | "warehouse" | "roll";
+export type ProductionView = "management" | "planning" | "film" | "printing" | "cutting" | "hall" | "warehouse" | "roll";
 export type ProductionPageProps = { user: ProductionUser; view: ProductionView; rollId?: string; moduleContext?: "production" | "warehouse" | "planning" };
 
 const executableOrder = (status: string) => status === "for_production" || status === "in_production";
@@ -55,6 +57,7 @@ const idempotencyKey = () => {
 const messages: Record<string, [string, string]> = {
   monitoring: ["مراقبة الإنتاج", "Production monitoring"],
   planning: ["التخطيط والمراقبة", "Planning and monitoring"],
+  planningTab: ["التخطيط", "Planning"],
   mixing: ["خلط مواد الخام", "Raw material mixing"],
   raw: ["صالة الخام", "Raw materials hall"],
   deliveries: ["تسليم العملاء", "Customer deliveries"],
@@ -97,7 +100,7 @@ function useProductionState(allowed: boolean, view: ProductionView) {
     if (!allowed) { setLoading(false); return; }
     setLoading(true); setError("");
     try {
-      const state = await productionApi.state(view);
+      const state = await productionApi.state(view === "planning" ? "management" : view);
       if (request === generation.current) setSnapshot({ view, state });
     } catch (cause) { if (request === generation.current) setError(cause instanceof Error ? cause.message : ""); }
     finally { if (request === generation.current) setLoading(false); }
@@ -224,94 +227,408 @@ function OrderActuals({ order, language }: { order: ProductionOrderRecord; langu
   </>;
 }
 
-function Management({ state, user, language, reload }: { state: ProductionState; user: ProductionUser; language: string; reload: () => Promise<void> }) {
+function Management({ state, user, language, reload }: { state: ProductionState; user: ProductionUser; language: "ar" | "en"; reload: () => Promise<void> }) {
+  const en = language === "en";
+  const t = (ar: string, english: string) => (en ? english : ar);
   const canManage = hasProductionPermission(user, "manage_production");
   const write = useWrite(reload, language);
-  const [queueOrder, setQueueOrder] = useState(""), [queueStage, setQueueStage] = useState<ProductionStage>("film"), [queueMachine, setQueueMachine] = useState("");
-  const queueDraft = useRef("");
-  queueDraft.current = JSON.stringify({ queueOrder, queueStage, queueMachine });
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sectionFilter, setSectionFilter] = useState<"all" | "active" | "unstarted">("all");
+  const [stageFilter, setStageFilter] = useState("");
+  const [sortBy, setSortBy] = useState<"recent" | "progress_desc" | "progress_asc" | "qty_desc">("recent");
+  const [displayMode, setDisplayMode] = useState<"cards" | "table">("cards");
+  const [selectedOrderIds, setSelectedOrderIds] = useState<Set<number>>(new Set());
+
   const machineById = useMemo(() => new Map(state.machines.map(machine => [machine.id, machine])), [state.machines]);
-  const activeOrders = state.orders.filter(order => order.started_at);
-  const unrecorded = state.orders.filter(order => !order.started_at);
-  const assignable = state.orders.filter(order => executableOrder(order.order_status) && !unstartableProductionStatuses.has(order.status));
-  const machines = useMemo(() => state.machines.filter(machine => activeMachine(machine) && machineStage(machine.type) === queueStage), [state.machines, queueStage]);
-  useEffect(() => { if (!machines.some(machine => machine.id === queueMachine)) setQueueMachine(machines[0]?.id ?? ""); }, [queueStage, state.machines, queueMachine]);
+  const queuesByOrderId = useMemo(() => {
+    const map = new Map<number, typeof state.queues>();
+    for (const q of state.queues) {
+      const list = map.get(q.production_order_id) ?? [];
+      list.push(q);
+      map.set(q.production_order_id, list);
+    }
+    return map;
+  }, [state.queues]);
+
+  const progressOf = (order: ProductionOrderRecord) => {
+    const planned = Number(order.final_quantity_kg ?? 0);
+    const produced = Number(order.produced_kg ?? 0);
+    if (!Number.isFinite(planned) || planned <= 0) return 0;
+    return Math.max(0, Math.min(100, Math.round((produced / planned) * 100)));
+  };
+
+  const allActive = useMemo(() => state.orders.filter(order => order.started_at), [state.orders]);
+  const allUnrecorded = useMemo(() => state.orders.filter(order => !order.started_at), [state.orders]);
+
+  const totalsSummary = useMemo(() => {
+    const plannedKg = allActive.reduce((sum, o) => sum + (Number(o.final_quantity_kg) || 0), 0);
+    const producedKg = allActive.reduce((sum, o) => sum + (Number(o.produced_kg) || 0), 0);
+    const pct = plannedKg > 0 ? Math.min(100, Math.round((producedKg / plannedKg) * 100)) : 0;
+    return {
+      running: allActive.filter(o => !o.completed_at).length,
+      waitingStart: allUnrecorded.filter(o => canStartFilmProductionOrder(o)).length,
+      plannedKg,
+      producedKg,
+      pct,
+    };
+  }, [allActive, allUnrecorded]);
+
+  const matchesFilters = useCallback((order: ProductionOrderRecord) => {
+    if (stageFilter) {
+      if (stageFilter === "done") {
+        if (!order.completed_at && order.stage !== "done") return false;
+      } else if (order.stage !== stageFilter) {
+        return false;
+      }
+    }
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      const hay = [
+        order.production_order_number,
+        order.order_number,
+        order.product?.customer_name_ar,
+        order.product?.customer_name,
+        order.product?.name_ar,
+        order.product?.name,
+        order.batch_number,
+      ].filter(Boolean).join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }, [stageFilter, searchQuery]);
+
+  const sortOrders = useCallback((list: ProductionOrderRecord[]) => {
+    const copy = [...list];
+    if (sortBy === "progress_desc") copy.sort((a, b) => progressOf(b) - progressOf(a));
+    else if (sortBy === "progress_asc") copy.sort((a, b) => progressOf(a) - progressOf(b));
+    else if (sortBy === "qty_desc") copy.sort((a, b) => (Number(b.final_quantity_kg) || 0) - (Number(a.final_quantity_kg) || 0));
+    return copy;
+  }, [sortBy]);
+
+  const activeOrders = useMemo(() => sortOrders(allActive.filter(matchesFilters)), [allActive, matchesFilters, sortOrders]);
+  const unrecorded = useMemo(() => sortOrders(allUnrecorded.filter(matchesFilters)), [allUnrecorded, matchesFilters, sortOrders]);
+
+  const visibleOrders = useMemo(() => {
+    if (sectionFilter === "active") return activeOrders;
+    if (sectionFilter === "unstarted") return unrecorded;
+    return [...activeOrders, ...unrecorded];
+  }, [sectionFilter, activeOrders, unrecorded]);
+
+  useEffect(() => {
+    const valid = new Set(state.orders.map(o => o.id));
+    setSelectedOrderIds(prev => {
+      const next = new Set([...prev].filter(id => valid.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [state.orders]);
+
   const start = (order: ProductionOrderRecord) => {
     if (!canManage || !canStartFilmProductionOrder(order)) return;
     if (!window.confirm(text("startConfirm", language))) return;
     void write.perform({ op: "start", order: order.id }, requestId => productionApi.start(order.id, requestId), "started");
   };
-  const assign = (event: FormEvent) => {
-    event.preventDefault();
-    if (!queueOrder || !queueMachine) return;
-    const selectedOrder = Number(queueOrder);
-    const position = state.queues.filter(queue => queue.stage === queueStage && queue.machine_id === queueMachine).length + 1;
-    const submittedDraft = queueDraft.current;
-    void write.perform({ op: "queue", order: selectedOrder, stage: queueStage, machine: queueMachine, position },
-      requestId => productionApi.queue(selectedOrder, queueStage, queueMachine, position, requestId), "created", () => {
-        if (queueDraft.current === submittedDraft) setQueueOrder("");
-      });
+
+  const hasFilters = Boolean(searchQuery.trim() || sectionFilter !== "all" || stageFilter || sortBy !== "recent");
+  const clearFilters = () => { setSearchQuery(""); setSectionFilter("all"); setStageFilter(""); setSortBy("recent"); };
+
+  const toggleSelectAllOrders = () => {
+    if (visibleOrders.length > 0 && visibleOrders.every(o => selectedOrderIds.has(o.id))) {
+      setSelectedOrderIds(new Set());
+    } else {
+      setSelectedOrderIds(new Set(visibleOrders.map(o => o.id)));
+    }
   };
-  const updatePosition = (queueId: number, direction: -1 | 1) => {
-    const row = state.queues.find(queue => queue.id === queueId);
-    if (!row) return;
-    const siblings = state.queues.filter(queue => queue.stage === row.stage && queue.machine_id === row.machine_id).sort((a, b) => a.position - b.position);
-    const index = siblings.findIndex(item => item.id === queueId), other = siblings[index + direction];
-    if (!other) return;
-    const firstPosition = row.position, secondPosition = other.position;
-    void write.perform(
-      { op: "reorder", first: row.id, second: other.id, firstPosition, secondPosition },
-      requestId => productionApi.reorderQueue(row.id, other.id, firstPosition, secondPosition, requestId),
+  const toggleOrderRow = (id: number) => {
+    setSelectedOrderIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handlePrintOrders = () => {
+    const target = selectedOrderIds.size > 0
+      ? visibleOrders.filter(o => selectedOrderIds.has(o.id))
+      : visibleOrders;
+    const totalPlanned = target.reduce((s, o) => s + (Number(o.final_quantity_kg) || 0), 0);
+    const totalProduced = target.reduce((s, o) => s + (Number(o.produced_kg) || 0), 0);
+    void printPlanningTable({
+      title: t("تقرير إدارة أوامر الإنتاج", "Production Orders Management Report"),
+      subtitle: `${t("إجمالي الأوامر", "Total orders")}: ${number(target.length, language, 0)}`,
+      language,
+      orientation: "landscape",
+      summary: [
+        { label: t("الأوامر بالتقرير", "Orders in report"), value: number(target.length, language, 0) },
+        { label: t("المخطط النهائي", "Final planned"), value: `${number(totalPlanned, language)} kg` },
+        { label: t("المنتج فعلياً", "Produced actual"), value: `${number(totalProduced, language)} kg` },
+        { label: t("قيد التشغيل", "Running"), value: number(totalsSummary.running, language, 0) },
+      ],
+      columns: [
+        { label: text("order", language), mono: true },
+        { label: text("customerOrder", language), mono: true },
+        { label: t("العميل", "Customer") },
+        { label: text("product", language) },
+        { label: text("stage", language) },
+        { label: text("planned", language), align: "end", mono: true },
+        { label: text("produced", language), align: "end", mono: true },
+        { label: text("waste", language), align: "end", mono: true },
+        { label: t("الإنجاز", "Progress"), align: "center", mono: true },
+        { label: t("الطابور", "Queue") },
+        { label: t("الحالة", "Status") },
+      ],
+      rows: target.map(order => {
+        const qs = queuesByOrderId.get(order.id) ?? [];
+        const qText = qs.length
+          ? qs.map(q => `${machineName(machineById.get(q.machine_id), language)} #${q.position}`).join("، ")
+          : "—";
+        return [
+          order.production_order_number,
+          order.order_number,
+          customerName(order, language),
+          orderProduct(order, language),
+          order.stage ? text(order.stage, language) : "—",
+          `${number(order.final_quantity_kg, language)} kg`,
+          order.started_at ? `${number(order.produced_kg, language)} kg` : text("unrecorded", language),
+          order.started_at ? `${number(order.waste_kg, language)} kg` : "—",
+          order.started_at ? `${progressOf(order)}%` : "—",
+          qText,
+          text(order.status, language),
+        ];
+      }),
+    });
+  };
+
+  const renderQueueBadge = (order: ProductionOrderRecord) => {
+    const qs = queuesByOrderId.get(order.id) ?? [];
+    if (!qs.length) return null;
+    const first = qs[0];
+    const mName = machineName(machineById.get(first.machine_id), language);
+    return (
+      <span className="plan-order-queue-chip" title={qs.map(q => `${text(q.stage, language)}: ${machineName(machineById.get(q.machine_id), language)} #${q.position}`).join(" | ")}>
+        <ListOrdered aria-hidden="true" />
+        <span>{mName} #{first.position}{qs.length > 1 ? ` +${qs.length - 1}` : ""}</span>
+      </span>
     );
   };
-  const remove = (queueId: number) => void write.perform({ op: "removeQueue", id: queueId }, requestId => productionApi.removeQueue(queueId, requestId));
+
   return <>
     {(write.error || write.success) && (write.error ? <ErrorBanner message={write.error} language={language} retry={() => void write.retry()} /> : <div className="prod-success" role="status">{write.success}</div>)}
-    <div className="prod-grid">
-      <Metric label={text("order", language)} value={number(state.totals?.orders ?? state.orders.length, language, 0)} unit={text("ordersUnit",language)} />
-      <Metric label={text("running", language)} value={number(activeOrders.filter(order => !order.completed_at).length, language, 0)} unit={text("ordersUnit",language)} />
-      <Metric label={text("rolls", language)} value={number(state.totals?.rolls ?? state.rolls.length, language, 0)} unit={text("rollsUnitCount",language)} />
-      <Metric label={text("queue", language)} value={number(state.queues.length, language, 0)} unit={text("queueEntries",language)} />
+
+    {/* Enhanced KPI Strip */}
+    <div className="plan-kpi-grid plan-kpi-grid-5">
+      <div className="plan-kpi">
+        <span className="plan-kpi-label">{text("order", language)}</span>
+        <strong className="prod-number">{number(state.totals?.orders ?? state.orders.length, language, 0)}</strong>
+        <small>{t("قيد التشغيل", "Running")}: {number(totalsSummary.running, language, 0)} · {t("جاهز للبدء", "Ready")}: {number(totalsSummary.waitingStart, language, 0)}</small>
+      </div>
+      <div className="plan-kpi">
+        <span className="plan-kpi-label">{t("إنجاز الأوامر النشطة", "Active completion")}</span>
+        <strong className="prod-number">{totalsSummary.pct}%</strong>
+        <div className="plan-progress-bar" aria-hidden="true"><div style={{ width: `${totalsSummary.pct}%` }} /></div>
+      </div>
+      <div className="plan-kpi">
+        <span className="plan-kpi-label">{t("المنتج / المخطط", "Produced / Planned")}</span>
+        <strong className="prod-number">{number(totalsSummary.producedKg, language, 0)} / {number(totalsSummary.plannedKg, language, 0)} kg</strong>
+        <small>{t("للأوامر التي بدأ تنفيذها", "For started orders")}</small>
+      </div>
+      <div className="plan-kpi">
+        <span className="plan-kpi-label">{text("rolls", language)}</span>
+        <strong className="prod-number">{number(state.totals?.rolls ?? state.rolls.length, language, 0)}</strong>
+        <small>{text("rollsUnitCount", language)}</small>
+      </div>
+      <Link href="/planning/plan" className="plan-kpi plan-kpi-link" title={t("الانتقال إلى تبويب التخطيط وتوزيع الطابور", "Open Planning & Queue Distribution tab")}>
+        <span className="plan-kpi-label"><ListOrdered aria-hidden="true" />{text("queue", language)}</span>
+        <strong className="prod-number">{number(state.queues.length, language, 0)}</strong>
+        <small>{t("فتح أداة التوزيع ←", "Open queue planner →")}</small>
+      </Link>
     </div>
-    <div className="prod-section-title"><h3>{text("started", language)} · {text("order", language)}</h3></div>
-    <div className="prod-list prod-management-list">
-      {activeOrders.length ? activeOrders.map(order => <article className="prod-order prod-management-order prod-management-active" key={order.id}>
-        <OrderSummary order={order} language={language} compactDuration />
-        <div className="prod-management-metrics">
-          <OrderActuals order={order} language={language} />
-          <div className="prod-measure"><span>{text("filmClosed", language)}</span><strong>{order.film_closed_at ? text("completed", language) : text("running", language)}</strong><small className="prod-muted">{date(order.film_closed_at, language, true)}</small></div>
+
+    {/* Fast Search, Dropdown Filters & Display/Print Bar */}
+    <div className="plan-toolbar-card">
+      <div className="plan-filter-bar">
+        <div className="plan-search-box">
+          <Search aria-hidden="true" />
+          <input
+            type="search"
+            value={searchQuery}
+            maxLength={120}
+            placeholder={t("بحث سريع برقم الأمر، طلب العميل، العميل أو المنتج…", "Quick search order, customer or product…")}
+            onChange={e => setSearchQuery(e.target.value)}
+            aria-label={t("بحث في أوامر الإنتاج", "Search production orders")}
+          />
         </div>
-        <ProductionHistory kind="rolls" title={`${text("allRolls",language)} · ${number(order.roll_count??0,language,0)}`} orderId={order.id} language={language} refresh={state}/>
-      </article>) : <Empty title={text("noRows", language)} />}
-    </div>
-    <div className="prod-section-title"><h3>{text("start", language)} · {text("order", language)}</h3></div>
-    <div className="prod-list prod-management-list">
-      {unrecorded.length ? unrecorded.map(order => <article className="prod-order prod-management-order prod-management-unstarted" key={order.id}>
-        <OrderSummary order={order} language={language} compactDuration />
-        <div className="prod-management-metrics">
-          <div className="prod-measure"><span>{text("planned", language)}</span><strong>{number(order.final_quantity_kg, language)} kg</strong></div>
-          <div className="prod-measure"><span>{text("produced", language)}</span><strong>{text("unrecorded", language)}</strong></div>
-          <div className="prod-measure"><span>{text("productionStatus", language)}</span><strong>{text(order.status,language)}</strong></div>
+        <select value={sectionFilter} onChange={e => setSectionFilter(e.target.value as "all" | "active" | "unstarted")} aria-label={t("القسم", "Section")}>
+          <option value="all">{t("كل الأوامر", "All orders")} ({number(activeOrders.length + unrecorded.length, language, 0)})</option>
+          <option value="active">{t("قيد التنفيذ", "Started")} ({number(activeOrders.length, language, 0)})</option>
+          <option value="unstarted">{t("بانتظار البدء", "Unstarted")} ({number(unrecorded.length, language, 0)})</option>
+        </select>
+        <select value={stageFilter} onChange={e => setStageFilter(e.target.value)} aria-label={t("المرحلة", "Stage")}>
+          <option value="">{t("كل المراحل", "All stages")}</option>
+          <option value="film">{text("film", language)}</option>
+          <option value="printing">{text("printing", language)}</option>
+          <option value="cutting">{text("cutting", language)}</option>
+          <option value="done">{text("completed", language)}</option>
+        </select>
+        <select value={sortBy} onChange={e => setSortBy(e.target.value as typeof sortBy)} aria-label={t("الترتيب", "Sort")}>
+          <option value="recent">{t("الترتيب الافتراضي", "Default order")}</option>
+          <option value="progress_desc">{t("الأعلى إنجازاً", "Highest progress")}</option>
+          <option value="progress_asc">{t("الأقل إنجازاً", "Lowest progress")}</option>
+          <option value="qty_desc">{t("الأكبر كمية", "Largest quantity")}</option>
+        </select>
+        {hasFilters && (
+          <button type="button" className="prod-btn quiet plan-clear-btn" onClick={clearFilters} title={t("مسح الفلاتر", "Clear filters")}>
+            <FilterX aria-hidden="true" />
+            {t("مسح", "Clear")}
+          </button>
+        )}
+      </div>
+      <div className="plan-toolbar-actions">
+        <div className="plan-view-toggle" role="group" aria-label={t("طريقة العرض", "Display mode")}>
+          <button type="button" className={displayMode === "cards" ? "active" : ""} onClick={() => setDisplayMode("cards")} title={t("عرض البطاقات (3 في الصف)", "Compact cards view")}>
+            <LayoutGrid aria-hidden="true" />
+            <span>{t("بطاقات", "Cards")}</span>
+          </button>
+          <button type="button" className={displayMode === "table" ? "active" : ""} onClick={() => setDisplayMode("table")} title={t("عرض جدولي قابل للتحديد والطباعة", "Selectable & printable table view")}>
+            <Table2 aria-hidden="true" />
+            <span>{t("جدول", "Table")}</span>
+          </button>
         </div>
-        {canManage && canStartFilmProductionOrder(order) && <button className="prod-btn" disabled={write.saving} onClick={() => start(order)}><Factory />{text("start", language)}</button>}
-      </article>) : <Empty title={text("noRows", language)} />}
+        <button type="button" className="prod-btn secondary" onClick={handlePrintOrders} disabled={visibleOrders.length === 0} title={t("طباعة تقرير A4 بشعار المصنع", "Print A4 report with factory branding")}>
+          <Printer aria-hidden="true" />
+          {selectedOrderIds.size > 0
+            ? `${t("طباعة المحدد", "Print selected")} (${number(selectedOrderIds.size, language, 0)})`
+            : t("طباعة A4", "Print A4")}
+        </button>
+      </div>
     </div>
+
+    {displayMode === "table" ? (
+      <section className="prod-card plan-card">
+        <div className="prod-card-head plan-card-head">
+          <h3>{t("جدول أوامر الإنتاج", "Production Orders Table")}</h3>
+          <span className="plan-count-badge">{number(visibleOrders.length, language, 0)} {text("ordersUnit", language)}</span>
+        </div>
+        <div className="prod-card-body">
+          {visibleOrders.length > 0 ? (
+            <div className="prod-table-wrap plan-table-wrap">
+              <table className="prod-table plan-a4-table">
+                <thead>
+                  <tr>
+                    <th className="plan-col-check">
+                      <input type="checkbox" checked={visibleOrders.length > 0 && visibleOrders.every(o => selectedOrderIds.has(o.id))} onChange={toggleSelectAllOrders} aria-label={t("تحديد الكل", "Select all")} />
+                    </th>
+                    <th>{text("order", language)}</th>
+                    <th>{t("العميل والمنتج", "Customer & product")}</th>
+                    <th>{text("stage", language)}</th>
+                    <th>{t("المخطط / المنتج", "Planned / Produced")}</th>
+                    <th>{t("الطابور", "Queue")}</th>
+                    <th>{t("الحالة", "Status")}</th>
+                    <th className="plan-col-actions">{t("إجراء", "Action")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleOrders.map(order => {
+                    const pct = progressOf(order);
+                    const isSelected = selectedOrderIds.has(order.id);
+                    return (
+                      <tr key={order.id} className={isSelected ? "is-selected" : undefined}>
+                        <td className="plan-col-check">
+                          <input type="checkbox" checked={isSelected} onChange={() => toggleOrderRow(order.id)} aria-label={`${t("تحديد", "Select")} ${order.production_order_number}`} />
+                        </td>
+                        <td>
+                          <div className="plan-cell-stack">
+                            <strong className="prod-number">{order.production_order_number}</strong>
+                            <small className="prod-number">{order.order_number}</small>
+                          </div>
+                        </td>
+                        <td>
+                          <div className="plan-cell-stack">
+                            <strong>{customerName(order, language)}</strong>
+                            <small>{orderProduct(order, language)}</small>
+                          </div>
+                        </td>
+                        <td>{order.stage ? <span className={`plan-stage-badge stage-${order.stage}`}>{text(order.stage, language)}</span> : "—"}</td>
+                        <td>
+                          {order.started_at ? (
+                            <div className="plan-progress-cell">
+                              <div className="plan-progress-nums prod-number">
+                                <span>{number(order.produced_kg, language)} / {number(order.final_quantity_kg, language)} kg</span>
+                                <b>{pct}%</b>
+                              </div>
+                              <div className="plan-progress-bar" aria-hidden="true"><div style={{ width: `${pct}%` }} /></div>
+                            </div>
+                          ) : (
+                            <span className="prod-number">{number(order.final_quantity_kg, language)} kg</span>
+                          )}
+                        </td>
+                        <td>{renderQueueBadge(order) ?? <span className="prod-muted">—</span>}</td>
+                        <td><span className={`plan-status-pill status-${order.status}`}>{text(order.status, language)}</span></td>
+                        <td className="plan-col-actions">
+                          {canManage && canStartFilmProductionOrder(order) ? (
+                            <button type="button" className="prod-btn plan-quick-add-btn" disabled={write.saving} onClick={() => start(order)} title={text("start", language)}>
+                              <Factory aria-hidden="true" />
+                              {t("بدء", "Start")}
+                            </button>
+                          ) : <span className="prod-muted">—</span>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : <Empty title={text("noRows", language)} />}
+        </div>
+      </section>
+    ) : (
+      <>
+        {sectionFilter !== "unstarted" && <>
+          <div className="prod-section-title">
+            <h3>{text("started", language)} · {text("order", language)} <span className="plan-count-badge">{number(activeOrders.length, language, 0)}</span></h3>
+          </div>
+          <div className="prod-list prod-management-list">
+            {activeOrders.length ? activeOrders.map(order => {
+              const pct = progressOf(order);
+              return <article className="prod-order prod-management-order prod-management-active" key={order.id}>
+                <OrderSummary order={order} language={language} compactDuration />
+                <div className="plan-card-progress-row">
+                  <div className="plan-progress-bar" aria-hidden="true"><div style={{ width: `${pct}%` }} /></div>
+                  <strong className="prod-number">{pct}%</strong>
+                  {renderQueueBadge(order)}
+                </div>
+                <div className="prod-management-metrics">
+                  <OrderActuals order={order} language={language} />
+                  <div className="prod-measure"><span>{text("filmClosed", language)}</span><strong>{order.film_closed_at ? text("completed", language) : text("running", language)}</strong><small className="prod-muted">{date(order.film_closed_at, language, true)}</small></div>
+                </div>
+                <ProductionHistory kind="rolls" title={`${text("allRolls",language)} · ${number(order.roll_count??0,language,0)}`} orderId={order.id} language={language} refresh={state}/>
+              </article>;
+            }) : <Empty title={text("noRows", language)} />}
+          </div>
+        </>}
+
+        {sectionFilter !== "active" && <>
+          <div className="prod-section-title">
+            <h3>{text("start", language)} · {text("order", language)} <span className="plan-count-badge">{number(unrecorded.length, language, 0)}</span></h3>
+          </div>
+          <div className="prod-list prod-management-list">
+            {unrecorded.length ? unrecorded.map(order => <article className="prod-order prod-management-order prod-management-unstarted" key={order.id}>
+              <OrderSummary order={order} language={language} compactDuration />
+              {renderQueueBadge(order) && <div className="plan-card-progress-row">{renderQueueBadge(order)}</div>}
+              <div className="prod-management-metrics">
+                <div className="prod-measure"><span>{text("planned", language)}</span><strong>{number(order.final_quantity_kg, language)} kg</strong></div>
+                <div className="prod-measure"><span>{text("produced", language)}</span><strong>{text("unrecorded", language)}</strong></div>
+                <div className="prod-measure"><span>{text("productionStatus", language)}</span><strong>{text(order.status,language)}</strong></div>
+              </div>
+              {canManage && canStartFilmProductionOrder(order) && <button className="prod-btn" disabled={write.saving} onClick={() => start(order)}><Factory />{text("start", language)}</button>}
+            </article>) : <Empty title={text("noRows", language)} />}
+          </div>
+        </>}
+      </>
+    )}
+
     <ProductionHistory kind="orders" title={language==="en"?"Order history":"تاريخ أوامر الإنتاج"} language={language} refresh={state}/>
     <ProductionHistory kind="rolls" title={text("allRolls",language)} language={language} refresh={state}/>
-    <Card title={text("queue", language)}>
-      {canManage ? <form onSubmit={assign} className="prod-form-grid">
-        <div className="prod-field"><label htmlFor="queue-order">{text("order", language)}</label><select id="queue-order" required value={queueOrder} onChange={event => setQueueOrder(event.target.value)}><option value="">{text("chooseOrder", language)}</option>{assignable.map(order => <option key={order.id} value={order.id}>{order.production_order_number} · {order.order_number}</option>)}</select></div>
-        <div className="prod-field"><label htmlFor="queue-stage">{text("stageSelect", language)}</label><select id="queue-stage" value={queueStage} onChange={event => setQueueStage(event.target.value as ProductionStage)}><option value="film">{text("film", language)}</option><option value="printing">{text("printing", language)}</option><option value="cutting">{text("cutting", language)}</option></select></div>
-        <div className="prod-field"><label htmlFor="queue-machine">{text("machine", language)}</label><select id="queue-machine" required value={queueMachine} onChange={event => setQueueMachine(event.target.value)}><option value="">{text("chooseMachine", language)}</option>{machines.map(machine => <option key={machine.id} value={machine.id}>{machineName(machine, language)} · {machine.id}</option>)}</select></div>
-        <div className="prod-savebar"><button className="prod-btn" type="submit" disabled={write.saving || !queueMachine}><Plus />{text("assign", language)}</button></div>
-      </form> : <div className="prod-muted">{text("readonly", language)}</div>}
-      <div className="prod-section-title"><h3>{text("queueList", language)}</h3></div>
-      {state.queues.length ? <div className="prod-table-wrap"><table className="prod-table"><thead><tr><th>{text("stageSelect", language)}</th><th>{text("machine", language)}</th><th>{text("order", language)}</th><th>{text("position", language)}</th><th /></tr></thead><tbody>{[...state.queues].sort((a,b)=>a.stage.localeCompare(b.stage)||a.machine_id.localeCompare(b.machine_id)||a.position-b.position).map((queue) => {
-        const siblings = state.queues.filter(item => item.stage === queue.stage && item.machine_id === queue.machine_id).sort((a,b)=>a.position-b.position);
-        const order = state.orders.find(item => item.id === queue.production_order_id);
-        return <tr key={queue.id}><td>{text(queue.stage,language)}</td><td>{machineName(machineById.get(queue.machine_id),language)}</td><td>{order?.production_order_number ?? queue.production_order_id}</td><td>{queue.position}</td><td><div className="prod-inline">{canManage && <><button className="prod-btn quiet" aria-label={text("up",language)} disabled={write.saving || siblings[0]?.id === queue.id} onClick={() => updatePosition(queue.id,-1)}><ArrowUp /></button><button className="prod-btn quiet" aria-label={text("down",language)} disabled={write.saving || siblings.at(-1)?.id === queue.id} onClick={() => updatePosition(queue.id,1)}><ArrowDown /></button><button className="prod-btn danger" disabled={write.saving} onClick={() => remove(queue.id)}><X />{text("remove",language)}</button></>}</div></td></tr>;
-      })}</tbody></table></div> : <Empty title={text("noQueue",language)} />}
-    </Card>
   </>;
 }
 
@@ -614,20 +931,31 @@ export default function ProductionPage({user,view,rollId,moduleContext="producti
   const language=i18n.language==="en"?"en":"ar";
   const [machineSlot,setMachineSlot]=useState<HTMLDivElement|null>(null);
   const allowed = moduleContext === "planning"
-    ? view === "management" && canOpenPlanningView(user, "management")
+    ? (view === "management" || view === "planning") && canOpenPlanningView(user, view)
     : moduleContext === "warehouse"
     ? view === "roll"
       ? canOpenWarehouseView(user,"hall") || canOpenWarehouseView(user,"warehouse")
       : (view === "hall" || view === "warehouse") && canOpenWarehouseView(user,view)
-    : view !== "management" && canOpenProductionView(user, view);
+    : view !== "management" && view !== "planning" && canOpenProductionView(user, view);
   const visibleViews = moduleContext === "planning" ? availablePlanningViews(user) : moduleContext === "warehouse" ? availableWarehouseViews(user) : availableProductionViews(user);
   const returnPath = moduleContext === "warehouse" ? initialWarehousePath(user) : null;
-  const data=useProductionState(allowed,view);
+  const stateScope = view === "planning" ? "management" : view;
+  const data=useProductionState(allowed,stateScope);
   const state=data.state;
+  const planningTabIcon = (destination: string) =>
+    destination === "management" ? <Factory /> : destination === "planning" ? <ListOrdered /> : <Activity />;
+  const planningTabLabel = (destination: string) =>
+    destination === "planning" ? text("planningTab", language) : text(destination, language);
   return <section className={`production production-app${moduleContext === "planning" ? " planning-page" : ""}${moduleContext === "warehouse" ? " warehouse-context" : ""}`}>
     {moduleContext === "planning" ? <>
       <PlanningHeader title={text("planning", language)} description={text("intro", language)} refreshLabel={text("reload", language)} onRefresh={() => void data.reload()} refreshing={data.loading} />
-      <PlanningNavigation label={text("planning", language)} tabs={visibleViews.map(({ view: destination, href }) => ({ href, label: text(destination, language), active: view === destination }))} />
+      <PlanningNavigation label={text("planning", language)} tabs={visibleViews.map(({ view: destination, href }) => ({
+        href,
+        label: planningTabLabel(destination),
+        active: view === destination,
+        icon: planningTabIcon(destination),
+        badge: destination === "planning" && state ? state.queues.length : undefined,
+      }))} />
     </> : <>
       <Header view={view} language={language} refreshing={data.loading} onRefresh={()=>void data.reload()} machineSlotRef={setMachineSlot} moduleContext={moduleContext}>
         {moduleContext === "production" && view!=="management"&&canOpenPlanningView(user,"management")&&<Link className="prod-btn secondary" href="/planning"><ChevronRight/>{text("goManagement",language)}</Link>}
@@ -643,6 +971,7 @@ export default function ProductionPage({user,view,rollId,moduleContext="producti
       <>
         {data.error&&<ErrorBanner message={data.error} retry={()=>void data.reload()} language={language}/>}
         {view==="management"&&<Management state={state} user={user} language={language} reload={data.reload}/>}
+        {view==="planning"&&<PlanningQueuesTab state={state} user={user} language={language} reload={data.reload}/>}
         {(view==="film"||view==="printing"||view==="cutting")&&<OperatorBoard state={state} user={user} stage={view} language={language} reload={data.reload} machineSlot={machineSlot}/>}
         {view==="hall"&&<HallView state={state} user={user} language={language} reload={data.reload}/>}
         {view==="warehouse"&&<Warehouse state={state} user={user} language={language} reload={data.reload}/>}
