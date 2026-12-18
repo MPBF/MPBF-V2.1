@@ -17,6 +17,7 @@ import { createMcpServerRouter } from "./integrations/mcp-server";
 import type { Database } from "./integrations/common";
 import { apiErrorHandler } from "./middleware/api-error-handler";
 import { createLegacyDomainRedirect } from "./middleware/legacy-domain-redirect";
+import { monitoringMiddleware } from "./monitoring/tracker";
 import { logSafeError } from "./utils/safe-error-log";
 
 const app = express();
@@ -91,9 +92,16 @@ app.use("/api", (req, res, next) => {
 });
 
 app.use("/api", populateUser);
+app.use("/api", monitoringMiddleware);
 app.use("/api", enforcePasswordChange);
 app.use("/api", api);
 app.use("/api", (_req, res) => res.status(404).json({ message: "المسار غير موجود" }));
+
+// Also track guest/page visits outside /api without touching API routes twice
+app.use((req, res, next) => {
+  if (req.path.startsWith("/api")) return next();
+  return monitoringMiddleware(req, res, next);
+});
 
 app.use(apiErrorHandler);
 
