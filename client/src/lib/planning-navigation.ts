@@ -3,6 +3,7 @@ import { canMonitorProduction } from "../../../shared/production-monitoring";
 
 export const planningViews = [
   { view: "management", href: "/planning", permissions: ["view_production", "manage_production", "admin"] },
+  { view: "planning", href: "/planning/plan", permissions: ["view_production", "manage_production", "admin"] },
   { view: "monitoring", href: "/planning/monitoring", permissions: ["admin"] },
 ] as const;
 

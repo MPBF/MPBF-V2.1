@@ -1093,6 +1093,7 @@ function App() {
     <Route path="/production/mixing"><RawMixingPage user={productionUser} /></Route>
     <Route path="/production/monitoring"><Redirect to="/planning/monitoring" replace /></Route>
     <Route path="/planning/monitoring"><ProductionMonitoringPage user={productionUser} /></Route>
+    <Route path="/planning/plan"><ProductionPage user={productionUser} view="planning" moduleContext="planning" /></Route>
     <Route path="/warehouse/raw-materials"><RawInventoryPage user={productionUser} /></Route>
     <Route path="/warehouse/customer-deliveries"><CustomerDeliveriesPage user={productionUser} /></Route>
     <Route path="/production/hall"><Redirect to="/warehouse/hall" replace /></Route>
