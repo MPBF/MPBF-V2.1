@@ -103,9 +103,23 @@ const categoriesWrite = requireAnyPermission("manage_categories", "manage_defini
 const itemsWrite = requireAnyPermission("manage_items", "manage_definitions", "manage_customers", "manage_orders", "admin");
 const masterBatchWrite = requireAnyPermission("manage_master_batch", "manage_definitions", "manage_customers", "manage_orders", "admin");
 
-const positiveWhole = z.string().regex(/^\d+$/, "يجب إدخال عدد صحيح دون كسور")
-  .refine((value) => Number(value) > 0, "يجب أن تكون القيمة أكبر من صفر").nullish();
-const nonnegativeWhole = z.string().regex(/^\d+$/, "يجب إدخال عدد صحيح دون كسور").nullish();
+const normalizeWholeString = (value: unknown) => {
+  if (typeof value === "number" && Number.isInteger(value)) return String(value);
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return /^\d+\.0+$/.test(trimmed) ? trimmed.replace(/\.0+$/, "") : trimmed;
+  }
+  return value;
+};
+const positiveWhole = z.preprocess(
+  normalizeWholeString,
+  z.string().regex(/^\d+$/, "يجب إدخال عدد صحيح دون كسور")
+    .refine((value) => Number(value) > 0, "يجب أن تكون القيمة أكبر من صفر").nullish(),
+);
+const nonnegativeWhole = z.preprocess(
+  normalizeWholeString,
+  z.string().regex(/^\d+$/, "يجب إدخال عدد صحيح دون كسور").nullish(),
+);
 const positiveDecimalString = (maxIntegerDigits: number, maxDecimalDigits: number) => z.string()
   .regex(new RegExp(`^\\d{1,${maxIntegerDigits}}(?:\\.\\d{1,${maxDecimalDigits}})?$`))
   .refine((value) => Number(value) > 0, "يجب أن تكون القيمة أكبر من صفر").nullish();
