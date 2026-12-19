@@ -94,7 +94,7 @@ export type PlanningQueuesTabProps = {
 export function PlanningQueuesTab({ state, user, language, reload }: PlanningQueuesTabProps) {
   const en = language === "en";
   const t = useCallback((ar: string, english: string) => (en ? english : ar), [en]);
-  const canManage = hasProductionPermission(user, "manage_production");
+  const canManage = hasProductionPermission(user, "manage_production") || user.permissions.includes("manage_planning");
 
   // Assignment form state
   const [queueStage, setQueueStage] = useState<ProductionStage>("film");
