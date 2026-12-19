@@ -56,7 +56,7 @@ const idSchema = z.coerce.number().int().positive().max(2147483647);
 export function createToolsRouter(db: Database = pool as unknown as Database) {
   const router = Router();
   const guard = [
-    requirePermission("admin"),
+    requirePermission("admin", "view_tools"),
     (_req: any, res: any, next: any) => {
       res.set("Cache-Control", "no-store");
       next();

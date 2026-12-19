@@ -4,7 +4,7 @@ import { pool } from "../db";
 import { endpoint, httpError, type Database } from "../integrations/common";
 import { isWarehouseOnlyAccount } from "../../shared/warehouse-access";
 
-const MY_ORDERS_PERMISSIONS = ["view_my_orders", "view_orders", "manage_orders", "admin"] as const;
+const MY_ORDERS_PERMISSIONS = ["view_my_orders", "admin"] as const;
 
 function canSwitchRepScope(user: { permissions?: readonly string[] | null }): boolean {
   const perms = user.permissions ?? [];

@@ -135,7 +135,7 @@ function buildOpenApiSpec() {
 
 export function createIntegrationRouter(db: Database = pool as unknown as Database) {
   const router = Router();
-  router.use(requirePermission("admin"));
+  router.use(requirePermission("admin", "manage_api_integrations"));
   router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
 
   // Unified Overview & Runtime Endpoints

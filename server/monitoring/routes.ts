@@ -16,7 +16,7 @@ import {
 
 export function createMonitoringRouter(db: Database = pool as unknown as Database) {
   const router = Router();
-  router.use(requirePermission("admin"));
+  router.use(requirePermission("admin", "view_system_monitoring"));
   router.use((_req, res, next) => {
     res.set("Cache-Control", "no-store");
     next();
