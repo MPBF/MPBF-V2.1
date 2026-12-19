@@ -714,6 +714,17 @@ function OperatorBoard({ state,user,stage,language,reload,machineSlot }: {state:
       throw error;
     }),"started");
   };
+  const canForceCloseFilm = stage === "film" && hasProductionPermission(user, "manage_production");
+  const closeFilmEarly = (order: ProductionOrderRecord) => {
+    if (!canForceCloseFilm) return;
+    const remaining = Math.max(0, Number(order.final_quantity_kg ?? 0) - Number(order.produced_kg ?? 0));
+    const remainingText = formatWholeNumber(remaining);
+    const confirmMsg = language === "en"
+      ? `Close film stage for production order ${order.production_order_number} without completing the remaining ${remainingText} kg? No more film rolls can be added after closing.`
+      : `هل تريد إنهاء مرحلة الفيلم لأمر الإنتاج ${order.production_order_number} دون إكمال الكمية المتبقية (${remainingText} كجم)؟ لن يمكن إضافة رولات فيلم جديدة بعد الإنهاء.`;
+    if (!window.confirm(confirmMsg)) return;
+    void write.perform({ op: "close-film", order: order.id }, requestId => productionApi.closeFilm(order.id, requestId), "saved");
+  };
   const machinePicker=<MachinePicker userId={user.id} stage={stage} machines={machines} language={language} selected={selectedMachine} onSelect={setSelectedMachine}/>;
   return <>
     {(write.error||write.success)&&(write.error?<ErrorBanner message={write.error} language={language} retry={()=>void write.retry()}/>:<div className="prod-success" role="status">{write.success}</div>)}
@@ -724,7 +735,7 @@ function OperatorBoard({ state,user,stage,language,reload,machineSlot }: {state:
       orders={[...orders,...readyFilmOrders].sort((a,b)=>priority(a.id)-priority(b.id)||a.id-b.id)}
       rolls={state.rolls}
       readyIds={new Set(readyFilmOrders.map(order=>order.id))}
-      language={language} canOperate={canOperate} saving={write.saving} selectedMachine={selectedMachine}
+      language={language} canOperate={canOperate} canForceCloseFilm={canForceCloseFilm} saving={write.saving} selectedMachine={selectedMachine}
       weights={weights} last={last} inline={inline} inlinePrinterAvailable={!!inlinePrinter(selectedMachine)}
       text={key=>text(key,language)} number={value=>formatWholeNumber(value==null?value:latinDigits(String(value)))}
       productName={order=>orderProduct(order,language)}
@@ -732,7 +743,7 @@ function OperatorBoard({ state,user,stage,language,reload,machineSlot }: {state:
       onWeight={(id,value)=>setWeights(values=>({...values,[id]:value}))}
       onLast={(id,value)=>setLast(values=>({...values,[id]:value}))}
       onInline={(id,value)=>setInline(values=>({...values,[id]:value}))}
-      onRecord={recordFilm} onStart={startFilm}
+      onRecord={recordFilm} onStart={startFilm} onCloseFilm={closeFilmEarly}
     />:
     <RollOperatorOrders
       key={stage}
