@@ -63,7 +63,7 @@ export class ProductionExecutionService {
     });
   }
   closeFilm(actor: ProductionUser, id: number, input: { request_id: string }) {
-    permission(actor, "operate_film");
+    permission(actor, "manage_production");
     return mutate(this.pool, actor, `close-film:${id}`, input, async tx => {
       const [order] = await lockOrders(tx, [id]);
       const exec = await execution(tx, id);
