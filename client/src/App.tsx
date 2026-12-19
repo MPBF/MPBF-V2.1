@@ -1,6 +1,6 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Activity, ArrowRight, BellRing, Boxes, Copy, Database, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound } from "lucide-react";
+import { Activity, ArrowRight, BellRing, Boxes, ClipboardList, Copy, Database, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound } from "lucide-react";
 import { NOTIFICATION_PERMISSIONS } from "../../shared/notifications";
 import { PUNCHING_TYPE_OPTIONS } from "../../shared/customer-product-fields";
 import { NotificationUnread, useNotificationUnread } from "./components/NotificationUnread";
@@ -39,6 +39,7 @@ const ProductionPage = lazy(() => import("./pages/production/ProductionPage"));
 const RawMixingPage = lazy(() => import("./pages/production/RawMixingPage"));
 const ProductionMonitoringPage = lazy(() => import("./pages/production/ProductionMonitoringPage"));
 const AdminEventLogPanel = lazy(() => import("./components/AdminEventLogPanel"));
+const MyOrdersPage = lazy(() => import("./pages/MyOrdersPage"));
 const RawInventoryPage = lazy(() => import("./pages/warehouse/RawInventoryPage"));
 const CustomerDeliveriesPage = lazy(() => import("./pages/warehouse/CustomerDeliveriesPage"));
 const WarehousePage = lazy(() => import("./pages/warehouse/WarehousePage"));
@@ -200,6 +201,7 @@ const legacyDatabaseRead = ["view_legacy_database", "manage_legacy_database", "m
 const nav = [
   ["/", "لوحة الإدارة", Gauge, ["admin"]], ["/my-dashboard", "لوحة المستخدم", Users, []], ["/customers", "العملاء", Users, [...configs.customers.read, ...legacyDatabaseRead]],
   ["/orders", "الطلبات", FileText, [...configs.orders.read, ...configs.production.read]],
+  ["/my-orders", "طلباتي", ClipboardList, ["view_my_orders", "view_orders", "manage_orders", "admin"]],
   ["/production", "الإنتاج والتشغيل", Factory, ["admin", ...productionPermissions, "view_mixing", "manage_mixing"]],
   ["/planning", "التخطيط والمراقبة", Gauge, ["admin", "view_production", "manage_production"]],
   ["/warehouse", "المستودع", Boxes, ["view_production_hall", "view_finished_inventory", "receive_production", "manage_finished_warehouse", "view_raw_inventory", "manage_raw_materials"]],
@@ -1088,6 +1090,7 @@ function App() {
     <Route path="/products"><Redirect to="/customers?tab=products" replace /></Route>
     <Route path="/orders/:id/workflow">{params => <OrderWorkflowPage id={params.id} user={auth.user!} />}</Route>
     <Route path="/orders"><OrdersPage user={auth.user} /></Route>
+    <Route path="/my-orders">{can(auth.user, ["view_my_orders", "view_orders", "manage_orders", "admin"]) && !isWarehouseOnlyAccount(auth.user) ? <MyOrdersPage /> : <Redirect to="/my-dashboard" replace />}</Route>
     <Route path="/production/rolls/:id">{params => !productionHome && warehouseHome ? <Redirect to={`/warehouse/rolls/${params.id}`} replace /> : <ProductionPage user={productionUser} view="roll" rollId={params.id} />}</Route>
     <Route path="/production/film"><ProductionPage user={productionUser} view="film" /></Route>
     <Route path="/production/printing"><ProductionPage user={productionUser} view="printing" /></Route>
