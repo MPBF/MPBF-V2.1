@@ -8,7 +8,17 @@ export type OrderDetailProduct = Serialized<typeof customer_products.$inferSelec
   item: typeof items.$inferSelect | null;
   color: typeof master_batch_colors.$inferSelect | null;
 };
-export type OrderDetailProduction = Serialized<typeof production_orders.$inferSelect> & { product: OrderDetailProduct | null };
+export type ProductionOrderQuantities = {
+  film_kg: string;
+  printed_kg: string;
+  cut_kg: string;
+  warehouse_kg: string;
+  delivered_kg: string;
+};
+export type OrderDetailProduction = Serialized<typeof production_orders.$inferSelect> & {
+  product: OrderDetailProduct | null;
+  quantities?: ProductionOrderQuantities;
+};
 export type OrderDetails = {
   order: Serialized<Omit<typeof orders.$inferSelect, "share_token">>;
   customer: Serialized<typeof customers.$inferSelect> | null;

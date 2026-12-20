@@ -1045,6 +1045,12 @@ const english: Record<string, string> = {
   "انصراف مفقود": "Missing checkout",
   "لا توجد طلبات مطابقة للتصفية الحالية.": "No requests match the current filter.",
   "إعادة تعيين التصفية": "Reset filters",
+  "اللون والمادة": "Color & material",
+  "الكميات": "Quantities",
+  "إجمالي الكميات": "Total quantities",
+  "المقطع": "Cut",
+  "المخزن": "Warehouse",
+  "المسلم": "Delivered",
 };
 
 export default english;
