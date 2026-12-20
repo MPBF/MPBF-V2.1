@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Activity, ChevronRight, Factory, FilterX, LayoutGrid, ListOrdered, Plus, Printer, RefreshCw, Search, Settings2, Table2, X } from "lucide-react";
+import { Activity, CheckCircle2, ChevronRight, Factory, FilterX, LayoutGrid, ListOrdered, Lock, Plus, Printer, RefreshCw, Search, Settings2, Table2, X } from "lucide-react";
 import { Link } from "wouter";
 import FilmOperatorOrders from "./FilmOperatorOrders";
 import RollOperatorOrders from "./RollOperatorOrders";
@@ -327,6 +327,30 @@ function Management({ state, user, language, reload }: { state: ProductionState;
     if (!window.confirm(text("startConfirm", language))) return;
     void write.perform({ op: "start", order: order.id }, requestId => productionApi.start(order.id, requestId), "started");
   };
+  const closeFilmForOrder = (order: ProductionOrderRecord) => {
+    if (!canManage || !order.started_at || order.film_closed_at || (order.roll_count ?? 0) <= 0) return;
+    const msg = en
+      ? `Close film for ${order.production_order_number}? No more film rolls can be added, and if all rolls are already finished the order will complete.`
+      : `إغلاق مرحلة الفيلم لأمر الإنتاج ${order.production_order_number}؟ لن يمكن إضافة رولات فيلم جديدة، وإذا كانت كل الرولات مكتملة سيكتمل الأمر تلقائياً.`;
+    if (!window.confirm(msg)) return;
+    void write.perform({ op: "close-film", order: order.id }, requestId => productionApi.closeFilm(order.id, requestId), "created");
+  };
+  const forceCloseProductionOrder = (order: ProductionOrderRecord) => {
+    if (!canManage || unstartableProductionStatuses.has(order.status)) return;
+    const msg = en
+      ? `Force-complete production order ${order.production_order_number}?\nAll open rolls, film closure, and queues for this production order will be marked completed without fabricating missing weights.`
+      : `تأكيد الإقفال القسري لأمر الإنتاج ${order.production_order_number} وجعله مكتملاً؟\nسيتم إغلاق الفيلم وإقفال جميع الرولات المفتوحة وإزالة الطوابير التابعة له دون تلفيق أي أوزان غير مسجلة.`;
+    if (!window.confirm(msg)) return;
+    void write.perform({ op: "force-complete-order", order: order.id }, requestId => productionApi.forceCompleteProductionOrder(order.id, requestId), "created");
+  };
+  const forceCloseRoll = (roll: ProductionRollRecord) => {
+    if (!canManage || roll.stage === "done") return;
+    const msg = en
+      ? `Force-complete roll ${roll.roll_number}?\nIts stage will be set to done without inventing unrecorded printing/cutting data.`
+      : `تأكيد الإقفال القسري للرول ${roll.roll_number} وجعله مكتملاً؟\nسيتم تحويل مرحلته إلى مكتمل دون إضافة بيانات طباعة أو قص غير مسجلة.`;
+    if (!window.confirm(msg)) return;
+    void write.perform({ op: "force-complete-roll", roll: roll.id }, requestId => productionApi.forceCompleteRoll(roll.id, requestId), "created");
+  };
 
   const hasFilters = Boolean(searchQuery.trim() || sectionFilter !== "all" || stageFilter || sortBy !== "recent");
   const clearFilters = () => { setSearchQuery(""); setSectionFilter("all"); setStageFilter(""); setSortBy("recent"); };
@@ -565,12 +589,27 @@ function Management({ state, user, language, reload }: { state: ProductionState;
                         <td>{renderQueueBadge(order) ?? <span className="prod-muted">—</span>}</td>
                         <td><span className={`plan-status-pill status-${order.status}`}>{text(order.status, language)}</span></td>
                         <td className="plan-col-actions">
-                          {canManage && canStartFilmProductionOrder(order) ? (
-                            <button type="button" className="prod-btn plan-quick-add-btn" disabled={write.saving} onClick={() => start(order)} title={text("start", language)}>
-                              <Factory aria-hidden="true" />
-                              {t("بدء", "Start")}
-                            </button>
-                          ) : <span className="prod-muted">—</span>}
+                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                            {canManage && canStartFilmProductionOrder(order) && (
+                              <button type="button" className="prod-btn plan-quick-add-btn" disabled={write.saving} onClick={() => start(order)} title={text("start", language)}>
+                                <Factory aria-hidden="true" />
+                                {t("بدء", "Start")}
+                              </button>
+                            )}
+                            {canManage && order.started_at && !order.film_closed_at && (order.roll_count ?? 0) > 0 && (
+                              <button type="button" className="prod-btn secondary plan-quick-add-btn" disabled={write.saving} onClick={() => closeFilmForOrder(order)} title={t("إغلاق مرحلة الفيلم", "Close film stage")}>
+                                <Lock aria-hidden="true" />
+                                {t("إغلاق الفيلم", "Close film")}
+                              </button>
+                            )}
+                            {canManage && !unstartableProductionStatuses.has(order.status) && (
+                              <button type="button" className="prod-btn secondary plan-quick-add-btn" disabled={write.saving} onClick={() => forceCloseProductionOrder(order)} title={t("إقفال أمر الإنتاج قسرياً وجعله مكتملاً", "Force-complete production order")}>
+                                <CheckCircle2 aria-hidden="true" />
+                                {t("إقفال قسري", "Force close")}
+                              </button>
+                            )}
+                            {!canManage && <span className="prod-muted">—</span>}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -601,7 +640,19 @@ function Management({ state, user, language, reload }: { state: ProductionState;
                   <OrderActuals order={order} language={language} />
                   <div className="prod-measure"><span>{text("filmClosed", language)}</span><strong>{order.film_closed_at ? text("completed", language) : text("running", language)}</strong><small className="prod-muted">{date(order.film_closed_at, language, true)}</small></div>
                 </div>
-                <ProductionHistory kind="rolls" title={`${text("allRolls",language)} · ${number(order.roll_count??0,language,0)}`} orderId={order.id} language={language} refresh={state}/>
+                {canManage && !unstartableProductionStatuses.has(order.status) && (
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+                    {!order.film_closed_at && (order.roll_count ?? 0) > 0 && (
+                      <button type="button" className="prod-btn secondary" disabled={write.saving} onClick={() => closeFilmForOrder(order)} title={t("إغلاق مرحلة الفيلم", "Close film stage")}>
+                        <Lock aria-hidden="true" />{t("إغلاق الفيلم", "Close film")}
+                      </button>
+                    )}
+                    <button type="button" className="prod-btn secondary" disabled={write.saving} onClick={() => forceCloseProductionOrder(order)} title={t("إقفال أمر الإنتاج قسرياً وجعله مكتملاً", "Force-complete production order")}>
+                      <CheckCircle2 aria-hidden="true" />{t("إقفال قسري (مكتمل)", "Force close")}
+                    </button>
+                  </div>
+                )}
+                <ProductionHistory kind="rolls" title={`${text("allRolls",language)} · ${number(order.roll_count??0,language,0)}`} orderId={order.id} language={language} refresh={state} onForceCompleteRoll={canManage ? forceCloseRoll : undefined} busy={write.saving}/>
               </article>;
             }) : <Empty title={text("noRows", language)} />}
           </div>
@@ -620,7 +671,16 @@ function Management({ state, user, language, reload }: { state: ProductionState;
                 <div className="prod-measure"><span>{text("produced", language)}</span><strong>{text("unrecorded", language)}</strong></div>
                 <div className="prod-measure"><span>{text("productionStatus", language)}</span><strong>{text(order.status,language)}</strong></div>
               </div>
-              {canManage && canStartFilmProductionOrder(order) && <button className="prod-btn" disabled={write.saving} onClick={() => start(order)}><Factory />{text("start", language)}</button>}
+              {canManage && (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+                  {canStartFilmProductionOrder(order) && <button className="prod-btn" disabled={write.saving} onClick={() => start(order)}><Factory />{text("start", language)}</button>}
+                  {!unstartableProductionStatuses.has(order.status) && (
+                    <button type="button" className="prod-btn secondary" disabled={write.saving} onClick={() => forceCloseProductionOrder(order)} title={t("إقفال أمر الإنتاج قسرياً وجعله مكتملاً", "Force-complete production order")}>
+                      <CheckCircle2 aria-hidden="true" />{t("إقفال قسري (مكتمل)", "Force close")}
+                    </button>
+                  )}
+                </div>
+              )}
             </article>) : <Empty title={text("noRows", language)} />}
           </div>
         </>}
@@ -628,7 +688,7 @@ function Management({ state, user, language, reload }: { state: ProductionState;
     )}
 
     <ProductionHistory kind="orders" title={language==="en"?"Order history":"تاريخ أوامر الإنتاج"} language={language} refresh={state}/>
-    <ProductionHistory kind="rolls" title={text("allRolls",language)} language={language} refresh={state}/>
+    <ProductionHistory kind="rolls" title={text("allRolls",language)} language={language} refresh={state} onForceCompleteRoll={canManage ? forceCloseRoll : undefined} busy={write.saving}/>
   </>;
 }
 
@@ -896,12 +956,29 @@ function HallView({state,user,language,reload}:{state:ProductionState;user:Produ
 }
 function RollDetail({rollId,user,language,state,moduleContext}:{rollId:string;user:ProductionUser;language:string;state:ProductionState|null;moduleContext:"production"|"warehouse"}) {
   const [roll,setRoll]=useState<ProductionRollDetail|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(""),[qr,setQr]=useState(""),[qrUrl,setQrUrl]=useState("");
-  const [attempt,setAttempt]=useState(0);
+  const [attempt,setAttempt]=useState(0),[forcing,setForcing]=useState(false);
+  const canManage = hasProductionPermission(user, "manage_production");
   const allowed=moduleContext === "warehouse"
     ? canOpenWarehouseView(user,"hall") || canOpenWarehouseView(user,"warehouse")
     : hasProductionPermission(user,"view_production","manage_production","operate_film","operate_printing","operate_cutting","view_production_hall","receive_production","view_finished_inventory","manage_finished_warehouse");
   useEffect(()=>{let alive=true; if(!allowed){setLoading(false);return;}setLoading(true);productionApi.roll(rollId).then(value=>{if(alive){setRoll(value);setError("");}}).catch(cause=>{if(alive)setError(cause instanceof Error?cause.message:text("unknownRoll",language));}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[allowed,rollId,language,attempt]);
   useEffect(()=>{let alive=true;setQr("");setQrUrl("");if(!roll)return;void productionApi.qr(roll.id).then(value=>{if(alive){setQr(value.image);setQrUrl(value.url);}}).catch(cause=>{if(alive)setError(cause instanceof Error?cause.message:text("errorGeneric",language));});return()=>{alive=false;};},[roll,language]);
+  const handleForceCompleteRoll = async () => {
+    if (!roll || !canManage || roll.stage === "done" || forcing) return;
+    const msg = language === "en"
+      ? `Force-complete roll ${roll.roll_number}? Its stage will be marked done without inventing unrecorded printing/cutting data.`
+      : `تأكيد الإقفال القسري للرول ${roll.roll_number} وجعله مكتملاً؟ سيتم تحويل مرحلته إلى مكتمل دون إضافة بيانات طباعة أو قص غير مسجلة.`;
+    if (!window.confirm(msg)) return;
+    setForcing(true); setError("");
+    try {
+      await productionApi.forceCompleteRoll(roll.id, idempotencyKey());
+      setAttempt(v => v + 1);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : text("errorGeneric", language));
+    } finally {
+      setForcing(false);
+    }
+  };
   if(!allowed)return <Empty title={text("permission",language)}/>;
   if(loading)return <Loading language={language}/>;
   if(error)return <ErrorBanner message={error} language={language} retry={()=>setAttempt(value=>value+1)}/>;
@@ -933,7 +1010,15 @@ function RollDetail({rollId,user,language,state,moduleContext}:{rollId:string;us
       <div><span>{text("waste",language)}</span><strong>{number(roll.waste_kg,language)} kg</strong></div>
     </div>
     <FilmDurationSummary durations={roll.film_duration ? [roll.film_duration] : []} language={language} />
-    <div className="prod-savebar"><RollLabelControls rolls={[roll]} language={language} single /></div>
+    <div className="prod-savebar">
+      <RollLabelControls rolls={[roll]} language={language} single />
+      {canManage && roll.stage !== "done" && (
+        <button type="button" className="prod-btn secondary" disabled={forcing} onClick={() => void handleForceCompleteRoll()}>
+          <CheckCircle2 aria-hidden="true" />
+          {language === "en" ? "Force close roll" : "إقفال الرول قسرياً"}
+        </button>
+      )}
+    </div>
   </Card><aside className="prod-qr"><strong>{text("qr",language)}</strong>{qr?<img src={qr} alt={text("qr",language)}/>:<div className="prod-skeleton" style={{height:190,marginTop:12}}/>}<small>{qrUrl}</small></aside></div>;
 }
 

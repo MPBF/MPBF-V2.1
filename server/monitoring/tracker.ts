@@ -510,7 +510,7 @@ function classifyMutation(method: string, path: string): {
   let action: DbChangeAction =
     method === "DELETE" ? "delete" : method === "PUT" || method === "PATCH" ? "update" : "create";
   if (/(?:\/remove|\/delete|\/revoke|\/cancel)(?:\/|$)/.test(lower)) action = "delete";
-  else if (/(?:\/reorder|\/start|\/close-film|\/print|\/cut|\/rotate|\/toggle|\/approve|\/reject|\/status|\/folder)(?:\/|$)/.test(lower)) action = "update";
+  else if (/(?:\/reorder|\/start|\/close-film|\/force-complete|\/print|\/cut|\/rotate|\/toggle|\/approve|\/reject|\/status|\/folder)(?:\/|$)/.test(lower)) action = "update";
 
   const rules: Array<[RegExp, DbChangeDomain, string, string]> = [
     [/^\/api\/customers/, "customers", "العملاء", "Customers"],
