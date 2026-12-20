@@ -116,24 +116,24 @@ describe("central error logging privacy", () => {
       expect(response.headers.get("X-Error-Trace-Id")).toBe(recorded().traceId);
     });
 
-    test.each([401, 403])("preserves the safe authorization response (%i)", async (status) => {
+    test.each([401, 403])("preserves the safe authorization response (%i) without logging server error noise", async (status) => {
       thrown = Object.assign(new Error("غير مصرح"), { status });
       const response = await fetch(baseUrl + "/api/private");
       expect(response.status).toBe(status);
       expect(await response.json()).toEqual({ message: "غير مصرح" });
-      recorded();
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
-    test("preserves validation details without logging them", async () => {
+    test("preserves validation details without logging them as server errors", async () => {
       const issues = [{ code: "custom", path: ["name"], message: "قيمة غير صالحة" }];
       thrown = { name: "ZodError", issues, message: sql };
       const response = await fetch(baseUrl + "/api/orders");
       expect(response.status).toBe(400);
       expect(await response.json()).toEqual({ message: "البيانات المدخلة غير صالحة", details: issues });
-      expect(recorded().code).toBe("VALIDATION_ERROR");
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
-    test("preserves the started-production protection response", async () => {
+    test("preserves the started-production protection response without logging server error noise", async () => {
       thrown = new Error(sql, { cause: { code: "P0011" } });
       const response = await fetch(baseUrl + "/api/orders");
       expect(response.status).toBe(409);
@@ -141,18 +141,30 @@ describe("central error logging privacy", () => {
         message: "لا يمكن تعديل خطة أو حالة أمر بدأ تنفيذه أو حذف سجلاته؛ استخدم إجراءات الإنتاج",
         message_en: "A started production plan cannot be edited or deleted. Use the production actions.",
       });
-      expect(recorded().code).toBe("P0011");
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ["tax_number_length", "الرقم الضريبي يجب أن يتكون من 10 إلى 20 رقماً فقط", "Tax number must contain 10 to 20 digits only."],
+      ["unified_number_format", "الرقم الموحد يجب أن يتكون من 10 أرقام ويبدأ بالرقم 7", "Unified number must be 10 digits starting with 7."],
+      ["other_constraint", "بعض القيم المدخلة لا تطابق شروط البيانات المسموح بها", "Some entered values do not satisfy the allowed data constraints."],
+    ])("maps PostgreSQL 23514 (%s) to a clear 400 response without logging server error noise", async (constraint, message, message_en) => {
+      thrown = new Error(sql, { cause: { code: "23514", constraint } });
+      const response = await fetch(baseUrl + "/api/customers");
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ message, message_en });
+      expect(errorLog).not.toHaveBeenCalled();
     });
 
     test.each([["/api/orders", "16"], ["/api/customer-products/1", "16"], ["/api/other", "10"]])(
-      "preserves payload-size response for %s", async (path, limit) => {
+      "preserves payload-size response for %s without logging server error noise", async (path, limit) => {
         thrown = Object.assign(new Error(sql), { status: 413 });
         const response = await fetch(baseUrl + path);
         expect(response.status).toBe(413);
         expect(await response.json()).toEqual({
           message: `حجم البيانات أكبر من الحد المسموح به (${limit} ميجابايت)`,
         });
-        recorded();
+        expect(errorLog).not.toHaveBeenCalled();
       },
     );
   });
