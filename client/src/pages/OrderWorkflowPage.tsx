@@ -256,8 +256,8 @@ export default function OrderWorkflowPage({ id, user }: { id: string; user: Row 
         <span><small>{labels.delivery}</small><strong>{dateLabel(workflow.order.delivery_date, lang)}</strong></span>
         <span><small>{labels.status}</small><strong>{statusName(workflow.order.status, lang)}</strong></span>
         {canForceClose && !["completed", "delivered", "cancelled", "archived"].includes(workflow.order.status) && (
-          <button type="button" className="btn btn-primary" disabled={actionBusy} onClick={() => void forceCloseCustomerOrder()} style={{ marginInlineStart: "auto" }}>
-            <CheckCircle2 size={15} />{rtl ? "إقفال الطلب قسرياً (مكتمل)" : "Force complete order"}
+          <button type="button" className="btn btn-primary" disabled={actionBusy} onClick={() => void forceCloseCustomerOrder()} style={{ marginInlineStart: "auto" }} title={rtl ? "إقفال الطلب قسرياً وجعله مكتملاً" : "Force-complete this order"}>
+            <CheckCircle2 size={15} />{rtl ? "إقفال قسري" : "Force close"}
           </button>
         )}
       </div>}
@@ -303,8 +303,8 @@ export default function OrderWorkflowPage({ id, user }: { id: string; user: Row 
               <span>{labels.complete} <b>{formatNumber(order.completed_rolls)}</b></span>
               <span>{labels.pending} <b>{formatNumber(Math.max(0, order.roll_count - order.completed_rolls))}</b></span>
               {canForceClose && !["completed", "cancelled", "archived"].includes(order.status) && (
-                <button type="button" className="btn btn-muted" disabled={actionBusy} onClick={() => void forceCloseProductionOrder(order)} style={{ marginInlineStart: "auto", padding: "4px 10px", fontSize: "0.8rem" }}>
-                  <CheckCircle2 size={14} />{rtl ? "إقفال قسري (مكتمل)" : "Force complete"}
+                <button type="button" className="btn btn-muted" disabled={actionBusy} onClick={() => void forceCloseProductionOrder(order)} style={{ marginInlineStart: "auto", padding: "4px 10px", fontSize: "0.8rem" }} title={rtl ? "إقفال أمر الإنتاج قسرياً وجعله مكتملاً" : "Force-complete this production order"}>
+                  <CheckCircle2 size={14} />{rtl ? "إقفال قسري" : "Force close"}
                 </button>
               )}
             </div>

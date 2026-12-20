@@ -159,14 +159,14 @@ export default function FilmOperatorOrders(props: Props) {
                   {canForceCloseFilm && onCloseFilm && ((order.roll_count ?? 0) > 0 || (rollsByOrder.get(order.id)?.length ?? 0) > 0) && (
                     <button
                       type="button"
-                      className="prod-btn prod-btn-muted"
+                      className="prod-btn prod-btn-danger"
                       data-prod-force-close-film
                       disabled={saving}
                       title={language === "en" ? "Close film stage early without completing remaining kg (Admin / Production Manager only)" : "إنهاء مرحلة الفيلم دون إكمال الكمية المتبقية (خاص بالمدير ومدير الإنتاج)"}
                       onClick={() => onCloseFilm(order)}
                     >
                       <CheckCircle2 aria-hidden="true" />
-                      {language === "en" ? "Close film early" : "إنهاء الفيلم بدون إكمال الكمية"}
+                      {language === "en" ? "Close film" : "إنهاء الفيلم"}
                     </button>
                   )}
                 </div>}
@@ -174,11 +174,11 @@ export default function FilmOperatorOrders(props: Props) {
                   {rollsByOrder.get(order.id)!.map(roll => <div className="film-recorded-roll" key={roll.id} data-production-roll-id={roll.id}>
                     <div>
                       <Link className="prod-number film-recorded-roll-link" href={`/production/rolls/${roll.id}`}>{roll.roll_number}</Link>
-                      <strong><bdi dir="ltr">{number(roll.weight_kg)} kg</bdi></strong>
+                      <strong className="roll-weight-highlight"><bdi dir="ltr">{number(roll.weight_kg)} kg</bdi></strong>
                     </div>
                     <div className="film-recorded-roll-context">
                       <span data-roll-author>{language === "en" ? "By" : "بواسطة"}: {creatorName(roll)}</span>
-                      <span data-roll-date>{language === "en" ? "Date" : "التاريخ"}: {date(roll.created_at)}</span>
+                      <span data-roll-date title={language === "en" ? "Date" : "التاريخ"}>{date(roll.created_at)}</span>
                     </div>
                   </div>)}
                 </div>}
