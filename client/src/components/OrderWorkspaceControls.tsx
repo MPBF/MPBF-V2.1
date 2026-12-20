@@ -43,11 +43,19 @@ export function OrderSelectionBox({ checked, onChange, label }: { checked: boole
   return <label className="order-row-select"><input type="checkbox" aria-label={label} checked={checked} onChange={(event) => onChange(event.target.checked)} /></label>;
 }
 
-export function OrderRowActionMenu({ row, enabled, onAction }: { row: WorkspaceOrder; enabled: boolean; onAction: (action: OrderWorkspaceAction, items: { id: number; expected_status: string }[]) => Promise<void> }) {
+export function OrderRowActionMenu({ row, enabled, onAction, onForceComplete }: { row: WorkspaceOrder; enabled: boolean; onAction: (action: OrderWorkspaceAction, items: { id: number; expected_status: string }[]) => Promise<void>; onForceComplete?: (row: WorkspaceOrder) => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const perform = async (action: OrderWorkspaceAction) => {
     if (!enabled || !canApplyOrderAction(row.status, action) || !confirmAction(action, 1)) return;
     await onAction(action, [{ id: row.id, expected_status: row.status }]);
+    setOpen(false);
+  };
+  const canForce = Boolean(onForceComplete) && !["completed", "delivered", "cancelled", "archived"].includes(row.status);
+  const performForce = async () => {
+    if (!enabled || !canForce || !onForceComplete) return;
+    const msg = translate("تأكيد الإقفال القسري للطلب وجعله مكتملاً؟ سيتم إكمال جميع أوامر الإنتاج والرولات المفتوحة التابعة له دون تلفيق أي أوزان غير مسجلة.");
+    if (!window.confirm(msg)) return;
+    await onForceComplete(row);
     setOpen(false);
   };
   return <details className="order-row-menu" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -55,6 +63,7 @@ export function OrderRowActionMenu({ row, enabled, onAction }: { row: WorkspaceO
     <div className="order-row-menu__items" role="group" aria-label={translate("إجراء على الطلب")}>
       <button type="button" disabled={!enabled || !canApplyOrderAction(row.status, "release")} onClick={() => void perform("release")}>{translate("إطلاق للإنتاج")}</button>
       <button type="button" disabled={!enabled || !canApplyOrderAction(row.status, "pause")} onClick={() => void perform("pause")}>{translate("إيقاف مؤقت")}</button>
+      {onForceComplete && <button type="button" disabled={!enabled || !canForce} onClick={() => void performForce()}>{translate("إقفال قسري (مكتمل)")}</button>}
       <button type="button" className="danger-action" disabled={!enabled || !canApplyOrderAction(row.status, "cancel")} onClick={() => void perform("cancel")}>{translate("إلغاء الطلب")}</button>
     </div>
   </details>;

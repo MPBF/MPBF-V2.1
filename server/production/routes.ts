@@ -182,6 +182,9 @@ router.post("/orders/:id/rolls", handler(async (req, res) => {
   res.json(await execution.film(req.user!, id.parse(req.params.id), input));
 }));
 router.post("/orders/:id/close-film", handler(async (req, res) => { res.json(await execution.closeFilm(req.user!, id.parse(req.params.id), request.parse(req.body))); }));
+router.post("/orders/:id/force-complete", handler(async (req, res) => { res.json(await execution.forceCompleteProductionOrder(req.user!, id.parse(req.params.id), request.parse(req.body))); }));
+router.post("/rolls/:id/force-complete", handler(async (req, res) => { res.json(await execution.forceCompleteRoll(req.user!, id.parse(req.params.id), request.parse(req.body))); }));
+router.post("/customer-orders/:id/force-complete", handler(async (req, res) => { res.json(await execution.forceCompleteCustomerOrder(req.user!, id.parse(req.params.id), request.parse(req.body))); }));
 router.post("/rolls/:id/print", handler(async (req, res) => { res.json(await execution.print(req.user!, id.parse(req.params.id), request.extend({ machine_id: machine }).parse(req.body))); }));
 router.post("/rolls/:id/cut", handler(async (req, res) => { res.json(await execution.cut(req.user!, id.parse(req.params.id), request.extend({ machine_id: machine, net_weight_kg: weight }).parse(req.body))); }));
 router.post("/queues", handler(async (req, res) => {

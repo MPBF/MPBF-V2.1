@@ -1,12 +1,13 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Activity, ArrowRight, BellRing, Boxes, ClipboardList, Copy, Database, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound } from "lucide-react";
+import { Activity, ArrowRight, BellRing, Boxes, CheckCircle2, ClipboardList, Copy, Database, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound } from "lucide-react";
 import { NOTIFICATION_PERMISSIONS } from "../../shared/notifications";
 import { PUNCHING_TYPE_OPTIONS } from "../../shared/customer-product-fields";
 import { NotificationUnread, useNotificationUnread } from "./components/NotificationUnread";
 import { Link, Redirect, Route, Switch, useLocation, useRoute, useSearchParams } from "wouter";
 import { availableOrderTabs, selectedOrderTab, type OrderPageTab } from "./lib/order-tabs";
-import { productionPermissions } from "../../shared/production";
+import { hasProductionPermission, productionPermissions } from "../../shared/production";
+import { productionApi } from "./lib/production-api";
 import { initialProductionPath } from "./lib/production-navigation";
 import { useDialogReturnFocus } from "./lib/use-dialog-return-focus";
 import { initialPlanningPath } from "./lib/planning-navigation";
@@ -541,6 +542,32 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
       setParams(next, { replace: true });
     }
   };
+  const canForceCloseProduction = hasProductionPermission({ id: Number(user?.id ?? 0), permissions: Array.isArray(user?.permissions) ? user.permissions : [] }, "manage_production");
+  const forceCompleteCustomerOrder = async (row: WorkspaceOrder) => {
+    if (!canForceCloseProduction) return;
+    setWorkspaceBusy(true); setWorkspaceError("");
+    try {
+      const requestId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      await productionApi.forceCompleteCustomerOrder(row.id, requestId);
+      await load();
+    } catch (e: any) {
+      setWorkspaceError(translateError(e?.message || "تعذر إقفال الطلب قسرياً."));
+    } finally { setWorkspaceBusy(false); }
+  };
+  const forceCompleteProductionOrderRow = async (row: Row) => {
+    if (!canForceCloseProduction) return;
+    const label = String(row.production_order_number || row.id);
+    const msg = translate(`تأكيد الإقفال القسري لأمر الإنتاج ${label} وجعله مكتملاً؟ سيتم إغلاق الفيلم وإقفال جميع الرولات المفتوحة التابعة له دون تلفيق أي أوزان غير مسجلة.`);
+    if (!window.confirm(msg)) return;
+    setError("");
+    try {
+      const requestId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      await productionApi.forceCompleteProductionOrder(Number(row.id), requestId);
+      await load();
+    } catch (e: any) {
+      setError(translateError(e?.message || "تعذر إقفال أمر الإنتاج قسرياً."));
+    }
+  };
   const orderStatusCell = (row: Row, mobile = false) => {
     const orderStatus = String(row.status ?? "");
     const statusClass = orderStatus === "waiting" ? "order-status--new"
@@ -550,7 +577,7 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
     const statusLabel = orderStatus === "waiting" ? translate("جديد") : orderStatus ? translate(dictionaries[orderStatus] || orderStatus) : "—";
     return <div className={`order-status-stack${mobile ? " order-status-stack--mobile" : ""}`}>
       <span className={`order-status ${statusClass}`} aria-label={`${translate("الحالة")}: ${statusLabel}`} title={`${translate("الحالة")}: ${statusLabel}`}>{statusLabel}</span>
-      {writable && <OrderRowActionMenu row={row as WorkspaceOrder} enabled={!workspaceBusy} onAction={performWorkspaceAction} />}
+      {writable && <OrderRowActionMenu row={row as WorkspaceOrder} enabled={!workspaceBusy} onAction={performWorkspaceAction} onForceComplete={canForceCloseProduction ? forceCompleteCustomerOrder : undefined} />}
     </div>;
   };
   const orderActionCell = (row: Row, mobile = false) => <div className={`order-actions${mobile ? " order-actions--mobile" : ""}`}>
@@ -573,6 +600,9 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
   </div>;
   const rowActions = (row: Row, mobile = false) => <div className="actions">
     {viewable && <button aria-label={kind === "orders" ? translate("عرض الطلب") : translate("عرض أمر الإنتاج")} title={translate("عرض")} className={mobile ? "btn btn-muted" : "btn btn-plain"} onClick={() => kind === "orders" ? setViewingOrder(Number(row.id)) : setViewingProduction(row)}><Eye size={16} />{mobile && translate(" عرض")}</button>}
+    {kind === "production" && canForceCloseProduction && !["completed", "cancelled", "archived"].includes(String(row.status ?? "")) && (
+      <button aria-label={translate("إقفال قسري (مكتمل)")} title={translate("إقفال قسري (مكتمل)")} className={mobile ? "btn btn-muted" : "btn btn-plain"} onClick={() => void forceCompleteProductionOrderRow(row)}><CheckCircle2 size={16} />{mobile && ` ${translate("إقفال قسري")}`}</button>
+    )}
     {writable && <button aria-label={`${translate("تعديل")} ${translate(cfg.singular)}`} title={translate("تعديل")} className={mobile ? "btn btn-muted" : "btn btn-plain"} onClick={() => setEdit(row)}><Pencil size={16} />{mobile && ` ${translate("تعديل")}`}</button>}
     {clonable && <button aria-label={`${translate("استنساخ")} ${translate(cfg.singular)}`} title={translate("استنساخ")} className={mobile ? "btn btn-muted" : "btn btn-plain"} onClick={() => clone(row)}><Copy size={16} />{mobile && ` ${translate("استنساخ")}`}</button>}
     {deletable && <button aria-label={`${translate("حذف")} ${translate(cfg.singular)}`} title={translate("حذف")} className={mobile ? "btn btn-danger" : "btn btn-plain"} onClick={() => remove(row.id)}><Trash2 size={16} />{mobile && ` ${translate("حذف")}`}</button>}

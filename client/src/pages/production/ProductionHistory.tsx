@@ -11,8 +11,10 @@ type Record = ProductionHistoryRecords[ProductionHistoryKind];
 type Props = {
   kind: ProductionHistoryKind; language: string; title: string; orderId?: number;
   locations?: StorageLocation[]; refresh?: unknown; defaultOpen?: boolean; presentation?: "default" | "cards";
+  onForceCompleteRoll?: (roll: ProductionHistoryRecords["rolls"]) => void;
+  busy?: boolean;
 };
-export function ProductionHistory({ kind, language, title, orderId, locations = [], refresh, defaultOpen = false, presentation = "default" }: Props) {
+export function ProductionHistory({ kind, language, title, orderId, locations = [], refresh, defaultOpen = false, presentation = "default", onForceCompleteRoll, busy = false }: Props) {
   const en = language === "en", label = (ar: string, english: string) => en ? english : ar;
   const [open, setOpen] = useState(defaultOpen);
   const [draft, setDraft] = useState({ search: "", status: "", from: "", to: "", location: "" });
@@ -82,7 +84,22 @@ export function ProductionHistory({ kind, language, title, orderId, locations = 
     }
     if (kind === "rolls") {
       const roll = record as ProductionHistoryRecords["rolls"];
-      return <div className="prod-record" key={roll.id}><Link className="prod-number" href={`/production/rolls/${roll.id}`}>{roll.roll_number}</Link>
+      return <div className="prod-record" key={roll.id}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+          <Link className="prod-number" href={`/production/rolls/${roll.id}`}>{roll.roll_number}</Link>
+          {onForceCompleteRoll && roll.stage !== "done" && (
+            <button
+              type="button"
+              className="prod-btn secondary"
+              style={{ padding: "4px 10px", fontSize: "0.78rem" }}
+              disabled={busy}
+              onClick={() => onForceCompleteRoll(roll)}
+              title={label("إقفال الرول قسرياً وجعله مكتملاً", "Force-complete this roll")}
+            >
+              {label("إقفال قسري", "Force close")}
+            </button>
+          )}
+        </div>
         <p>{roll.production_order_number} · {local(roll.product.name_ar, roll.product.name)} · {statusName(roll.stage)}</p>
         <p>{n(roll.weight_kg)} kg · {date(roll.created_at)}</p></div>;
     }
