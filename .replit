@@ -9,7 +9,7 @@ packages = ["htop"]
 [deployment]
 deploymentTarget = "autoscale"
 build = ["npm", "run", "build"]
-run = ["npm", "run", "start"]
+run = ["env", "TZ=Asia/Riyadh", "NODE_ENV=production", "node", "dist/index.js"]
 
 [env]
 PORT = "5000"
@@ -116,3 +116,11 @@ timeoutMs = 300000
 [[ports]]
 localPort = 5000
 externalPort = 80
+
+[[ports]]
+localPort = 5056
+externalPort = 3000
+
+[[ports]]
+localPort = 5057
+externalPort = 3001
