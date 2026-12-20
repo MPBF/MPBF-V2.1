@@ -648,7 +648,7 @@ function Management({ state, user, language, reload }: { state: ProductionState;
                       </button>
                     )}
                     <button type="button" className="prod-btn secondary" disabled={write.saving} onClick={() => forceCloseProductionOrder(order)} title={t("إقفال أمر الإنتاج قسرياً وجعله مكتملاً", "Force-complete production order")}>
-                      <CheckCircle2 aria-hidden="true" />{t("إقفال قسري (مكتمل)", "Force close")}
+                      <CheckCircle2 aria-hidden="true" />{t("إقفال قسري", "Force close")}
                     </button>
                   </div>
                 )}
@@ -676,7 +676,7 @@ function Management({ state, user, language, reload }: { state: ProductionState;
                   {canStartFilmProductionOrder(order) && <button className="prod-btn" disabled={write.saving} onClick={() => start(order)}><Factory />{text("start", language)}</button>}
                   {!unstartableProductionStatuses.has(order.status) && (
                     <button type="button" className="prod-btn secondary" disabled={write.saving} onClick={() => forceCloseProductionOrder(order)} title={t("إقفال أمر الإنتاج قسرياً وجعله مكتملاً", "Force-complete production order")}>
-                      <CheckCircle2 aria-hidden="true" />{t("إقفال قسري (مكتمل)", "Force close")}
+                      <CheckCircle2 aria-hidden="true" />{t("إقفال قسري", "Force close")}
                     </button>
                   )}
                 </div>
@@ -1013,9 +1013,9 @@ function RollDetail({rollId,user,language,state,moduleContext}:{rollId:string;us
     <div className="prod-savebar">
       <RollLabelControls rolls={[roll]} language={language} single />
       {canManage && roll.stage !== "done" && (
-        <button type="button" className="prod-btn secondary" disabled={forcing} onClick={() => void handleForceCompleteRoll()}>
+        <button type="button" className="prod-btn secondary" disabled={forcing} onClick={() => void handleForceCompleteRoll()} title={language === "en" ? "Force-complete this roll" : "إقفال الرول قسرياً وجعله مكتملاً"}>
           <CheckCircle2 aria-hidden="true" />
-          {language === "en" ? "Force close roll" : "إقفال الرول قسرياً"}
+          {language === "en" ? "Force close" : "إقفال قسري"}
         </button>
       )}
     </div>
