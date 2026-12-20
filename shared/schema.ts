@@ -671,7 +671,18 @@ export const insertRoleSchema = createInsertSchema(roles).omit({ id: true });
 export const insertSectionSchema = createInsertSchema(sections).omit({ id: true });
 export const insertUserSchema = createInsertSchema(users).omit({ id: true, created_at: true, updated_at: true });
 export const insertShiftDefinitionSchema = createInsertSchema(shift_definitions).omit({ created_at: true, updated_at: true });
-export const insertCustomerSchema = createInsertSchema(customers).omit({ created_at: true });
+const optionalCustomerTaxNumber = z.preprocess(
+  (value) => (typeof value === "string" ? (value.trim() === "" ? null : value.trim()) : value),
+  z.string().regex(/^[0-9]{10,20}$/, "الرقم الضريبي يجب أن يتكون من 10 إلى 20 رقماً فقط").nullish(),
+);
+const optionalCustomerUnifiedNumber = z.preprocess(
+  (value) => (typeof value === "string" ? (value.trim() === "" ? null : value.trim()) : value),
+  z.string().regex(/^7[0-9]{9}$/, "الرقم الموحد يجب أن يتكون من 10 أرقام ويبدأ بالرقم 7").nullish(),
+);
+export const insertCustomerSchema = createInsertSchema(customers, {
+  tax_number: optionalCustomerTaxNumber,
+  unified_number: optionalCustomerUnifiedNumber,
+}).omit({ created_at: true });
 export const insertCategorySchema = createInsertSchema(categories).omit({ id: true }).extend({
   overrun_percentage: z.union([z.literal(0), z.literal(5), z.literal(10), z.literal(20)]).optional(),
   punching_types: z.array(z.enum(["بدون", "علاقي", "علاقي هوك", "بنانة", "بنانة 6سم"])).refine((v) => new Set(v).size === v.length).optional(),
