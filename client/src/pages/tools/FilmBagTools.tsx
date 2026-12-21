@@ -15,6 +15,7 @@ import {
   type SharedBagContext,
 } from "./tools-physics";
 import { printToolReport } from "./tools-print";
+import BagModelPreview from "./BagModelPreview";
 
 export type FilmToolId = "bag-weight" | "roll" | "thickness";
 
@@ -461,47 +462,59 @@ export default function FilmBagTools({ activeTool, onShareBag }: Props) {
         </div>
       </div>
 
-      <div className="tools-grid-3">
-        <div className="field">
-          <label>{tx("نوع المنتج", "Product Type")}</label>
-          <select value={bagType} onChange={(e) => handleBagTypeChange(e.target.value as BagType)}>
-            {BAG_TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{tx(o.labelAr, o.labelEn)}</option>)}
-          </select>
-        </div>
-        <div className="field">
-          <label>{tx("المادة الخام", "Raw Material")}</label>
-          <select value={materialId} onChange={(e) => handleMaterialChange(e.target.value)}>
-            {MATERIAL_DENSITIES.map((m) => <option key={m.id} value={m.id}>{tx(m.labelAr, m.labelEn)}</option>)}
-          </select>
-        </div>
-        <div className="field">
-          <label>{tx("الكثافة (g/cm³)", "Density (g/cm³)")}</label>
-          <input type="number" step="0.005" min="0.5" max="2.5" value={density} onChange={(e) => setDensity(Number(e.target.value))} />
-        </div>
-        <div className="field">
-          <label>{tx("العرض (سم)", "Width (cm)")}</label>
-          <input type="number" step="0.5" min="1" value={widthCm} onChange={(e) => setWidthCm(Number(e.target.value))} />
-        </div>
-        {!calc.isRoll && (
+      <div className="tools-bag-layout">
+        <div className="tools-grid-3">
           <div className="field">
-            <label>{tx("الطول (سم)", "Length (cm)")}</label>
-            <input type="number" step="0.5" min="1" value={lengthCm} onChange={(e) => setLengthCm(Number(e.target.value))} />
+            <label>{tx("نوع المنتج", "Product Type")}</label>
+            <select value={bagType} onChange={(e) => handleBagTypeChange(e.target.value as BagType)}>
+              {BAG_TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{tx(o.labelAr, o.labelEn)}</option>)}
+            </select>
           </div>
-        )}
-        {bagTypeUsesGusset(bagType) && (
           <div className="field">
-            <label>{tx("الدخلة الجانبية (سم)", "Side Gusset (cm)")}</label>
-            <input type="number" step="0.5" min="0" value={gussetCm} onChange={(e) => setGussetCm(Number(e.target.value))} />
+            <label>{tx("المادة الخام", "Raw Material")}</label>
+            <select value={materialId} onChange={(e) => handleMaterialChange(e.target.value)}>
+              {MATERIAL_DENSITIES.map((m) => <option key={m.id} value={m.id}>{tx(m.labelAr, m.labelEn)}</option>)}
+            </select>
           </div>
-        )}
-        <div className="field">
-          <label>{tx("السماكة (ميكرون)", "Thickness (µm)")}</label>
-          <input type="number" step="1" min="5" value={thicknessMicron} onChange={(e) => setThicknessMicron(Number(e.target.value))} />
+          <div className="field">
+            <label>{tx("الكثافة (g/cm³)", "Density (g/cm³)")}</label>
+            <input type="number" step="0.005" min="0.5" max="2.5" value={density} onChange={(e) => setDensity(Number(e.target.value))} />
+          </div>
+          <div className="field">
+            <label>{tx("العرض (سم)", "Width (cm)")}</label>
+            <input type="number" step="0.5" min="1" value={widthCm} onChange={(e) => setWidthCm(Number(e.target.value))} />
+          </div>
+          {!calc.isRoll && (
+            <div className="field">
+              <label>{tx("الطول (سم)", "Length (cm)")}</label>
+              <input type="number" step="0.5" min="1" value={lengthCm} onChange={(e) => setLengthCm(Number(e.target.value))} />
+            </div>
+          )}
+          {bagTypeUsesGusset(bagType) && (
+            <div className="field">
+              <label>{tx("الدخلة الجانبية (سم)", "Side Gusset (cm)")}</label>
+              <input type="number" step="0.5" min="0" value={gussetCm} onChange={(e) => setGussetCm(Number(e.target.value))} />
+            </div>
+          )}
+          <div className="field">
+            <label>{tx("السماكة (ميكرون)", "Thickness (µm)")}</label>
+            <input type="number" step="1" min="5" value={thicknessMicron} onChange={(e) => setThicknessMicron(Number(e.target.value))} />
+          </div>
+          <div className="field">
+            <label>{tx("ملاحظة اختيارية للحفظ", "Optional Note")}</label>
+            <input maxLength={200} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={tx("اسم العميل أو الصنف…", "Customer or item…")} />
+          </div>
         </div>
-        <div className="field">
-          <label>{tx("ملاحظة اختيارية للحفظ", "Optional Note")}</label>
-          <input maxLength={200} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={tx("اسم العميل أو الصنف…", "Customer or item…")} />
-        </div>
+
+        <BagModelPreview
+          bagType={bagType}
+          widthCm={widthCm}
+          lengthCm={lengthCm}
+          gussetCm={gussetCm}
+          thicknessMicron={thicknessMicron}
+          layers={calc.layers}
+          hangerHeightCm={calc.hangerHeightCm}
+        />
       </div>
 
       {/* Saved History Table with Search, Filter, Selection & A4 Factory-Branded Print */}

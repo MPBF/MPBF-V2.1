@@ -42,7 +42,7 @@ export function isRollType(t: BagType): boolean {
 }
 
 export function bagTypeUsesGusset(t: BagType): boolean {
-  return t === "hanger" || t === "trash";
+  return t === "hanger" || t === "banana" || t === "trash";
 }
 
 export function getHangerHeightCm(widthCm: number, lengthCm: number): number {
