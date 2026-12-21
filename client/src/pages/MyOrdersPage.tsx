@@ -16,12 +16,15 @@ import {
   PackageCheck,
   Printer,
   RefreshCw,
+  Scissors,
   Search,
   Table2,
   Truck,
   Users,
 } from "lucide-react";
 
+import MasterBatchSwatch from "../components/MasterBatchSwatch";
+import { PunchingIcon } from "../components/PunchingIcon";
 import { api } from "../lib/app-api";
 import { formatNumber } from "../lib/format-number";
 import { printPlanningTable } from "../lib/planning-print";
@@ -32,6 +35,8 @@ type MyOrderPo = {
   production_order_number: string;
   product_name: string | null;
   product_name_ar: string | null;
+  punching?: string | null;
+  color?: { id: string | number; name: string | null; name_ar: string | null; color_hex: string | null } | null;
   is_printed: boolean;
   is_roll_product: boolean;
   status: string;
@@ -39,6 +44,7 @@ type MyOrderPo = {
   batch_number: string | null;
   started_at: string | null;
   completed_at: string | null;
+  requested_kg?: number;
   planned_kg: number;
   film_kg: number;
   printed_kg: number;
@@ -1001,39 +1007,71 @@ export default function MyOrdersPage() {
                   <span className="eyebrow">{formatNumber(trackedSummary.production_orders.length)} {t("أصناف", "items")}</span>
                 </div>
                 <div className="mo-table-wrap">
-                  <table className="mo-table">
+                  <table className="mo-table mo-po-table">
                     <thead>
                       <tr>
-                        <th>{t("أمر الإنتاج", "PO #")}</th>
-                        <th>{t("المنتج", "Product")}</th>
-                        <th>{t("المرحلة والطابور", "Stage & queue")}</th>
-                        <th>{t("المخطط", "Planned")}</th>
-                        <th>{t("الفيلم", "Film")}</th>
-                        <th>{t("المطبوع", "Printed")}</th>
-                        <th>{t("صافي القص", "Cut net")}</th>
-                        <th>{t("المسلّم", "Delivered")}</th>
-                        <th>{t("المتبقي", "Remaining")}</th>
+                        <th><span className="mo-th-inner"><ClipboardList size={13} aria-hidden="true" />{t("أمر الإنتاج", "PO #")}</span></th>
+                        <th className="mo-col-product"><span className="mo-th-inner"><Factory size={13} aria-hidden="true" />{t("المنتج", "Product")}</span></th>
+                        <th><span className="mo-th-inner"><Activity size={13} aria-hidden="true" />{t("الحالة", "Status")}</span></th>
+                        <th><span className="mo-th-inner"><PackageCheck size={13} aria-hidden="true" />{t("المطلوب", "Requested")}</span></th>
+                        <th className="mo-th-film"><span className="mo-th-inner"><Layers size={13} aria-hidden="true" />{t("الفيلم", "Film")}</span></th>
+                        <th className="mo-th-print"><span className="mo-th-inner"><Printer size={13} aria-hidden="true" />{t("المطبوع", "Printed")}</span></th>
+                        <th className="mo-th-cut"><span className="mo-th-inner"><Scissors size={13} aria-hidden="true" />{t("صافي القص", "Cut net")}</span></th>
+                        <th className="mo-th-deliv"><span className="mo-th-inner"><Truck size={13} aria-hidden="true" />{t("المسلّم", "Delivered")}</span></th>
+                        <th className="mo-th-rem"><span className="mo-th-inner"><Clock size={13} aria-hidden="true" />{t("المتبقي", "Remaining")}</span></th>
                       </tr>
                     </thead>
                     <tbody>
-                      {trackedSummary.production_orders.map(po => (
-                        <tr key={po.id}>
-                          <td className="mono"><strong>{po.production_order_number}</strong></td>
-                          <td>{localized(po.product_name_ar, po.product_name, en)}</td>
-                          <td>
-                            <div className="mo-cell-stack">
-                              <span>{stageLabels[po.stage]?.[en ? 1 : 0] ?? po.stage}</span>
-                              {po.queue_summary && <small className="mono">{po.queue_summary}</small>}
-                            </div>
-                          </td>
-                          <td className="mono">{formatNumber(po.planned_kg)} kg</td>
-                          <td className="mono">{formatNumber(po.film_kg)} kg</td>
-                          <td className="mono">{po.is_printed ? `${formatNumber(po.printed_kg)} kg` : "—"}</td>
-                          <td className="mono">{formatNumber(po.cut_net_kg)} kg</td>
-                          <td className="mono">{formatNumber(po.delivered_kg)} kg</td>
-                          <td className="mono"><b>{formatNumber(po.remaining_kg)} kg</b></td>
-                        </tr>
-                      ))}
+                      {trackedSummary.production_orders.map(po => {
+                        const stageKey = po.stage || "pending";
+                        const colorLabel = po.color ? localized(po.color.name_ar, po.color.name, en) : "";
+                        const requestedKg = po.requested_kg ?? po.planned_kg;
+                        return (
+                          <tr key={po.id}>
+                            <td className="mono"><strong className="mo-po-num">{po.production_order_number}</strong></td>
+                            <td className="mo-col-product">
+                              <div className="mo-po-product">
+                                <strong className="mo-po-product-name">{localized(po.product_name_ar, po.product_name, en)}</strong>
+                                <div className="mo-po-product-meta">
+                                  {po.color && (
+                                    <span className="mo-po-chip" title={t("اللون", "Color")}>
+                                      <MasterBatchSwatch color={po.color} size={14} label={colorLabel || t("اللون", "Color")} />
+                                      <span>{colorLabel || "—"}</span>
+                                    </span>
+                                  )}
+                                  <span className="mo-po-chip mo-po-chip-punch" title={t("التخريم", "Punching")}>
+                                    <PunchingIcon type={po.punching} />
+                                    {po.punching && po.punching !== "بدون" && <span>{po.punching}</span>}
+                                  </span>
+                                </div>
+                              </div>
+                            </td>
+                            <td>
+                              <div className="mo-cell-stack mo-cell-center">
+                                <span className={`mo-stage-pill stage-${stageKey}`}>
+                                  {stageKey === "done" || stageKey === "completed"
+                                    ? <CheckCircle2 size={12} aria-hidden="true" />
+                                    : stageKey === "printing"
+                                      ? <Printer size={12} aria-hidden="true" />
+                                      : stageKey === "cutting"
+                                        ? <Scissors size={12} aria-hidden="true" />
+                                        : stageKey === "film"
+                                          ? <Layers size={12} aria-hidden="true" />
+                                          : <Clock size={12} aria-hidden="true" />}
+                                  <span>{stageLabels[stageKey]?.[en ? 1 : 0] ?? stageKey}</span>
+                                </span>
+                                {po.queue_summary && <small className="mono">{po.queue_summary}</small>}
+                              </div>
+                            </td>
+                            <td className="mono mo-qty-req"><strong>{formatNumber(requestedKg)} kg</strong></td>
+                            <td className={`mono ${po.film_kg > 0 ? "mo-qty-film" : "mo-qty-zero"}`}>{formatNumber(po.film_kg)} kg</td>
+                            <td className={`mono ${po.is_printed && po.printed_kg > 0 ? "mo-qty-print" : "mo-qty-zero"}`}>{po.is_printed ? `${formatNumber(po.printed_kg)} kg` : "—"}</td>
+                            <td className={`mono ${po.cut_net_kg > 0 ? "mo-qty-cut" : "mo-qty-zero"}`}>{formatNumber(po.cut_net_kg)} kg</td>
+                            <td className={`mono ${po.delivered_kg > 0 ? "mo-qty-deliv" : "mo-qty-zero"}`}>{formatNumber(po.delivered_kg)} kg</td>
+                            <td className={`mono ${po.remaining_kg > 0 ? "mo-qty-rem" : "mo-qty-done"}`}><b>{formatNumber(po.remaining_kg)} kg</b></td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

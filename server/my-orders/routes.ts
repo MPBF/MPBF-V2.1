@@ -130,7 +130,8 @@ export function createMyOrdersRouter(db: Database = pool as unknown as Database)
         SELECT
           po.id, po.order_id, po.production_order_number, po.customer_product_id,
           po.quantity_kg, po.final_quantity_kg, po.status, po.batch_number, po.created_at,
-          cp.size_caption, cp.is_printed AS cp_is_printed,
+          cp.size_caption, cp.is_printed AS cp_is_printed, cp.punching,
+          mbc.id AS color_id, mbc.name AS color_name, mbc.name_ar AS color_name_ar, mbc.color_hex AS color_hex,
           it.name AS item_name, it.name_ar AS item_name_ar,
           fe.is_printed AS fe_is_printed, fe.is_roll_product AS fe_is_roll_product,
           fe.stage AS fe_stage, fe.started_at, fe.film_closed_at, fe.completed_at,
@@ -146,6 +147,7 @@ export function createMyOrdersRouter(db: Database = pool as unknown as Database)
           q.queue_summary
         FROM production_orders po
         LEFT JOIN customer_products cp ON cp.id = po.customer_product_id
+        LEFT JOIN master_batch_colors mbc ON mbc.id = cp.master_batch_id
         LEFT JOIN items it ON it.id = cp.item_id
         LEFT JOIN factory_execution fe ON fe.production_order_id = po.id
         LEFT JOIN (
@@ -182,6 +184,7 @@ export function createMyOrdersRouter(db: Database = pool as unknown as Database)
       `, [orderIds]);
 
       for (const row of poRes.rows as any[]) {
+        const requested = Number(row.quantity_kg ?? row.final_quantity_kg ?? 0);
         const planned = Number(row.final_quantity_kg ?? row.quantity_kg ?? 0);
         const film = Number(row.film_kg ?? 0);
         const printed = Number(row.printed_kg ?? 0);
@@ -199,6 +202,13 @@ export function createMyOrdersRouter(db: Database = pool as unknown as Database)
           production_order_number: row.production_order_number,
           product_name: [row.item_name, row.size_caption].filter(Boolean).join(" · ") || null,
           product_name_ar: [row.item_name_ar || row.item_name, row.size_caption].filter(Boolean).join(" · ") || null,
+          punching: row.punching ?? null,
+          color: row.color_id ? {
+            id: row.color_id,
+            name: row.color_name ?? null,
+            name_ar: row.color_name_ar ?? null,
+            color_hex: row.color_hex ?? null,
+          } : null,
           is_printed: isPrinted,
           is_roll_product: isRoll,
           status: row.status,
@@ -206,6 +216,7 @@ export function createMyOrdersRouter(db: Database = pool as unknown as Database)
           batch_number: row.batch_number ?? null,
           started_at: row.started_at ? new Date(row.started_at).toISOString() : null,
           completed_at: row.completed_at ? new Date(row.completed_at).toISOString() : null,
+          requested_kg: round2(requested),
           planned_kg: round2(planned),
           film_kg: round2(film),
           printed_kg: round2(printed),
