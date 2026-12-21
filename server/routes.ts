@@ -52,6 +52,7 @@ import { customerFormSchema, nextCustomerId, salesRepresentativeRoleCondition, v
 import { allocateOrderNumber, previewOrderNumber, productionOrderNumber, productionOrderSequence } from "./order-number";
 import { deliveryDateFromDays, orderDateInRiyadh } from "./order-delivery";
 import { getOrderDetails } from "./order-details";
+import { translateCustomerName, translateCustomerNameSchema } from "./customer-name-translate";
 import { customerOrderHistory } from "./customer-order-history";
 import { orderWorkflow } from "./order-workflow";
 import { canViewOrderWorkflow } from "../shared/order-workflow";
@@ -1433,6 +1434,14 @@ router.get("/customers/sales-representatives", businessRead, async (_req, res, n
       .where(salesRepresentativeRoleCondition)
       .orderBy(asc(users.display_name_ar), asc(users.display_name), asc(users.id));
     res.json(representatives);
+  } catch (error) { next(error); }
+});
+
+router.post("/customers/translate-name", businessWrite, async (req, res, next) => {
+  try {
+    const input = translateCustomerNameSchema.parse(req.body ?? {});
+    const result = await translateCustomerName(input);
+    res.json(result);
   } catch (error) { next(error); }
 });
 

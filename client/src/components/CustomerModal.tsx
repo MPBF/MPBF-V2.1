@@ -1,5 +1,5 @@
 import { localizedName, translate, translateError } from "../i18n";
-import { LoaderCircle, X } from "lucide-react";
+import { Languages, LoaderCircle, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { DRAWER_LETTERS, DRAWER_NUMBERS, joinDrawerCode, splitDrawerCode } from "../../../shared/customer-drawer";
 
@@ -61,6 +61,9 @@ export default function CustomerModal({ row, onClose, onSaved }: { row: Row; onC
   const [repsError, setRepsError] = useState("");
   const [saveError, setSaveError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [translating, setTranslating] = useState(false);
+  const [translateNotice, setTranslateNotice] = useState("");
+  const [lastEditedName, setLastEditedName] = useState<"ar" | "en" | null>(null);
   const [retry, setRetry] = useState(0);
   const [drawerEdited, setDrawerEdited] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
@@ -113,7 +116,55 @@ export default function CustomerModal({ row, onClose, onSaved }: { row: Row; onC
 
   const set = <K extends keyof CustomerForm>(key: K, value: CustomerForm[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
+    if (key === "name_ar") {
+      setLastEditedName("ar");
+      setTranslateNotice("");
+    } else if (key === "name") {
+      setLastEditedName("en");
+      setTranslateNotice("");
+    }
     setSaveError("");
+  };
+
+  const handleTranslateName = async () => {
+    if (translating || saving) return;
+    const nameAr = form.name_ar.trim();
+    const nameEn = form.name.trim();
+    if (!nameAr && !nameEn) {
+      setTranslateNotice("يجب إدخال أحد الحقلين على الأقل: اسم العميل بالعربية أو بالإنجليزية.");
+      return;
+    }
+    setTranslateNotice("");
+    setSaveError("");
+    setTranslating(true);
+    try {
+      const response = await fetch("/api/customers/translate-name", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          name_ar: nameAr,
+          name: nameEn,
+          ...(lastEditedName ? { source: lastEditedName } : {}),
+        }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(translateError(body.message || "تعذر إتمام الترجمة حالياً. حاول مجدداً."));
+      }
+      if (!live.current) return;
+      setForm((current) => ({
+        ...current,
+        name_ar: typeof body.name_ar === "string" && body.name_ar ? body.name_ar : current.name_ar,
+        name: typeof body.name === "string" && body.name ? body.name : current.name,
+      }));
+    } catch (error) {
+      if (live.current) {
+        setTranslateNotice((error as Error).message || "تعذر إتمام الترجمة حالياً. حاول مجدداً.");
+      }
+    } finally {
+      if (live.current) setTranslating(false);
+    }
   };
 
   const setDrawer = (key: "drawer_letter" | "drawer_number", value: string) => {
@@ -258,11 +309,30 @@ export default function CustomerModal({ row, onClose, onSaved }: { row: Row; onC
               <label htmlFor="customer-name-ar">{translate("اسم العميل بالعربية")}</label>
               <input id="customer-name-ar" value={form.name_ar} onChange={(event) => set("name_ar", event.target.value)} maxLength={200} autoComplete="organization" dir="rtl" />
             </div>
+            <div className="customer-modal-translate-slot">
+              <button
+                type="button"
+                className="customer-modal-translate-btn"
+                onClick={handleTranslateName}
+                disabled={translating || saving}
+                title={translate("ترجمة اسم العميل بين العربية والإنجليزية")}
+                aria-label={translate("ترجمة اسم العميل بين العربية والإنجليزية")}
+              >
+                {translating
+                  ? <LoaderCircle size={17} className="customer-modal-spinner" aria-hidden="true" />
+                  : <Languages size={17} aria-hidden="true" />}
+              </button>
+            </div>
             <div className="field">
               <label htmlFor="customer-name">{translate("اسم العميل بالإنجليزية")}{" "}<span aria-hidden="true">*</span></label>
               <input id="customer-name" value={form.name} onChange={(event) => set("name", event.target.value)} maxLength={200} required autoComplete="organization" dir="ltr" />
             </div>
           </div>
+          {translateNotice && (
+            <p className="customer-modal-translate-notice" role="alert" aria-live="polite">
+              {translateError(translateNotice)}
+            </p>
+          )}
 
           <div className="customer-modal-grid customer-modal-contact">
             <div className="field">
