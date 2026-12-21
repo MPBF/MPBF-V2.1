@@ -55,6 +55,13 @@ const copy: Record<string, [string, string]> = {
   allStages: ["كل المراحل", "All stages"],
   printing: ["الطباعة", "Printing"],
   cutting: ["القص", "Cutting"],
+  actionFilm: ["تم إنتاج فيلم", "Film produced"],
+  actionPrinting: ["تمت طباعة", "Printed"],
+  actionCutting: ["تم قص", "Cut"],
+  rollLabel: ["الرول", "Roll"],
+  machineLabel: ["ماكينة", "Machine"],
+  byLabel: ["بواسطة", "By"],
+  mixSourcesShort: ["مصادر الخلط", "Mix sources"],
   machine: ["الماكينة", "Machine"],
   allMachines: ["كل الماكينات", "All machines"],
   from: ["من تاريخ", "From date"],
@@ -123,6 +130,22 @@ const stamp = (value: string | null | undefined, en: boolean) => {
       dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Riyadh",
     }).format(date);
 };
+const stampEvent = (value: string | null | undefined, en: boolean) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit", month: "2-digit", year: "numeric",
+    hour: "numeric", minute: "2-digit", hour12: true,
+    timeZone: "Asia/Riyadh",
+  }).formatToParts(date);
+  const pick = (type: string) => parts.find(p => p.type === type)?.value ?? "";
+  const dayPeriod = pick("dayPeriod").toUpperCase() === "PM" ? "PM" : "AM";
+  const sep = en ? ", " : "، ";
+  return `${pick("day")}/${pick("month")}/${pick("year")}${sep}${pick("hour")}:${pick("minute")} ${dayPeriod}`;
+};
+const stageAction = (stage: ProductionStage, en: boolean) =>
+  stage === "film" ? tr("actionFilm", en) : stage === "printing" ? tr("actionPrinting", en) : tr("actionCutting", en);
 const kg = (value: string | number | null | undefined) => value == null ? "—" : `${formatNumber(Number(value))} kg`;
 const getError = (cause: unknown, fallback: string) => cause instanceof Error && cause.message ? cause.message : fallback;
 
@@ -698,42 +721,65 @@ export default function ProductionMonitoringPage({ user }: ProductionMonitoringP
             </div>
           ) : (
             <div className="pm-events">
-              {logPage.data.records.map(event => <article className="pm-event" key={event.id}>
-                <div className="pm-event-main">
-                  <div className="pm-event-title"><span className={`pm-stage stage-${event.stage}`}>{tr(event.stage, en)}</span><strong>{event.roll_number || `#${event.roll_id}`}</strong></div>
-                  <div className="pm-event-meta">
-                    <span>{localized(event.machine_name_ar, event.machine_name, en, event.machine_id)}</span>
-                    <span>{stamp(event.registered_at, en)}</span>
-                    <span>{localized(event.actor_name_ar, event.actor_name, en, tr("unavailable", en))}</span>
+              {logPage.data.records.map(event => {
+                const isOpen = openRoll?.eventKey === event.id;
+                const displayWeight = event.stage === "cutting" ? event.net_weight_kg : event.weight_kg;
+                const wasteNum = event.stage === "cutting" ? Number(event.waste_kg ?? 0) : 0;
+                const rollText = event.roll_number || `#${event.roll_id}`;
+                const machineText = localized(event.machine_name_ar, event.machine_name, en, event.machine_id);
+                const actorText = localized(event.actor_name_ar, event.actor_name, en, tr("unavailable", en));
+                return <article className={`pm-event stage-border-${event.stage}${isOpen ? " is-open" : ""}`} key={event.id}>
+                  <div className="pm-event-top">
+                    <time className="pm-event-time" dir="ltr">{stampEvent(event.registered_at, en)}</time>
+                    <button
+                      className="pm-expand"
+                      type="button"
+                      aria-expanded={isOpen}
+                      aria-controls={`roll-detail-${encodeURIComponent(event.id)}`}
+                      onClick={() => void openRollDetail(event.id, event.roll_id)}
+                      title={isOpen ? tr("collapse", en) : tr("expandRoll", en)}
+                    >
+                      <ChevronDown aria-hidden="true" />
+                      <span>{isOpen ? tr("collapse", en) : tr("mixSourcesShort", en)}</span>
+                    </button>
                   </div>
-                  <div className="pm-orders"><span><small>{tr("order", en)}</small><b>{event.order_number || "—"}</b></span><span><small>{tr("productionOrder", en)}</small><b>{event.production_order_number || "—"}</b></span></div>
-                </div>
-                <div className="pm-event-weight">
-                  {event.stage === "cutting" ? <>
-                    <div><small>{tr("net", en)}</small><b className="raw-ops-number">{kg(event.net_weight_kg)}</b></div>
-                    <div><small>{tr("waste", en)}</small><b className="raw-ops-number">{kg(event.waste_kg)}</b></div>
-                  </> : <div><small>{tr("gross", en)}</small><b className="raw-ops-number">{kg(event.weight_kg)}</b></div>}
-                  <button className="pm-expand" type="button" aria-expanded={openRoll?.eventKey === event.id} aria-controls={`roll-detail-${encodeURIComponent(event.id)}`} onClick={() => void openRollDetail(event.id, event.roll_id)}>
-                    <ChevronDown aria-hidden="true" />{openRoll?.eventKey === event.id ? tr("collapse", en) : tr("expandRoll", en)}
-                  </button>
-                </div>
-                {openRoll?.eventKey === event.id && <div className="pm-detail" id={`roll-detail-${encodeURIComponent(event.id)}`}>
-                  <strong>{tr("detail", en)}</strong>
-                  {rollDetails[event.roll_id]?.loading && <LoadingBlock label={tr("loading", en)} />}
-                  {rollDetails[event.roll_id]?.error && <div className="raw-ops-banner error" role="alert">{rollDetails[event.roll_id].error}<button className="raw-btn quiet" type="button" onClick={() => void loadRollPage(event.roll_id)}> {tr("retry", en)}</button></div>}
-                  {rollDetails[event.roll_id]?.data && <>
-                    <div className="pm-facts">
-                      <span><small>{tr("gross", en)}</small><b className="raw-ops-number">{kg(rollDetails[event.roll_id].data!.weight_kg)}</b></span>
-                      <span><small>{tr("portion", en)}</small><b className="raw-ops-number">{kg(rollDetails[event.roll_id].data!.uncovered_kg)}</b></span>
+                  <div className="pm-event-action">
+                    <span className={`pm-stage stage-${event.stage}`}>{stageAction(event.stage, en)}</span>
+                  </div>
+                  <div className="pm-event-lines">
+                    <div className="pm-event-line pm-event-roll-line">
+                      <span className="pm-line-label">{tr("rollLabel", en)}:</span>{" "}
+                      <strong className="pm-roll-code" dir="ltr">{rollText}</strong>{" "}
+                      <span className="pm-roll-weight raw-ops-number" dir="ltr">({kg(displayWeight)})</span>
+                      {wasteNum > 0 && <small className="pm-roll-waste">· {tr("waste", en)}: <bdi dir="ltr">{kg(event.waste_kg)}</bdi></small>}
                     </div>
-                    {!rollDetails[event.roll_id].data!.tracked && <p className="pm-explainer">{tr("untrackedRoll", en)}</p>}
-                    <AllocationRows records={rollDetails[event.roll_id].data!.allocations.records} en={en} emptyLabel={tr("noAllocations", en)} showMixSource />
-                    <Pager next={Boolean(rollDetails[event.roll_id].data!.allocations.next)} previous={rollDetails[event.roll_id].previous.length > 0} loading={rollDetails[event.roll_id].loading} page={pageIndex(rollDetails[event.roll_id].previous)} en={en}
-                      onPrevious={() => { const prev = [...rollDetails[event.roll_id].previous]; const cursor = prev.pop(); void loadRollPage(event.roll_id, cursor, prev); }}
-                      onNext={() => { const detail = rollDetails[event.roll_id]; const next = detail.data?.allocations.next; if (next) void loadRollPage(event.roll_id, next, [...detail.previous, detail.cursor ?? ""]); }} />
-                  </>}
-                </div>}
-              </article>)}
+                    <div className="pm-event-line">
+                      <span className="pm-line-label">{tr("machineLabel", en)}:</span>{" "}
+                      <span className="pm-line-val">{machineText}</span>
+                    </div>
+                    <div className="pm-event-line">
+                      <span className="pm-line-label">{tr("byLabel", en)}:</span>{" "}
+                      <span className="pm-line-val">{actorText}</span>
+                    </div>
+                  </div>
+                  {isOpen && <div className="pm-detail" id={`roll-detail-${encodeURIComponent(event.id)}`}>
+                    <strong>{tr("detail", en)}</strong>
+                    {rollDetails[event.roll_id]?.loading && <LoadingBlock label={tr("loading", en)} />}
+                    {rollDetails[event.roll_id]?.error && <div className="raw-ops-banner error" role="alert">{rollDetails[event.roll_id].error}<button className="raw-btn quiet" type="button" onClick={() => void loadRollPage(event.roll_id)}> {tr("retry", en)}</button></div>}
+                    {rollDetails[event.roll_id]?.data && <>
+                      <div className="pm-facts">
+                        <span><small>{tr("gross", en)}</small><b className="raw-ops-number">{kg(rollDetails[event.roll_id].data!.weight_kg)}</b></span>
+                        <span><small>{tr("portion", en)}</small><b className="raw-ops-number">{kg(rollDetails[event.roll_id].data!.uncovered_kg)}</b></span>
+                      </div>
+                      {!rollDetails[event.roll_id].data!.tracked && <p className="pm-explainer">{tr("untrackedRoll", en)}</p>}
+                      <AllocationRows records={rollDetails[event.roll_id].data!.allocations.records} en={en} emptyLabel={tr("noAllocations", en)} showMixSource />
+                      <Pager next={Boolean(rollDetails[event.roll_id].data!.allocations.next)} previous={rollDetails[event.roll_id].previous.length > 0} loading={rollDetails[event.roll_id].loading} page={pageIndex(rollDetails[event.roll_id].previous)} en={en}
+                        onPrevious={() => { const prev = [...rollDetails[event.roll_id].previous]; const cursor = prev.pop(); void loadRollPage(event.roll_id, cursor, prev); }}
+                        onNext={() => { const detail = rollDetails[event.roll_id]; const next = detail.data?.allocations.next; if (next) void loadRollPage(event.roll_id, next, [...detail.previous, detail.cursor ?? ""]); }} />
+                    </>}
+                  </div>}
+                </article>;
+              })}
               <Pager next={Boolean(logPage.data.next)} previous={logPage.previous.length > 0} loading={logPage.loading} page={pageIndex(logPage.previous)} en={en}
                 onPrevious={() => { const prev = [...logPage.previous]; const cursor = prev.pop(); void loadLog(cursor, prev); }}
                 onNext={() => { const next = logPage.data?.next; if (next) void loadLog(next, [...logPage.previous, logPage.cursor ?? ""]); }} />
