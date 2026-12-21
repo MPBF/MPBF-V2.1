@@ -1051,6 +1051,11 @@ const english: Record<string, string> = {
   "المقطع": "Cut",
   "المخزن": "Warehouse",
   "المسلم": "Delivered",
+  "ترجمة اسم العميل بين العربية والإنجليزية": "Translate customer name between Arabic and English",
+  "يجب إدخال أحد الحقلين على الأقل: اسم العميل بالعربية أو بالإنجليزية.": "Please enter at least one field: the Arabic or English customer name.",
+  "تعذر إتمام الترجمة حالياً. حاول مجدداً.": "Could not complete translation right now. Please try again.",
+  "خدمة الترجمة غير متاحة حالياً.": "Translation service is currently unavailable.",
+  "لم تُرجع خدمة الترجمة نتيجة صالحة.": "The translation service did not return a valid result.",
 };
 
 export default english;
