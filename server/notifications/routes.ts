@@ -8,16 +8,15 @@ import { MESSAGE_STATUSES } from "../../shared/notifications";
 import { WHATSAPP_PERMISSIONS } from "../../shared/internal-notifications";
 import { createInternalNotificationsRouter } from "./internal";
 import { graphCall, providerError, type GraphCall } from "./provider";
-import { enqueueMessages, messageProjection, previewMessage, readSettings, requireConfigured, saveTemplate, sendInput, settingsView, syncTemplates } from "./service";
+import { deleteTemplate, enqueueMessages, messageProjection, previewMessage, readSettings, requireConfigured, saveTemplate, sendInput, settingsView, syncTemplates } from "./service";
 import { environmentAppSecret, hasAppSecret } from "./app-secret";
 import { environmentVerifyToken, hasVerifyToken } from "./verify-token";
-import { readAttendanceSettings, saveAttendanceSettings } from "./attendance";
-import { readAttendanceReadiness } from "./attendance-readiness";
 import { readArchive, archiveOutbound } from "./archive";
 import { readPrimaryMedia, requireArchiveSchema, synchronizeWhatsAppArchive, whatsappRuntimeStatus } from "./bridge";
 import { mediaPolicy, readStoredMedia, sendMedia, type PrivateMediaStore } from "./media";
 import { saveVariableMapping, templateMappings, variableOptions } from "./template-variables";
 import { invalidateBindings, listTemplates, reconcileBindings, saveBinding } from "./template-bindings";
+import { listSmsMessages, readSmsStatus, sendTaqnyatSms } from "./sms";
 
 const page = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -46,6 +45,15 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
       approved_templates: templates.rows[0].count, channels: { whatsapp: settings.enabled, sms: false, internal: true } });
   }));
   router.get("/settings", endpoint(async (_req, res) => res.json(settingsView(await readSettings(db)))));
+  router.get("/sms/status", endpoint(async (_req, res) => res.json(await readSmsStatus(db))));
+  router.get("/sms/messages", endpoint(async (req, res) => {
+    const { limit, offset, search } = page.parse(req.query);
+    const direction = z.enum(["all", "outbound", "inbound"]).parse(req.query.direction ?? "all");
+    res.json(await listSmsMessages(db, limit, offset, search, direction));
+  }));
+  router.post("/sms/send", send, endpoint(async (req, res) => {
+    res.status(201).json(await sendTaqnyatSms(db, req.user!.id, req.body));
+  }));
   router.get("/whatsapp/status", endpoint(async (_req,res) => res.json(await whatsappRuntimeStatus(db))));
   router.get("/whatsapp/media-policy",endpoint(async (_req,res) => res.json(await mediaPolicy(db))));
   router.get("/whatsapp/history/:id/attachment",endpoint(async (req,res) => {
@@ -70,17 +78,6 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
     await requireArchiveSchema(db);
     await archiveOutbound(db);
     res.json(await synchronizeWhatsAppArchive(db));
-  }));
-  router.get("/attendance", endpoint(async (_req, res) => res.json(await readAttendanceSettings(db))));
-  router.get("/attendance/readiness", endpoint(async (req, res) => {
-    const { limit, offset, search } = page.extend({limit:z.coerce.number().int().min(1).max(25).default(25)}).parse(req.query);
-    const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value =>
-      Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value
-    ).parse(req.query.date ?? new Date(Date.now()+10800000).toISOString().slice(0,10));
-    res.json(await readAttendanceReadiness(db,date,limit,offset,search));
-  }));
-  router.put("/attendance", manage, endpoint(async (req, res) => {
-    res.json(await saveAttendanceSettings(db, req.user!.id, req.body));
   }));
   router.put("/settings", manage, endpoint(async (req, res) => {
     const input = z.object({
@@ -166,6 +163,11 @@ export function createNotificationsRouter(db: Database = pool as unknown as Data
     });
     await audit(db, req.user!.id, "whatsapp.template_submitted", `template:${input.name}`);
     res.status(201).json({ id: data.id, status: data.status ?? "PENDING" });
+  }));
+  router.delete("/templates/:id", manage, endpoint(async (req, res) => {
+    const id = numericId.parse(req.params.id);
+    const localOnly = req.query.local_only === "true";
+    res.json(await deleteTemplate(db, graph, req.user!.id, id, localOnly));
   }));
   router.get("/sections", endpoint(async (_req, res) => {
     res.json({ rows: (await db.query("SELECT id,name,name_ar FROM sections ORDER BY name LIMIT 500")).rows });

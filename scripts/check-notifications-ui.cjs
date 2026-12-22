@@ -34,8 +34,6 @@ const WebSocket = require("ws");
   ];
   const previewInputs = [], composeInputs = [], mappingInputs = [];
   let delayNextPreview = false, completedPreviews = 0, missingParameter = false, failNextSend = false, staleNextSend = false;
-  let attendance = { enabled:false,confirmations:true,reminders:true,start_minutes:30,end_minutes:15,
-    check_in_template:null,check_out_template:null,start_template:null,end_template:null };
   const logs = [{ id: 1, batch_id: "fixture", user_id: 2, recipient_name: "Fixture employee", phone: "966551234567",
     template_name: template.name, language: "ar", body: "Hello fixture.", category: "administrative", status: "unknown",
     error_code: "NETWORK_OUTCOME_UNKNOWN", retryable: false, attempts: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }];
@@ -79,10 +77,6 @@ const WebSocket = require("ws");
         }
         if (route === "/api/notifications/overview") return json(res, { counts: { unknown: 1 }, total: 1, opted_in_users: 1, approved_templates: 1, channels: { whatsapp: false, sms: false, internal: true } });
         if (route === "/api/notifications/settings") return json(res, settings);
-        if (route === "/api/notifications/attendance") {
-          if (req.method === "PUT") attendance = input;
-          return json(res,attendance);
-        }
         if (route === "/api/notifications/templates") return json(res, { rows: [template,
           {...template,id:2,name:"attendance_three_parameters",body:"Hello {{1}} date {{2}} time {{3}}.",parameter_count:3,variable_mapping:null},
           {...template,id:3,name:"fixed_notice",body:"Fixed notice.",parameter_count:0,variable_mapping:null}] });
@@ -113,7 +107,7 @@ const WebSocket = require("ws");
           const recipients = input.user_ids.map(id => {
             const user = composeRecipients.find(r => r.id === id);
             const values = { recipient_name: language==="en"?user.name:user.name_ar, username: user.username, phone: "966" + user.phone.slice(1),
-              shift_name:"ليلية",work_hours:"8:00",overtime_hours:"1:00",date:"2026-01-01" };
+              section_name:"المصنع",date:"2026-01-01" };
             const parameters = input.variable_values.map((v,i)=>v.mode==="manual"?v.value:v.mode==="record"?"O-7":values[template.variable_mapping.sources[i]]);
             const body = (input.template_id === 3 ? "Fixed notice." : template.body)
               .replace(/\{\{(\d+)\}\}/g, (_, n) => parameters[Number(n) - 1]);
@@ -136,9 +130,6 @@ const WebSocket = require("ws");
           return json(res, { batch_id: input.request_id, queued: input.user_ids.length, duplicate: false }, 202);
         }
         if (route === "/api/notifications/messages") return json(res, { rows: logs, total: 1 });
-        if (route === "/api/notifications/attendance/readiness") return json(res,{
-          rows:[],total:0,evaluated_at:new Date().toISOString(),date:url.searchParams.get("date"),
-        });
         if (route === "/api/notifications/whatsapp/status") return json(res,{
           environment:"development",schema_ready:true,last_webhook_at:new Date().toISOString(),
           sync:{mode:"mirror",configured:true,primary_url:"https://fixture.example",last_success_at:null,error_code:null},
@@ -226,16 +217,16 @@ const WebSocket = require("ws");
     await wait("!!document.querySelector('.sidebar a[href=\"/notifications\"] [role=\"status\"]')");
     assert.equal(await evaluate("document.querySelector('.sidebar a[href=\"/notifications\"] [role=\"status\"]').getAttribute('aria-label')"), "2 تنبيه غير مقروء");
     assert.equal(await evaluate("!!document.querySelector('[data-notification-id=\"102\"] a')"), false, "Unsafe links must never render");
-    await click('[data-notification-id="101"] button');
-    await wait("document.querySelector('[data-notification-id=\"101\"]')?.innerText.includes('مقروء') && !document.querySelector('[data-notification-id=\"101\"] button')");
+    await click('[data-notification-id="101"] button[aria-label="تحديد كمقروء"]');
+    await wait("document.querySelector('[data-notification-id=\"101\"]')?.innerText.includes('مقروء') && !document.querySelector('[data-notification-id=\"101\"] button[aria-label=\"تحديد كمقروء\"]')");
     await open("/notifications");
-    await wait("!!document.querySelector('[data-notification-id=\"101\"]') && !document.querySelector('[data-notification-id=\"101\"] button')");
+    await wait("!!document.querySelector('[data-notification-id=\"101\"]') && !document.querySelector('[data-notification-id=\"101\"] button[aria-label=\"تحديد كمقروء\"]')");
     await wait("document.querySelector('.sidebar a[href=\"/notifications\"] [role=\"status\"]')?.getAttribute('aria-label')==='1 تنبيه غير مقروء'");
-    await wait("!!document.querySelector('.internal-fields fieldset input[type=\"checkbox\"]') && document.body.innerText.includes('موظف تجريبي')");
+    await wait("!!document.querySelector('#internal-section-select') && !!document.querySelector('#internal-user-select') && !document.querySelector('#internal-user-select').disabled");
     await input("#internal-title", "Fixture targeted notice");
     await evaluate("(()=>{const e=document.querySelector('#internal-body');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,'Fixture internal body');e.dispatchEvent(new Event('input',{bubbles:true}));})()");
-    await click('.internal-fields fieldset input[type="checkbox"]');
-    await evaluate("Array.from(document.querySelectorAll('.internal-composer label')).find(e=>e.innerText.includes('موظف تجريبي')).querySelector('input').click()");
+    await evaluate("(()=>{const e=document.querySelector('#internal-section-select');e.value='S1';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    await evaluate("(()=>{const e=document.querySelector('#internal-user-select');e.value='2';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
     await evaluate("Array.from(document.querySelectorAll('.internal-composer label')).find(e=>e.innerText.includes('أؤكد')).querySelector('input').click()");
     await evaluate("document.querySelector('.internal-composer').requestSubmit()");
     await wait("!!document.querySelector('.internal-composer .success')");
@@ -291,7 +282,7 @@ const WebSocket = require("ws");
     await click("#notify-tab-templates");
     await wait("!!document.querySelector('#variable-map-1-0')");
     const catalog=await evaluate("Array.from(document.querySelector('#variable-map-1-0').options).map(o=>o.value)");
-    for(const key of ["shift_name","date","time","day","customer_name","order_number","production_order_number","username","work_hours","overtime_hours","custom_text"])
+    for(const key of ["recipient_name","section_name","date","time","day","customer_name","order_number","production_order_number","username","custom_text"])
       assert.ok(catalog.includes(key),`Catalog includes ${key}`);
     assert.equal(catalog.includes("password"),false,"Passwords are not variable sources");
     const saveMapping=async source=>{
@@ -393,13 +384,6 @@ const WebSocket = require("ws");
     assert.deepEqual(previewInputs.at(-1).variable_values,[{mode:"record",value:"7"}]);
     assert.equal(await evaluate("document.querySelector('.notify-preview-body').textContent.includes('O-7')"),true,"Record selector supplies the mapped value");
     await click("#notify-tab-templates");await wait("!!document.querySelector('#variable-map-1-0')");
-    await saveMapping("shift_name");
-    await click("#notify-tab-compose");await wait("!!document.querySelector('#attendance-context-date')");
-    await input("#attendance-context-date","2026-01-01");
-    await evaluate(`${previewButton}.click()`);
-    await wait("document.querySelectorAll('.notify-preview-body').length===2");
-    assert.equal(previewInputs.at(-1).attendance_date,"2026-01-01");
-    await click("#notify-tab-templates");await wait("!!document.querySelector('#variable-map-1-0')");
     await saveMapping("username");
     await click("#notify-tab-compose");await wait("!!document.querySelector('#notify-template')");
     await select("#notify-template","3");
@@ -415,31 +399,6 @@ const WebSocket = require("ws");
     await click("#notify-tab-compose");await wait("!!document.querySelector('#notify-template')");
     await fs.mkdir("generated-artifacts", { recursive: true });
     await fs.writeFile("generated-artifacts/notifications-ui-desktop.png", Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
-    await click("#notify-tab-attendance"); await wait("!!document.querySelector('#attendance-enabled')");
-    assert.equal(await evaluate("document.querySelector('#attendance-enabled').checked"),false);
-    assert.equal(await evaluate("document.querySelector('#attendance-start-minutes').value"),"30");
-    assert.equal(await evaluate("document.querySelector('#attendance-end-minutes').value"),"15");
-    assert.equal(await evaluate("document.querySelector('#attendance-check_in-template').options.length"),2,"Only supported three-parameter templates allowed");
-    await click("#attendance-enabled");
-    assert.equal(await evaluate("document.querySelector('#attendance-save').disabled"),true,"Activation requires explicit confirmation");
-    await click("#attendance-enabled");
-    await input("#attendance-start-minutes","35");
-    await click("#attendance-save");
-    await wait("document.body.innerText.includes('تم حفظ إعدادات رسائل الحضور')");
-    assert.equal(attendance.enabled,false,"Preparation must not enable sending");
-    assert.equal(attendance.start_minutes,35,"Timing changes must persist");
-    for (const width of [390,768,1280]) {
-      await send("Emulation.setDeviceMetricsOverride",{width,height:850,deviceScaleFactor:1,mobile:width===390});
-      await evaluate("document.querySelector('#notify-panel-attendance').scrollIntoView({block:'start'})");
-      await new Promise(resolve=>setTimeout(resolve,120));
-      assert.equal(await evaluate("document.documentElement.scrollWidth<=window.innerWidth+1"),true,`Attendance overflow at ${width}`);
-      assert.equal(await evaluate("Array.from(document.querySelectorAll('#notify-panel-attendance input,#notify-panel-attendance select')).every(e=>!!e.labels?.length)"),true,"Attendance controls have associated labels");
-      await fs.writeFile(`generated-artifacts/attendance-ui-${width}.png`,Buffer.from((await send("Page.captureScreenshot",{format:"png"})).data,"base64"));
-    }
-    await evaluate("document.querySelector('#attendance-start-minutes').focus()");
-    await send("Input.dispatchKeyEvent",{type:"keyDown",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
-    await send("Input.dispatchKeyEvent",{type:"keyUp",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
-    assert.equal(await evaluate("document.activeElement.id"),"attendance-end-minutes","Attendance inputs support keyboard navigation");
     await click("#notify-tab-logs"); await wait("!!document.querySelector('select[aria-label=\"تصفية حسب الحالة\"]')");
     assert.equal(await evaluate("Array.from(document.querySelectorAll('.notify-log-row button')).some(b=>b.innerText.includes('إعادة'))"), false);
     await evaluate("(()=>{const e=document.querySelector('select[aria-label=\"تصفية حسب الحالة\"]');e.value='unknown';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
@@ -520,7 +479,7 @@ const WebSocket = require("ws");
     assert.ok(dismissed, "One-time key has explicit dismiss");
     await wait("!document.body.innerText.includes('mpbf_FIXTURE_ONLY_NOT_A_REAL_KEY')");
     assert.deepEqual(errors, [], "No runtime exceptions");
-    console.log("PASS fixture browser: template-source catalog and saved mappings; manual/automatic/record values, attendance date, individual previews, late-response protection, proof-bound send and retry; Arabic/English labels and phone/tablet/desktop layouts; existing private WhatsApp attachments, archive, attendance preparation, internal inbox and API-key flows. No real service called.");
+    console.log("PASS fixture browser: template-source catalog and saved mappings; manual/automatic/record values, individual previews, late-response protection, proof-bound send and retry; Arabic/English labels and phone/tablet/desktop layouts; existing private WhatsApp attachments, archive, internal inbox and API-key flows. No real service called.");
   } finally {
     if (ws) ws.terminate(); if (chrome) chrome.kill();
     await new Promise(resolve => server.close(resolve));

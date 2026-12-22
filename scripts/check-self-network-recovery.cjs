@@ -124,6 +124,38 @@ const WebSocket = require("ws");
       await wait("!window.__selfFixtureNavigating&&!!document.querySelector('.self-page')");
     };
     const ready = "!!document.querySelector('.self-page .page-hero-refresh:not([disabled])')";
+    if (process.argv.includes("--daily-sessions")) {
+      mode = "ok";
+      const policy = {maxSessionMinutes:900,basicWindowMinutes:480,basicBreakMinutes:60,
+        geofenceEnabled:true,centerLat:24,centerLng:46,radiusMeters:200,configured:true};
+      for (const width of [390,768,1280]) for (const lang of ["ar","en"]) {
+        language=lang;
+        attendanceOverrides={policy,allowedActions:["check_in"],withinShiftWindow:true,activeShift:null};
+        await open(width);await wait(`${ready}&&!document.querySelector('.action-check_in button').disabled`);
+        assert.equal(await evaluate("!!document.querySelector('.self-policy-actionable')"),false);
+        assert.ok(await evaluate(`document.documentElement.scrollWidth<=${width}+1`),"daily layout fits actual viewport");
+        attendanceOverrides={policy,allowedActions:["break_start","check_out"],withinShiftWindow:true,status:"working",
+          currentSession:{id:1,shiftDate:"2026-10-20",checkInAt:"2026-10-20T07:00:00+03:00",windowEndAt:"2026-10-20T22:00:00+03:00",sessionStatus:"open",incomplete:true}};
+        await open(width);await wait(`${ready}&&!document.querySelector('.action-check_out button').disabled`);
+        assert.ok(await evaluate("!!document.querySelector('.self-session-expiry')"));
+        assert.ok(await evaluate("document.querySelector('.action-check_in button').disabled"));
+        attendanceOverrides={policy,allowedActions:[],withinShiftWindow:false,status:"out",
+          currentSession:{id:1,shiftDate:"2026-10-20",sessionStatus:"completed",incomplete:false}};
+        await open(width);await wait(ready);
+        assert.ok(await evaluate("[...document.querySelectorAll('.self-attendance-btn')].every(button=>button.disabled)"));
+        attendanceOverrides={policy,allowedActions:["check_in"],withinShiftWindow:true,status:"out",
+          unresolvedIncompleteSession:{id:1,shiftDate:"2026-10-19"}};
+        await open(width);await wait(`${ready}&&!document.querySelector('.action-check_in button').disabled`);
+        assert.ok(await evaluate("!!document.querySelector('.self-missing-checkout .self-correction-request')"));
+        if(width===390&&lang==="ar"){
+          const shot=await send("Page.captureScreenshot",{format:"png"});
+          await fs.writeFile("/tmp/daily-attendance-ar-390.png",Buffer.from(shot.data,"base64"));
+        }
+        console.log(`PASS daily sessions ${width}px ${lang}: no shift needed, actions, deadline, daily lock and missing-checkout recovery`);
+      }
+      assert.deepEqual(errors,[]);
+      return;
+    }
     if (!process.argv.includes("--forms-only")) {
     await open(1440);
     await wait(`${ready}&&document.querySelector('.self-summary-item strong').textContent==='7'`);

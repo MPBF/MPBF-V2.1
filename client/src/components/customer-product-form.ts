@@ -23,14 +23,20 @@ const printColors = (value: unknown): string[] => {
   return [];
 };
 
+const normalizeWholeInput = (value: unknown): string => {
+  if (value === undefined || value === null || value === "") return "";
+  const text = String(value).trim();
+  return /^\d+\.0+$/.test(text) ? text.replace(/\.0+$/, "") : text;
+};
+
 /** Initialize only editable fields; joined labels and computed/helper columns are intentionally ignored. */
 export function initializeCustomerProductForm(row: CustomerProductRow = {}): ProductInput {
   return {
     customer_id: row.customer_id ?? "", category_id: row.category_id ?? "", item_id: row.item_id ?? "",
-    right_facing: row.right_facing ?? "", left_facing: row.left_facing ?? "", width: row.width ?? "",
-    thickness: row.thickness ?? "", density: row.density ?? (row.id ? "" : "0.95"), printing_cylinder: row.printing_cylinder ?? "",
-    cutting_length_cm: row.cutting_length_cm ?? "", cutting_unit: row.cutting_unit ?? (row.id ? "" : "كيلو"),
-    punching: row.punching ?? "بدون", unit_weight_kg: row.unit_weight_kg ?? (row.id ? "" : "1"), unit_quantity: row.unit_quantity ?? (row.id ? "" : "20"),
+    right_facing: normalizeWholeInput(row.right_facing), left_facing: normalizeWholeInput(row.left_facing), width: normalizeWholeInput(row.width),
+    thickness: normalizeWholeInput(row.thickness), density: row.density ?? (row.id ? "" : "0.95"), printing_cylinder: row.printing_cylinder ?? "",
+    cutting_length_cm: normalizeWholeInput(row.cutting_length_cm), cutting_unit: row.cutting_unit ?? (row.id ? "" : "كيلو"),
+    punching: row.punching ?? "بدون", unit_weight_kg: row.unit_weight_kg ?? (row.id ? "" : "1"), unit_quantity: normalizeWholeInput(row.unit_quantity ?? (row.id ? "" : "20")),
     raw_material: row.raw_material ?? "", master_batch_id: row.master_batch_id ?? "",
     cliche_front_design: row.cliche_front_design ?? "", cliche_back_design: row.cliche_back_design ?? "",
     front_print_colors: printColors(row.front_print_colors), back_print_colors: printColors(row.back_print_colors),
@@ -95,12 +101,15 @@ export function validateCustomerProductForm(
     String(item.id) === String(form.item_id) && String(item.category_id) === String(categoryId))) {
     return "الصنف المحفوظ لا يتبع التصنيف المحدد. اختر صنفاً متوافقاً أو امسح الصنف.";
   }
-  const whole = (value: unknown) => value === "" || value == null || /^\d+$/.test(String(value));
+  const whole = (value: unknown) => {
+    const normalized = normalizeWholeInput(value);
+    return normalized === "" || /^\d+$/.test(normalized);
+  };
   for (const [key, label] of [["right_facing", "الجانب الأيمن"], ["left_facing", "الجانب الأيسر"]] as const) {
     if (!whole(form[key])) return `${label}: أدخل عدداً صحيحاً غير سالب.`;
   }
   for (const [key, label, max] of [["width", "العرض", 999999], ["thickness", "السماكة", 99999]] as const) {
-    const value = String(form[key] ?? "");
+    const value = normalizeWholeInput(form[key]);
     if (value && (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > max)) return `${label}: أدخل عدداً صحيحاً بين 1 و${max}.`;
   }
   for (const [key, label, maxIntegerDigits, maxDecimalDigits] of [
@@ -135,10 +144,10 @@ export function buildCustomerProductPayload(
     customer_id: String(form.customer_id ?? ""),
     category_id: form.category_id ? String(form.category_id) : null,
     item_id: form.item_id ? String(form.item_id) : null,
-    right_facing: form.right_facing === "" || form.right_facing == null ? null : String(form.right_facing),
-    left_facing: form.left_facing === "" || form.left_facing == null ? null : String(form.left_facing),
-    width: form.width === "" || form.width == null ? null : String(form.width),
-    thickness: form.thickness === "" || form.thickness == null ? null : String(form.thickness),
+    right_facing: form.right_facing === "" || form.right_facing == null ? null : normalizeWholeInput(form.right_facing),
+    left_facing: form.left_facing === "" || form.left_facing == null ? null : normalizeWholeInput(form.left_facing),
+    width: form.width === "" || form.width == null ? null : normalizeWholeInput(form.width),
+    thickness: form.thickness === "" || form.thickness == null ? null : normalizeWholeInput(form.thickness),
     density: form.density === "" || form.density == null ? null : String(form.density),
     printing_cylinder: String(form.printing_cylinder || ""),
     cutting_length_cm: cuttingLength === "" || cuttingLength == null ? null : Number(cuttingLength),

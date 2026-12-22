@@ -3,6 +3,14 @@ import { deriveCustomerProductFields } from "../../shared/customer-product-field
 import { fail, identifier } from "./policy";
 import type { Queryable, Snapshot } from "./schema";
 
+// Reads performed by validation/derivation beyond the discovered FK graph.
+// Keep these explicit: omitting one would make a scoped preview incomplete.
+export const businessDependencies: Record<string, string[]> = {
+  customers: ["users", "roles"],
+  users: ["roles"],
+  customer_products: ["categories"],
+};
+
 function adminRole(row: TransferRow | undefined, graph: Snapshot) {
   if (!row) return false;
   const role = graph.roles?.find(r => r.id === row.role_id);

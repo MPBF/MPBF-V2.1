@@ -1,10 +1,10 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { AlertTriangle, CheckCircle2, DatabaseBackup, Download, FileArchive, LockKeyhole, RotateCcw, ShieldCheck } from "lucide-react";
 import type { DatabaseBackupPreview, DatabaseRestoreResult } from "../../../../shared/database-backups";
 import { formatWholeNumber } from "../../lib/format-number";
 import "./DatabaseBackupsPanel.css";
 
-type Props = { language: "ar" | "en" };
+type Props = { language: "ar" | "en"; lockRestore?: boolean; onDirtyChange?: (dirty: boolean) => void; onBusyChange?: (busy: boolean) => void; onRestoreStateChange?: (active: boolean) => void };
 type ErrorInfo = { code: string; message: string };
 type PendingRestore = { id: string };
 
@@ -74,7 +74,7 @@ async function downloadBinary(response: Response, fallback: string) {
   }
 }
 
-export default function DatabaseBackupsPanel({ language }: Props) {
+export default function DatabaseBackupsPanel({ language, lockRestore = false, onDirtyChange, onBusyChange, onRestoreStateChange }: Props) {
   const [createPass, setCreatePass] = useState("");
   const [createConfirm, setCreateConfirm] = useState("");
   const [archive, setArchive] = useState<File | null>(null);
@@ -90,6 +90,10 @@ export default function DatabaseBackupsPanel({ language }: Props) {
   const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(null);
   const [restored, setRestored] = useState<DatabaseRestoreResult | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const dirty = Boolean(createPass || createConfirm || archive || restorePass || preview || safetyReady || pendingRestore);
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => { onBusyChange?.(Boolean(busy || pendingRestore)); }, [busy, pendingRestore, onBusyChange]);
+  useEffect(() => { onRestoreStateChange?.(Boolean(archive || preview || pendingRestore || restored)); }, [archive, preview, pendingRestore, restored, onRestoreStateChange]);
 
   const fail = (code: string) => setError({ code, message: errorMessage(code, language) });
   const clearRestoreApproval = () => {
@@ -248,15 +252,16 @@ export default function DatabaseBackupsPanel({ language }: Props) {
         <div className="db-backup-card__heading"><RotateCcw size={18} /><div><h4>{tr(language, "استرجاع نسخة", "Restore a backup")}</h4><p>{tr(language, "افحص الأرشيف أولاً؛ التطبيق يستبدل الصفوف المشمولة.", "Preview first; applying replaces included rows.")}</p></div></div>
         <label className="db-backup-upload">
           <FileArchive size={20} /><strong>{archive?.name || tr(language, "اختر ملف .mpbfbak", "Choose a .mpbfbak archive")}</strong>
-          <input ref={fileInput} type="file" accept=".mpbfbak,application/octet-stream" onChange={onArchiveChange} disabled={busy !== "" || Boolean(pendingRestore)} />
+          <input ref={fileInput} type="file" accept=".mpbfbak,application/octet-stream" onChange={onArchiveChange} disabled={lockRestore || busy !== "" || Boolean(pendingRestore)} />
         </label>
-        {archive && <button type="button" className="db-backup-text-button" onClick={removeArchive} disabled={busy !== "" || Boolean(pendingRestore)}>{tr(language, "إزالة الملف وإعادة البدء", "Remove file and start over")}</button>}
+        {archive && <button type="button" className="db-backup-text-button" onClick={removeArchive} disabled={lockRestore || busy !== "" || Boolean(pendingRestore)}>{tr(language, "إزالة الملف وإعادة البدء", "Remove file and start over")}</button>}
         <form onSubmit={previewBackup} className="db-backup-preview-form">
-          <label className="db-backup-field"><span>{tr(language, "كلمة مرور الأرشيف", "Archive passphrase")}</span><input type="password" autoComplete="off" minLength={12} maxLength={256} value={restorePass} onChange={(e) => setRestorePass(e.target.value)} required disabled={!archive || busy !== ""} /></label>
-          <button className="btn btn-muted" type="submit" disabled={!archive || busy !== "" || restorePass.length < 12}>
+          <label className="db-backup-field"><span>{tr(language, "كلمة مرور الأرشيف", "Archive passphrase")}</span><input type="password" autoComplete="off" minLength={12} maxLength={256} value={restorePass} onChange={(e) => setRestorePass(e.target.value)} required disabled={lockRestore || !archive || busy !== ""} /></label>
+          <button className="btn btn-muted" type="submit" disabled={lockRestore || !archive || busy !== "" || restorePass.length < 12}>
             <FileArchive size={16} />{busy === "preview" ? tr(language, "جارٍ فحص الأرشيف…", "Inspecting archive…") : tr(language, "معاينة النسخة", "Preview backup")}
           </button>
         </form>
+        {lockRestore && <small className="db-backup-inline-error">{tr(language, "أكمل أو أغلق مراجعة استيراد الجداول قبل بدء الاستعادة.", "Finish or close the table import review before starting a restore.")}</small>}
       </div>
     </div>
 
@@ -270,19 +275,19 @@ export default function DatabaseBackupsPanel({ language }: Props) {
       <div className="db-backup-safety">
         <div><strong>{tr(language, "1. أنشئ نسخة أمان للحالة الحالية", "1. Create a safety backup of the current state")}</strong><p>{tr(language, "نزّل الملف المشفر قبل الموافقة. إذا فشل التنزيل فلن يتاح التطبيق.", "Download this encrypted file before approving. Apply remains unavailable if the download fails.")}</p></div>
         {!safetyReady && <div className="db-backup-warning">{tr(language, "يلزم تنزيل نسخة الأمان وحفظها خارج النظام قبل تطبيق الاسترجاع.", "Download and save the safety backup outside the system before applying restore.")}</div>}
-        <label className="db-backup-field"><span>{tr(language, "أعد إدخال كلمة مرور الأرشيف", "Re-enter archive passphrase")}</span><input type="password" autoComplete="off" minLength={12} maxLength={256} value={restorePass} onChange={(e) => setRestorePass(e.target.value)} disabled={busy !== ""} /></label>
-        <button type="button" className="btn btn-muted" onClick={() => void prepareSafety()} disabled={busy !== "" || restorePass.length < 12 || safetyReady}>
+          <label className="db-backup-field"><span>{tr(language, "أعد إدخال كلمة مرور الأرشيف", "Re-enter archive passphrase")}</span><input type="password" autoComplete="off" minLength={12} maxLength={256} value={restorePass} onChange={(e) => setRestorePass(e.target.value)} disabled={lockRestore || busy !== ""} /></label>
+          <button type="button" className="btn btn-muted" onClick={() => void prepareSafety()} disabled={lockRestore || busy !== "" || restorePass.length < 12 || safetyReady}>
           <Download size={16} />{busy === "safety" ? tr(language, "جارٍ إنشاء نسخة الأمان…", "Preparing safety backup…") : tr(language, "تنزيل نسخة الأمان", "Download safety backup")}
         </button>
         {safetyReady && <div className="db-backup-checks">
-          <label><input type="checkbox" checked={safetySaved} onChange={(e) => setSafetySaved(e.target.checked)} /><span>{tr(language, "أؤكد أنني حفظت ملف الأمان خارج هذا النظام.", "I confirm I saved the safety file outside this system.")}</span></label>
-          <label><input type="checkbox" checked={ackReplace} onChange={(e) => setAckReplace(e.target.checked)} /><span>{tr(language, "أفهم أن تطبيق الاستعادة سيستبدل الصفوف الحالية في الجداول المشمولة.", "I understand restore will replace current rows in the included tables.")}</span></label>
+            <label><input type="checkbox" checked={safetySaved} disabled={lockRestore} onChange={(e) => setSafetySaved(e.target.checked)} /><span>{tr(language, "أؤكد أنني حفظت ملف الأمان خارج هذا النظام.", "I confirm I saved the safety file outside this system.")}</span></label>
+            <label><input type="checkbox" checked={ackReplace} disabled={lockRestore} onChange={(e) => setAckReplace(e.target.checked)} /><span>{tr(language, "أفهم أن تطبيق الاستعادة سيستبدل الصفوف الحالية في الجداول المشمولة.", "I understand restore will replace current rows in the included tables.")}</span></label>
         </div>}
       </div>
       {pendingRestore && <div className="db-backup-warning" role="status">{tr(language, "تعذر تأكيد نتيجة العملية. أعد إدخال كلمة المرور لإرسال الطلب نفسه بالمعرّف ذاته؛ لا تُنشئ معاينة جديدة.", "The outcome could not be confirmed. Re-enter the passphrase to retry the same request with the same operation ID; do not create a new preview.")}</div>}
       {(safetyReady && safetySaved && ackReplace) && <div className="db-backup-apply">
-        <label className="db-backup-field"><span>{tr(language, "كلمة مرور الأرشيف للتطبيق", "Archive passphrase to apply")}</span><input type="password" autoComplete="off" minLength={12} maxLength={256} value={restorePass} onChange={(e) => setRestorePass(e.target.value)} disabled={busy !== ""} /></label>
-        <button type="button" className="btn btn-danger" onClick={() => void applyRestore()} disabled={busy !== "" || restorePass.length < 12}>
+        <label className="db-backup-field"><span>{tr(language, "كلمة مرور الأرشيف للتطبيق", "Archive passphrase to apply")}</span><input type="password" autoComplete="off" minLength={12} maxLength={256} value={restorePass} onChange={(e) => setRestorePass(e.target.value)} disabled={lockRestore || busy !== ""} /></label>
+        <button type="button" className="btn btn-danger" onClick={() => void applyRestore()} disabled={lockRestore || busy !== "" || restorePass.length < 12}>
           <RotateCcw size={16} />{busy === "apply" ? tr(language, "جارٍ الاسترجاع…", "Applying restore…") : pendingRestore ? tr(language, "إعادة محاولة الاسترجاع", "Retry restore") : tr(language, "استرجاع نسخة", "Restore backup")}
         </button>
       </div>}

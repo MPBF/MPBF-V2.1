@@ -18,3 +18,6 @@ logs/
 .env.*
 !.env.example
 /generated-artifacts/
+
+# Keep the documented mobile contract even though uploaded assets are ignored.
+!attached_assets/MOBILE_APP_API_CONTRACT.md

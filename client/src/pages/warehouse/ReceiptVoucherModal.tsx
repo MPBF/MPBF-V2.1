@@ -219,7 +219,7 @@ export function ReceiptVoucherModal(props: Props) {
           <ReceiptFactoryHeader branding={branding} loading={brandingLoading} error={brandingError} language={language} copy={t} />
         <header className="receipt-voucher-header">
           <div>
-            <span className="receipt-voucher-kicker">PRODUCTION / STOCK</span>
+            <span className="receipt-voucher-kicker" lang="en">PRODUCTION / STOCK</span>
             <h2 id="receipt-voucher-title">{t.title}</h2>
             <p>{t.subtitle}</p>
           </div>
@@ -264,7 +264,7 @@ export function ReceiptVoucherModal(props: Props) {
               {savedReceipt && <strong>{t.saved}</strong>}
               <small>{t.voucher}</small>
               {savedReceipt ? (
-                <bdi data-receipt-voucher-number>{savedReceipt.voucher_number}</bdi>
+                <bdi className="mono" data-receipt-voucher-number>{savedReceipt.voucher_number}</bdi>
               ) : (
                 <span className="receipt-voucher-pending-number">{t.assignedOnSave}</span>
               )}

@@ -1,7 +1,7 @@
 import { randomUUID, randomBytes } from "node:crypto";
 import bcrypt from "bcrypt";
 import type { TransferApproval, TransferCorrection, TransferFile, TransferFileReference, TransferMapping, TransferOperation, TransferPreview, TransferPreviewRow, TransferRow, TransferTemplate } from "../../shared/data-transfer";
-import { approved, discover, hash, readRows, snapshot, stable, type Queryable, type Snapshot, type TransferPool } from "./schema";
+import { approved, discover, hash, readRows, relatedTables, snapshot, stable, type Queryable, type Snapshot, type TransferPool } from "./schema";
 import { fail, identifier, MAX_ROWS, RETENTION_DAYS, productDerived, protectedColumn } from "./policy";
 import { csvExport, csvZipExport, excelExport, makeBundle, parseFile, verifyBundleShape } from "./files";
 import { makePreview, project, validateBusiness } from "./validation";
@@ -32,10 +32,15 @@ export class DataTransferService {
     const children = await q.query(`SELECT DISTINCT child.relname AS name FROM pg_constraint c
       JOIN pg_class child ON child.oid=c.conrelid JOIN pg_namespace cn ON cn.oid=child.relnamespace
       JOIN pg_class parent ON parent.oid=c.confrelid JOIN pg_namespace pn ON pn.oid=parent.relnamespace
-      WHERE c.contype='f' AND cn.nspname=$1 AND pn.nspname=$1 AND parent.relname=ANY($2::text[])`, [this.namespace, names]);
+      WHERE c.contype='f' AND cn.nspname=$1 AND pn.nspname=$1 AND parent.relname=ANY($2::text[])
+      UNION SELECT t.relname AS name FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
+      WHERE n.nspname=$1 AND t.relkind IN ('r','p') AND t.relname IN ('users','roles')`, [this.namespace, names]);
     // The tool itself creates previews/audits/backups between its guard checks.
     // Following users' actor_id children into these tables would invalidate
     // every import through our own bookkeeping, not through a business edit.
+    // Always guard/lock the complete account and role rows (including hidden
+    // security columns), but do not expand an independent import through all
+    // children of accounts merely because actor authorization needs protection.
     return [...new Set<string>([...names,...children.rows.map(r=>r.name)])]
       .filter(name => !/^(?:data_transfer_|database_backup_)/.test(name)).sort();
   }
@@ -157,7 +162,7 @@ export class DataTransferService {
       await q.query("BEGIN ISOLATION LEVEL REPEATABLE READ"); await this.setup(q);
       const schema = await this.ready(q);
       if (schema.version !== version || (file.schemaVersion && file.source === "same-database" && file.schemaVersion !== version)) fail("Schema changed; refresh and preview again", 409);
-      const graph = await snapshot(q, schema, this.namespace);
+      const graph = await snapshot(q, schema, this.namespace, relatedTables(schema, mappings.map(m => m.table)));
       const guard = await this.guard(q, Object.keys(graph));
       const rows = makePreview(schema, file, mappings, graph, confirmLocalIds, corrections);
       const candidates = validImportRows(rows);
@@ -247,7 +252,9 @@ export class DataTransferService {
       locked = true;
       const { rows: done } = await q.query(`SELECT actor_id,approval_hash,result,status FROM ${this.table("data_transfer_operations")} WHERE id=$1`, [previewId]);
       if (done.length) {
-        if (done[0].actor_id !== actor || done[0].approval_hash !== approvalHash || done[0].status !== "completed") fail("Idempotency request does not match original approval", 409);
+        if (done[0].actor_id !== actor || done[0].approval_hash !== approvalHash ||
+          !["completed", "rejected"].includes(done[0].status) || done[0].result?.id !== previewId)
+          fail("Idempotency request does not match original approval", 409);
         return done[0].result;
       }
       const document = await this.getPreview(q, actor, previewId);
@@ -259,7 +266,7 @@ export class DataTransferService {
       await q.query("BEGIN ISOLATION LEVEL REPEATABLE READ"); await this.setup(q);
       const schema = await this.ready(q);
       if (schema.version !== document.preview.version) fail("Schema changed; create a new preview", 409);
-      const graph = await snapshot(q, schema, this.namespace);
+      const graph = await snapshot(q, schema, this.namespace, Object.keys(document.graph));
       if (await this.guard(q, Object.keys(graph)) !== document.guard || hash(graph) !== hash(document.graph)) fail("Data or relationships changed; create a new preview", 409);
       const backup = { schemaVersion: schema.version, graph, guard: document.guard,
         rows: selected.map(r => ({ table: r.table, old: r.old, changes: r.changes, index: r.index })) };
@@ -295,15 +302,32 @@ export class DataTransferService {
         ? await bcrypt.hash(randomBytes(32).toString("base64url"), 12) : null;
       const insertedTables = new Set(selected.filter(r => !r.old).map(r => r.table));
       const rejected = document.preview.kind === "import" ? [...rejectedImportRows(document.preview.rows)] : [];
+      const available = structuredClone(graph);
       await preserveSequences(q, currentSchema, this.namespace, insertedTables);
       for (const row of orderedRows(selected, currentSchema, graph)) {
-        const derived = derivedProductValues(row, currentSchema, projected);
+        const table = approved(currentSchema, row.table, true);
+        // A parent may pass preview but fail a database constraint at save time.
+        // Its logical children (even without an actual FK) must not be inserted.
+        if (document.preview.kind === "import") {
+          const missingParent = table.relations.some(relation =>
+            relation.columns.every(column => row.values[column] != null) &&
+            !available[relation.table]?.some(target => relation.columns.every((column, i) =>
+              target[relation.targets[i]] === row.values[column])) &&
+            !(relation.table === row.table && relation.columns.every((column, i) =>
+              row.values[relation.targets[i]] === row.values[column])));
+          if (missingParent) {
+            rejected.push({ ...row, status: "invalid", errors: [...row.errors,
+              { column: "", message: "Foreign relationship is missing" }] });
+            continue;
+          }
+        }
+        const derived = derivedProductValues(row, currentSchema,
+          document.preview.kind === "import" ? available : projected);
         const values: TransferRow = { ...derived, ...row.values,
           ...(document.preview.kind !== "restore" ? derived : {}),
           ...(row.table === "users" && !row.old ? { password: passwordHash, must_change_password: "t" } : {}) };
         const columns = Object.keys(values);
         const params: any[] = columns.map(c => values[c]);
-        const table = approved(currentSchema, row.table, true);
         const returning = table.columns.map(c => `${identifier(c.name)}::text AS ${identifier(c.name)}`).join(",");
         let text: string;
         if (row.old) {
@@ -320,6 +344,7 @@ export class DataTransferService {
           const { rows } = await q.query(text, params);
           if (rows.length !== 1) fail("Row changed; create a new preview", 409);
           applied.push({ table: row.table, old: row.old, after: rows[0], columns });
+          (available[row.table] ??= []).push(rows[0]);
           if (partial) await q.query("RELEASE SAVEPOINT transfer_record");
         } catch (error) {
           // Data/constraint errors reject only this row; connection, permission,
@@ -334,13 +359,14 @@ export class DataTransferService {
       await preserveSequences(q, currentSchema, this.namespace, insertedTables);
       const counts = { inserted: applied.filter(r => !r.old).length, updated: applied.filter(r => r.old).length,
         ...(rejected.length ? { rejected: rejected.length } : {}) };
-      const result = { id: previewId, status: "completed", counts, backup: true, retainedInserts: document.preview.retainedInserts ?? 0 };
+      const status = document.preview.kind === "import" && !applied.length ? "rejected" : "completed";
+      const result = { id: previewId, status, counts, backup: true, retainedInserts: document.preview.retainedInserts ?? 0 };
       // Detailed before/after images are private backup data, not activity logs.
       const finalBackup = { ...backup, applied, rejected, afterGuard: await this.guard(q, Object.keys(graph)),
         ...(document.restoredOperation ? { restoredOperation: document.restoredOperation } : {}) };
       await q.query(`UPDATE ${this.table("data_transfer_backups")} SET document=$2::jsonb,checksum=$3 WHERE id=$1`,
         [previewId, stable(finalBackup), hash(finalBackup)]);
-      await this.log(q, actor, document.preview.kind, "completed", counts, previewId, result, approvalHash);
+      await this.log(q, actor, document.preview.kind, status, counts, previewId, result, approvalHash);
       await q.query("COMMIT");
       return result;
     } catch (e) { await q.query("ROLLBACK"); throw e; }
@@ -382,7 +408,7 @@ export class DataTransferService {
       await q.query("BEGIN ISOLATION LEVEL REPEATABLE READ"); await this.setup(q);
       const schema = await this.ready(q);
       if (schema.version !== backup.document.schemaVersion) fail("Schema changed; restore requires policy review", 409);
-      const graph = await snapshot(q, schema, this.namespace);
+      const graph = await snapshot(q, schema, this.namespace, Object.keys(backup.document.graph));
       const rows: TransferPreviewRow[] = [];
       for (const entry of applied.filter(r => r.old)) {
         const table = approved(schema, entry.table, true);

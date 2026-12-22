@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ChevronDown, CircleAlert, Factory, PackageCheck, Search, ShieldAlert } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, ChevronDown, CircleAlert, Factory, PackageCheck, Search, ShieldAlert } from "lucide-react";
 import { Link } from "wouter";
 import { useTranslation } from "react-i18next";
 import { canViewOrderWorkflow, type OrderWorkflow, type WorkflowContribution, type WorkflowOperation, type WorkflowProductionOrder, type WorkflowRoll } from "../../../shared/order-workflow";
+import { hasProductionPermission } from "../../../shared/production";
 import { api, type Row } from "../lib/app-api";
+import { productionApi } from "../lib/production-api";
 import { formatNumber } from "../lib/format-number";
 import "./OrderWorkflowPage.css";
+
+const uuid = () => typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
 const PAGE_SIZE = 30;
 type StageFilter = "" | "film" | "printing" | "done";
@@ -54,6 +58,7 @@ export default function OrderWorkflowPage({ id, user }: { id: string; user: Row 
   const lang = i18n.language === "ar" ? "ar" : "en";
   const rtl = lang === "ar";
   const isAuthorized = canViewOrderWorkflow(user);
+  const canForceClose = hasProductionPermission({ id: Number(user?.id ?? 0), permissions: Array.isArray(user?.permissions) ? user.permissions : [] }, "manage_production");
   const [workflow, setWorkflow] = useState<OrderWorkflow | null>(null);
   const [search, setSearch] = useState("");
   const [stage, setStage] = useState<StageFilter>("");
@@ -62,6 +67,8 @@ export default function OrderWorkflowPage({ id, user }: { id: string; user: Row 
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
   const [moreError, setMoreError] = useState("");
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionNotice, setActionNotice] = useState("");
   const [loadedKey, setLoadedKey] = useState("");
   const [retry, setRetry] = useState(0);
   const request = useRef(0);
@@ -164,6 +171,54 @@ export default function OrderWorkflowPage({ id, user }: { id: string; user: Row 
     }
   };
 
+  const forceCloseCustomerOrder = async () => {
+    if (!workflow || !canForceClose || actionBusy) return;
+    const msg = rtl
+      ? `تأكيد الإقفال القسري للطلب ${workflow.order.order_number} وجعله مكتملاً؟\nسيتم إكمال جميع أوامر الإنتاج والرولات المفتوحة التابعة له دون تلفيق أي أوزان غير مسجلة.`
+      : `Force-complete order ${workflow.order.order_number}?\nAll open production orders and rolls under this order will be marked completed without fabricating missing weights.`;
+    if (!window.confirm(msg)) return;
+    setActionBusy(true); setError(""); setActionNotice("");
+    try {
+      await productionApi.forceCompleteCustomerOrder(workflow.order.id, uuid());
+      setActionNotice(rtl ? "تم إقفال الطلب قسرياً وجعله مكتملاً." : "Order force-completed.");
+      setRetry(n => n + 1);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : labels.loadError);
+    } finally { setActionBusy(false); }
+  };
+
+  const forceCloseProductionOrder = async (po: WorkflowProductionOrder) => {
+    if (!canForceClose || actionBusy) return;
+    const msg = rtl
+      ? `تأكيد الإقفال القسري لأمر الإنتاج ${po.production_order_number} وجعله مكتملاً؟\nسيتم إغلاق الفيلم وإقفال جميع الرولات المفتوحة التابعة له دون تلفيق أي أوزان غير مسجلة.`
+      : `Force-complete production order ${po.production_order_number}?\nFilm closure and all open rolls under this production order will be marked completed without fabricating missing weights.`;
+    if (!window.confirm(msg)) return;
+    setActionBusy(true); setError(""); setActionNotice("");
+    try {
+      await productionApi.forceCompleteProductionOrder(po.id, uuid());
+      setActionNotice(rtl ? `تم إقفال أمر الإنتاج ${po.production_order_number} قسرياً.` : `Production order ${po.production_order_number} force-completed.`);
+      setRetry(n => n + 1);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : labels.loadError);
+    } finally { setActionBusy(false); }
+  };
+
+  const forceCloseRoll = async (roll: WorkflowRoll) => {
+    if (!canForceClose || actionBusy || roll.stage === "done") return;
+    const msg = rtl
+      ? `تأكيد الإقفال القسري للرول ${roll.roll_number} وجعله مكتملاً؟`
+      : `Force-complete roll ${roll.roll_number}?`;
+    if (!window.confirm(msg)) return;
+    setActionBusy(true); setError(""); setActionNotice("");
+    try {
+      await productionApi.forceCompleteRoll(roll.id, uuid());
+      setActionNotice(rtl ? `تم إقفال الرول ${roll.roll_number} قسرياً.` : `Roll ${roll.roll_number} force-completed.`);
+      setRetry(n => n + 1);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : labels.loadError);
+    } finally { setActionBusy(false); }
+  };
+
   const orders = workflow?.production_orders || [];
   const totals = useMemo(() => {
     const requested = sum(orders.map(order => order.requested_kg));
@@ -196,8 +251,19 @@ export default function OrderWorkflowPage({ id, user }: { id: string; user: Row 
         <div><div className="workflow-kicker">{labels.order} / {workflow?.order.order_number || id}</div><h1>{labels.title}</h1><p>{labels.subtitle}</p></div>
         {workflow && <div className="workflow-customer"><span>{labels.customer}</span><strong>{rtl ? workflow.order.customer_name_ar || workflow.order.customer_name || "—" : englishText(workflow.order.customer_name) || "—"}</strong></div>}
       </div>
-      {workflow && <div className="workflow-meta"><span><small>{labels.created}</small><strong>{dateLabel(workflow.order.created_at, lang)}</strong></span><span><small>{labels.delivery}</small><strong>{dateLabel(workflow.order.delivery_date, lang)}</strong></span><span><small>{labels.status}</small><strong>{statusName(workflow.order.status, lang)}</strong></span></div>}
+      {workflow && <div className="workflow-meta">
+        <span><small>{labels.created}</small><strong>{dateLabel(workflow.order.created_at, lang)}</strong></span>
+        <span><small>{labels.delivery}</small><strong>{dateLabel(workflow.order.delivery_date, lang)}</strong></span>
+        <span><small>{labels.status}</small><strong>{statusName(workflow.order.status, lang)}</strong></span>
+        {canForceClose && !["completed", "delivered", "cancelled", "archived"].includes(workflow.order.status) && (
+          <button type="button" className="btn btn-primary" disabled={actionBusy} onClick={() => void forceCloseCustomerOrder()} style={{ marginInlineStart: "auto" }} title={rtl ? "إقفال الطلب قسرياً وجعله مكتملاً" : "Force-complete this order"}>
+            <CheckCircle2 size={15} />{rtl ? "إقفال قسري" : "Force close"}
+          </button>
+        )}
+      </div>}
     </header>
+
+    {actionNotice && <div className="workflow-message" role="status" style={{ background: "#ecfdf5", color: "#065f46", border: "1px solid #a7f3d0" }}><CheckCircle2 size={18} /><span>{actionNotice}</span></div>}
 
     {loading && !workflow && <div className="workflow-skeleton" aria-busy="true" aria-label={labels.loading}><div /><div /><div /></div>}
     {!loading && error && <section className="workflow-message workflow-message--error" role="alert"><CircleAlert size={20} /><span>{error || labels.loadError}</span><button type="button" className="btn btn-muted" onClick={() => setRetry(n => n + 1)}>{labels.retry}</button></section>}
@@ -233,7 +299,15 @@ export default function OrderWorkflowPage({ id, user }: { id: string; user: Row 
               <Metric label={difference < 0 ? labels.excess : labels.remaining} value={Math.abs(difference)} />
               <Metric label={labels.waste} value={order.waste_kg} />
             </div>
-            <div className="workflow-po__footer"><span>{labels.complete} <b>{formatNumber(order.completed_rolls)}</b></span><span>{labels.pending} <b>{formatNumber(Math.max(0, order.roll_count - order.completed_rolls))}</b></span></div>
+            <div className="workflow-po__footer">
+              <span>{labels.complete} <b>{formatNumber(order.completed_rolls)}</b></span>
+              <span>{labels.pending} <b>{formatNumber(Math.max(0, order.roll_count - order.completed_rolls))}</b></span>
+              {canForceClose && !["completed", "cancelled", "archived"].includes(order.status) && (
+                <button type="button" className="btn btn-muted" disabled={actionBusy} onClick={() => void forceCloseProductionOrder(order)} style={{ marginInlineStart: "auto", padding: "4px 10px", fontSize: "0.8rem" }} title={rtl ? "إقفال أمر الإنتاج قسرياً وجعله مكتملاً" : "Force-complete this production order"}>
+                  <CheckCircle2 size={14} />{rtl ? "إقفال قسري" : "Force close"}
+                </button>
+              )}
+            </div>
           </article>;
         })}</div> : <div className="workflow-empty">{labels.noProduction}</div>}
       </section>
@@ -251,7 +325,7 @@ export default function OrderWorkflowPage({ id, user }: { id: string; user: Row 
           <label className="workflow-select"><span>{labels.status}</span><select aria-label={labels.status} value={stage} onChange={event => setStage(event.target.value as StageFilter)}><option value="">{labels.allStages}</option><option value="film">{labels.film}</option><option value="printing">{labels.printing}</option><option value="done">{labels.done}</option></select><ChevronDown size={15} /></label>
         </div>
         {loading ? <div className="workflow-skeleton" aria-busy="true" aria-label={labels.loading}><div /></div>
-          : error ? null : workflow.rolls.length ? <div className="workflow-roll-list">{workflow.rolls.map(roll => <RollRecord key={roll.id} roll={roll} lang={lang} labels={labels} />)}</div> : <div className="workflow-empty workflow-empty--rolls"><span className="workflow-empty__mark">—</span><strong>{search || stage || productionOrderId ? labels.noRolls : labels.searchEmpty}</strong></div>}
+          : error ? null : workflow.rolls.length ? <div className="workflow-roll-list">{workflow.rolls.map(roll => <RollRecord key={roll.id} roll={roll} lang={lang} labels={labels} onForceClose={canForceClose ? forceCloseRoll : undefined} busy={actionBusy} />)}</div> : <div className="workflow-empty workflow-empty--rolls"><span className="workflow-empty__mark">—</span><strong>{search || stage || productionOrderId ? labels.noRolls : labels.searchEmpty}</strong></div>}
         {moreError && <div className="workflow-more-error" role="alert">{moreError}<button type="button" className="btn btn-muted" onClick={() => void loadMore()}>{labels.retry}</button></div>}
         {!loading && !error && workflow.has_more && <div className="workflow-load-more"><button type="button" className="btn btn-muted" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? labels.loadingMore : labels.more}</button></div>}
       </section>
@@ -259,7 +333,7 @@ export default function OrderWorkflowPage({ id, user }: { id: string; user: Row 
   </main>;
 }
 
-function RollRecord({ roll, lang, labels }: { roll: WorkflowRoll; lang: string; labels: Record<string, string> }) {
+function RollRecord({ roll, lang, labels, onForceClose, busy }: { roll: WorkflowRoll; lang: string; labels: Record<string, string>; onForceClose?: (roll: WorkflowRoll) => void; busy?: boolean }) {
   const stages: { key: "film" | "printing" | "cutting"; operation: WorkflowOperation; name: string }[] = [
     { key: "film", operation: roll.film, name: labels.filmStage },
     { key: "printing", operation: roll.printing, name: labels.printingStage },
@@ -267,7 +341,16 @@ function RollRecord({ roll, lang, labels }: { roll: WorkflowRoll; lang: string; 
   ];
   const weight = roll.is_roll_product ? roll.weight_kg : roll.net_weight_kg;
   return <article className="workflow-roll">
-    <header className="workflow-roll__head"><div><span>{labels.roll}</span><strong>{roll.roll_number}</strong></div><div className={`workflow-roll__state workflow-roll__state--${roll.stage}`}>{stageName(roll.stage, lang)}</div><small>{roll.production_order_number}</small></header>
+    <header className="workflow-roll__head">
+      <div><span>{labels.roll}</span><strong>{roll.roll_number}</strong></div>
+      <div className={`workflow-roll__state workflow-roll__state--${roll.stage}`}>{stageName(roll.stage, lang)}</div>
+      <small>{roll.production_order_number}</small>
+      {onForceClose && roll.stage !== "done" && (
+        <button type="button" className="btn btn-muted" disabled={busy} onClick={() => onForceClose(roll)} style={{ padding: "3px 9px", fontSize: "0.78rem" }} title={lang === "ar" ? "إقفال الرول قسرياً وجعله مكتملاً" : "Force-complete roll"}>
+          <CheckCircle2 size={13} />{lang === "ar" ? "إقفال قسري" : "Force close"}
+        </button>
+      )}
+    </header>
     <div className="workflow-roll__weights"><span><small>{roll.is_roll_product ? labels.gross : labels.net}</small><strong>{weight === null ? labels.notRecorded : <>{formatNumber(weight)} <i>kg</i></>}</strong></span>{!roll.is_roll_product && <span><small>{labels.gross}</small><strong>{formatNumber(roll.weight_kg)} <i>kg</i></strong></span>}<span><small>{labels.rollWaste}</small><strong>{formatNumber(roll.waste_kg)} <i>kg</i></strong></span></div>
     <div className="workflow-roll__stages">{stages.map(({ key, operation, name }) => <div className={`workflow-operation${operation.actor || operation.machine_name || operation.at ? " workflow-operation--recorded" : ""}`} key={key}>
       <span className={`workflow-stage-dot workflow-stage-dot--${key}`} /><strong>{name}</strong>

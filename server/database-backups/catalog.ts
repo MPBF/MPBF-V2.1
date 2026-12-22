@@ -76,19 +76,24 @@ export async function discover(q: Queryable, namespace: string): Promise<Catalog
     LEFT JOIN pg_class t ON t.oid=d.refobjid
     LEFT JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=d.refobjsubid
     WHERE n.nspname=$1 ORDER BY s.relname`, [namespace]);
-  const { rows: partitions } = await q.query(`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE n.nspname=$1 AND (c.relispartition OR c.relkind='p')`, [namespace]);
-  if (partitions.some(p => tables.some(t => t.name === p.relname))) backupError("BACKUP_UNSAFE_SCHEMA", 409);
-  const { rows: unsafe } = await q.query(`
-    SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE n.nspname=$1 AND (c.relrowsecurity OR EXISTS(
-      SELECT 1 FROM pg_inherits i WHERE i.inhrelid=c.oid OR i.inhparent=c.oid))`, [namespace]);
-  const { rows: crossSchema } = await q.query(`
-    SELECT 1 FROM pg_constraint f
-    JOIN pg_class c ON c.oid=f.conrelid JOIN pg_namespace cn ON cn.oid=c.relnamespace
-    JOIN pg_class p ON p.oid=f.confrelid JOIN pg_namespace pn ON pn.oid=p.relnamespace
-    WHERE f.contype='f' AND cn.nspname<>pn.nspname AND (cn.nspname=$1 OR pn.nspname=$1) LIMIT 1`, [namespace]);
-  if (crossSchema.length || unsafe.some(p => tables.some(t => t.name === p.relname))) backupError("BACKUP_UNSAFE_SCHEMA", 409);
+  const { rows: safetyRows } = await q.query(`
+    SELECT
+      ARRAY(
+        SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname=$1 AND (c.relispartition OR c.relkind='p' OR c.relrowsecurity OR EXISTS(
+          SELECT 1 FROM pg_inherits i WHERE i.inhrelid=c.oid OR i.inhparent=c.oid))
+      ) AS unsafe_tables,
+      EXISTS(
+        SELECT 1 FROM pg_constraint f
+        JOIN pg_class c ON c.oid=f.conrelid JOIN pg_namespace cn ON cn.oid=c.relnamespace
+        JOIN pg_class p ON p.oid=f.confrelid JOIN pg_namespace pn ON pn.oid=p.relnamespace
+        WHERE f.contype='f' AND cn.nspname<>pn.nspname AND (cn.nspname=$1 OR pn.nspname=$1)
+      ) AS has_cross_schema`, [namespace]);
+  const unsafeTables: string[] = safetyRows[0]?.unsafe_tables ?? [];
+  const hasCrossSchema = Boolean(safetyRows[0]?.has_cross_schema);
+  if (hasCrossSchema || unsafeTables.some(name => tables.some(t => t.name === name))) {
+    backupError("BACKUP_UNSAFE_SCHEMA", 409);
+  }
   return {
     namespace, tables, allTables, excluded,
     constraints: definitions.filter(d => d.contype === "f").map(d => ({
@@ -102,27 +107,60 @@ export const schemaHash = (catalog: Catalog) => hash(catalog);
 export function retainedPredicate(table: Table) {
   return table.privateKeyColumn ? `NOT COALESCE(${quote(table.privateKeyColumn)}::text ~* 'password|passwd|secret|token|credential|api.?key|private.?key|connection.?string',false)` : "TRUE";
 }
+const TABLE_CAPTURE_BATCH_SIZE = 25;
+
 export async function capture(q: Queryable, catalog: Catalog): Promise<Snapshot> {
   const tables: Snapshot["tables"] = [];
   let total = 0, bytes = 0;
-  for (const table of catalog.tables) {
-    const columns = table.columns.map(c => c.name);
-    const result = await q.query(`SELECT ${columns.map(c => `${quote(c)}::text AS ${quote(c)}`).join(",")}
-      FROM ${tableRef(catalog.namespace, table.name)} WHERE ${retainedPredicate(table)} LIMIT $1`, [MAX_ROWS - total + 1]);
-    total += result.rows.length;
-    if (total > MAX_ROWS) backupError("BACKUP_TOO_LARGE", 413);
-    const rows: (string | null)[][] = result.rows.map(row => columns.map(c => row[c]));
-    rows.sort((a, b) => { const aa = JSON.stringify(a), bb = JSON.stringify(b); return aa < bb ? -1 : aa > bb ? 1 : 0; });
-    bytes += Buffer.byteLength(JSON.stringify(rows));
-    if (bytes > MAX_CLEAR_BYTES) backupError("BACKUP_TOO_LARGE", 413);
-    tables.push({ name: table.name, columns, rows });
+  for (let start = 0; start < catalog.tables.length; start += TABLE_CAPTURE_BATCH_SIZE) {
+    const batch = catalog.tables.slice(start, start + TABLE_CAPTURE_BATCH_SIZE);
+    const remaining = MAX_ROWS - total + 1;
+    const sql = batch.map((table, idx) => {
+      const expr = table.columns.length
+        ? `to_json(ARRAY[${table.columns.map(c => `${quote(c.name)}::text`).join(",")}])`
+        : `'[]'::json`;
+      return `SELECT ${idx}::int AS idx, COALESCE(json_agg(r), '[]'::json) AS rows FROM (SELECT ${expr} AS r FROM ${tableRef(catalog.namespace, table.name)} WHERE ${retainedPredicate(table)} LIMIT $1) s`;
+    }).join(" UNION ALL ");
+    const result = await q.query(sql, [remaining]);
+    const rowsByIdx = new Map<number, (string | null)[][]>();
+    for (const row of result.rows) {
+      const parsed: (string | null)[][] = typeof row.rows === "string" ? JSON.parse(row.rows) : row.rows;
+      rowsByIdx.set(Number(row.idx), parsed ?? []);
+    }
+    for (let idx = 0; idx < batch.length; idx++) {
+      const table = batch[idx];
+      const columns = table.columns.map(c => c.name);
+      const rawRows = rowsByIdx.get(idx) ?? [];
+      total += rawRows.length;
+      if (total > MAX_ROWS) backupError("BACKUP_TOO_LARGE", 413);
+      const keyed = rawRows.map(row => ({ row, key: JSON.stringify(row) }));
+      keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+      const rows = keyed.map(item => item.row);
+      bytes += keyed.length === 0
+        ? 2
+        : 2 + keyed.reduce((sum, item) => sum + Buffer.byteLength(item.key), 0) + (keyed.length - 1);
+      if (bytes > MAX_CLEAR_BYTES) backupError("BACKUP_TOO_LARGE", 413);
+      tables.push({ name: table.name, columns, rows });
+    }
   }
   const sequences: Snapshot["sequences"] = [];
-  for (const seq of catalog.sequences) {
-    const { rows } = await q.query(`SELECT last_value::text,is_called FROM ${tableRef(catalog.namespace, seq.name)}`);
-    const next = BigInt(rows[0].last_value) + (rows[0].is_called ? BigInt(seq.increment) : 0n);
-    if (next < BigInt(seq.min) || next > BigInt(seq.max)) backupError("BACKUP_UNSAFE_SCHEMA", 409);
-    sequences.push({ name: seq.name, next: next.toString() });
+  if (catalog.sequences.length > 0) {
+    const seqSql = catalog.sequences.map((seq, idx) =>
+      `SELECT ${idx}::int AS idx, last_value::text, is_called FROM ${tableRef(catalog.namespace, seq.name)}`,
+    ).join(" UNION ALL ");
+    const { rows: seqRows } = await q.query(seqSql);
+    const seqByIdx = new Map<number, { last_value: string; is_called: boolean }>();
+    for (const row of seqRows) {
+      seqByIdx.set(Number(row.idx), { last_value: String(row.last_value), is_called: Boolean(row.is_called) });
+    }
+    for (let idx = 0; idx < catalog.sequences.length; idx++) {
+      const seq = catalog.sequences[idx];
+      const state = seqByIdx.get(idx);
+      if (!state) backupError("BACKUP_UNSAFE_SCHEMA", 409);
+      const next = BigInt(state.last_value) + (state.is_called ? BigInt(seq.increment) : 0n);
+      if (next < BigInt(seq.min) || next > BigInt(seq.max)) backupError("BACKUP_UNSAFE_SCHEMA", 409);
+      sequences.push({ name: seq.name, next: next.toString() });
+    }
   }
   const fingerprint = schemaHash(catalog);
   return { format: "mpbf-database", version: 1, namespace: catalog.namespace,

@@ -63,7 +63,7 @@ export class ProductionExecutionService {
     });
   }
   closeFilm(actor: ProductionUser, id: number, input: { request_id: string }) {
-    permission(actor, "operate_film");
+    permission(actor, "manage_production");
     return mutate(this.pool, actor, `close-film:${id}`, input, async tx => {
       const [order] = await lockOrders(tx, [id]);
       const exec = await execution(tx, id);
@@ -72,6 +72,58 @@ export class ProductionExecutionService {
       await this.close(tx, id, actor.id);
       await recompute(tx, order);
       return { production_order_id: id, film_closed: true };
+    });
+  }
+  forceCompleteRoll(actor: ProductionUser, id: number, input: { request_id: string }) {
+    permission(actor, "manage_production");
+    return mutate(this.pool, actor, `force-complete-roll:${id}`, input, async tx => {
+      const ref = await one<{ production_order_id: number }>(tx, "SELECT production_order_id FROM factory_rolls WHERE id=$1", [id]);
+      const [order] = await lockOrders(tx, [ref.production_order_id], false);
+      if (["cancelled", "archived"].includes(order.status) || ["cancelled", "archived"].includes(order.order_status))
+        throw new ProductionError("لا يمكن إقفال رول تابع لطلب ملغي أو مؤرشف", "Cannot force-complete a roll on a cancelled or archived order.");
+      await execution(tx, order.id);
+      const roll = await one<ProductionRollRecord>(tx, "SELECT * FROM factory_rolls WHERE id=$1 FOR UPDATE", [id]);
+      if (roll.stage === "done")
+        throw new ProductionError("الرول مكتمل مسبقاً", "This roll is already complete.");
+      const updated = await one<ProductionRollRecord>(tx, "UPDATE factory_rolls SET stage='done' WHERE id=$1 RETURNING *", [id]);
+      await recompute(tx, order);
+      return { roll: updated, production_order_id: order.id, forced: true };
+    });
+  }
+  forceCompleteProductionOrder(actor: ProductionUser, id: number, input: { request_id: string }) {
+    permission(actor, "manage_production");
+    return mutate(this.pool, actor, `force-complete-order:${id}`, input, async tx => {
+      const [order] = await lockOrders(tx, [id], false);
+      if (["completed", "cancelled", "archived"].includes(order.status))
+        throw new ProductionError("أمر الإنتاج مكتمل أو مغلق مسبقاً", "This production order is already completed or closed.");
+      if (["cancelled", "archived"].includes(order.order_status))
+        throw new ProductionError("لا يمكن إقفال أمر إنتاج لطلب ملغي أو مؤرشف", "Cannot force-complete a production order on a cancelled or archived order.");
+      const closed_rolls = await forceCompleteLockedProductionOrder(tx, order, actor.id);
+      const parentDone = await rows<{ id: number }>(tx, `UPDATE orders SET status='completed'
+        WHERE id=$1 AND status IN ('for_production','in_production','waiting','on_hold','paused')
+          AND NOT EXISTS(SELECT 1 FROM production_orders WHERE order_id=$1 AND status NOT IN ('completed','cancelled','archived'))
+        RETURNING id`, [order.order_id]);
+      return { production_order_id: id, completed: true, closed_rolls, parent_order_completed: parentDone.length > 0 };
+    });
+  }
+  forceCompleteCustomerOrder(actor: ProductionUser, id: number, input: { request_id: string }) {
+    permission(actor, "manage_production");
+    return mutate(this.pool, actor, `force-complete-customer-order:${id}`, input, async tx => {
+      const parent = await one<{ id: number; status: string; customer_id: string }>(
+        tx, "SELECT id,status,customer_id FROM orders WHERE id=$1 FOR UPDATE", [id]);
+      if (["completed", "delivered", "cancelled", "archived"].includes(parent.status))
+        throw new ProductionError("الطلب مكتمل أو مغلق مسبقاً", "This order is already completed or closed.");
+      const children = await rows<LockedOrder>(tx, `SELECT p.*,$2::text order_status,$3::varchar customer_id
+        FROM production_orders p WHERE p.order_id=$1 ORDER BY p.id FOR UPDATE`, [id, parent.status, parent.customer_id]);
+      let closed_production_orders = 0;
+      let closed_rolls = 0;
+      for (const child of children) {
+        if (["completed", "cancelled", "archived"].includes(child.status)) continue;
+        closed_rolls += await forceCompleteLockedProductionOrder(tx, child, actor.id);
+        closed_production_orders += 1;
+      }
+      await tx.query("UPDATE orders SET status='completed' WHERE id=$1", [id]);
+      return { order_id: id, completed: true, closed_production_orders, closed_rolls };
     });
   }
   private close(tx: Connection, id: number, actorId: number) {
@@ -184,19 +236,46 @@ async function normalizeQueue(tx: Connection, siblings: { id: number }[]) {
   await tx.query(`UPDATE factory_queues q SET position=rank.position FROM unnest($1::int[],$2::int[]) AS rank(id,position)
     WHERE q.id=rank.id`, [siblings.map(q => q.id), siblings.map((_, index) => index + 1)]);
 }
+async function allocateBatchNumber(tx: Connection): Promise<string> {
+  await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('factory-batch-numbers',0))");
+  let batch = "";
+  do {
+    batch = `FP-${(await one<{ sequence: string }>(tx, "SELECT nextval('factory_batch_number_seq')::text sequence")).sequence.padStart(8, "0")}`;
+  } while ((await rows(tx, "SELECT 1 FROM production_orders WHERE batch_number=$1", [batch])).length);
+  return batch;
+}
+async function forceCompleteLockedProductionOrder(tx: Connection, order: LockedOrder, actorId: number): Promise<number> {
+  const [exec] = await rows<{ production_order_id: number; batch_number: string | null }>(
+    tx, "SELECT production_order_id,batch_number FROM factory_execution WHERE production_order_id=$1 FOR UPDATE", [order.id]);
+  let closedRolls = 0;
+  if (exec) {
+    const updatedRolls = await rows<{ id: number }>(
+      tx, "UPDATE factory_rolls SET stage='done' WHERE production_order_id=$1 AND stage<>'done' RETURNING id", [order.id]);
+    closedRolls = updatedRolls.length;
+    const batch = exec.batch_number ?? await allocateBatchNumber(tx);
+    await tx.query(`UPDATE factory_execution
+      SET film_closed_at=COALESCE(film_closed_at,clock_timestamp()),
+          film_closed_by=CASE WHEN film_closed_at IS NULL THEN $2 ELSE film_closed_by END,
+          stage='completed',
+          completed_at=COALESCE(completed_at,clock_timestamp()),
+          batch_number=COALESCE(batch_number,$3)
+      WHERE production_order_id=$1`, [order.id, actorId, batch]);
+    await tx.query(`UPDATE production_orders
+      SET status='completed',batch_number=(SELECT batch_number FROM factory_execution WHERE production_order_id=$1)
+      WHERE id=$1`, [order.id]);
+  } else {
+    await tx.query("UPDATE production_orders SET status='completed' WHERE id=$1", [order.id]);
+  }
+  await tx.query("DELETE FROM factory_queues WHERE production_order_id=$1", [order.id]);
+  return closedRolls;
+}
 async function recompute(tx: Connection, order: LockedOrder) {
   const exec = await execution(tx, order.id);
   const rolls = await rows<ProductionRollRecord>(tx, "SELECT * FROM factory_rolls WHERE production_order_id=$1", [order.id]);
   const completed = !!exec.film_closed_at && rolls.length > 0 && rolls.every(r => r.stage === "done");
   const stage = !exec.film_closed_at ? "film" : completed ? "completed" :
     exec.is_printed && rolls.some(r => !r.printed_at) ? "printing" : "cutting";
-  let batch: string | null = null;
-  if (completed) {
-    await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('factory-batch-numbers',0))");
-    do {
-      batch = `FP-${(await one<{ sequence: string }>(tx, "SELECT nextval('factory_batch_number_seq')::text sequence")).sequence.padStart(8, "0")}`;
-    } while ((await rows(tx, "SELECT 1 FROM production_orders WHERE batch_number=$1", [batch])).length);
-  }
+  const batch = completed ? await allocateBatchNumber(tx) : null;
   await tx.query(`UPDATE factory_execution SET stage=$2,completed_at=CASE WHEN $3 THEN COALESCE(completed_at,clock_timestamp()) ELSE NULL END,
     batch_number=CASE WHEN $3 THEN COALESCE(batch_number,$4) ELSE NULL END WHERE production_order_id=$1`, [order.id, stage, completed, batch]);
   await tx.query(`UPDATE production_orders SET status=$2,batch_number=(SELECT batch_number FROM factory_execution WHERE production_order_id=$1)

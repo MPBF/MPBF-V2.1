@@ -64,7 +64,7 @@
 - [Operator machine selection](operator-machine-selection.md) — worker dashboards save machine choice immediately, close edit mode, and keep “Change” available.
 - [Production operator tabs](production-operator-tabs.md) — operators see only their granted stages despite general read access; preserve administrator and production-management navigation.
 - [Attendance action ordering](attendance-action-ordering.md) — serialize per-user punches and determine current state by insertion order, not transaction-start timestamps.
-- [Overnight shift accounting day](overnight-shift-accounting-day.md) — all cross-midnight hours belong to the shift start date; keep actual timestamps unchanged, no monetary payroll for now.
+- [Attendance accounting and approvals](overnight-shift-accounting-day.md) — start-date accounting persists; final daily-session approval supersedes fixed shifts and earlier no-payroll scope.
 - [Unfinished Git merges](unfinished-git-merges.md) — when conflicts recur after a passing preview, check MERGE_HEAD and resolve/complete the merge, not just the working tree.
 - [Order delivery calendar days](order-delivery-calendar-days.md) — delivery is based on the original order day in Riyadh; preserve editable historical dates after they pass.
 - [Mixed item identifier prefixes](mixed-item-identifiers.md) — preserve legacy ITEM and ITM IDs; allocate new items in the dominant ITM series and sort naturally within each prefix.
@@ -124,7 +124,15 @@
 - [WhatsApp media retention](whatsapp-media-retention.md) — permanent private retention, 25 MiB/file and 10 GiB total; primary-only capture and separately approved live activation.
 - [Notification test isolation](notification-test-environment.md) — inherited provider settings can override synthetic webhook credentials even with a disposable database.
 - [Manual message confirmation](manual-message-confirmation.md) — preview expiry must not prevent recovery of an already committed batch after a lost response.
-- [Arabic interface typography](arabic-interface-typography.md) — user approved Noto Sans Arabic to improve Arabic UI readability and consistency.
+- [Arabic interface typography](arabic-interface-typography.md) — user switched Arabic UI font to locally hosted IBM Plex Sans Arabic; keep IBM Plex Mono and print/PDF fonts intact.
 - [Mobile layout viewport](mobile-layout-viewport.md) — emulated mobile innerWidth may expand around overflow and falsely pass width checks; compare the layout viewport too.
 - [Live-language validation](live-language-validation.md) — resolve existing validation messages at render time; language switches preserve draft values and selected IDs, not old localized labels.
 - [Legacy WhatsApp callback](whatsapp-legacy-callback.md) — user identified m.modplastic.com as the previous system; moving its receiver requires an approved handover.
+- [Monthly payroll policy](monthly-payroll-policy.md) — Article 107 for new payroll; preserve seven-hour attendance entitlement, audited additive adjustments and frozen historical snapshots.
+- [Searchable payroll PDFs](payroll-searchable-pdf.md) — local conversion and matching font metrics; verify downloaded Arabic text with both Poppler and PDF.js.
+- [ExcelJS tail rows](exceljs-tail-rows.md) — end-of-sheet spliceRows may silently retain rows; verify fixture contents or explicitly clear row values.
+- [Error logging privacy](error-logging-privacy.md) — project errors require fixed-field diagnostic projection, not message scrubbing; only recognized codes and server-generated traces.
+- [SQL console batches](replit-sql-console-batches.md) — manual console wraps selected statements in a transaction; omit explicit BEGIN/COMMIT and run the whole batch.
+- [Factory settings boundaries](factory-settings-boundaries.md) — locations are managed exclusively in Factory Settings (never per shift); inactive legacy options must not appear effective.
+- [Daily GPS accuracy policy](daily-gps-accuracy-policy.md) — user approved unifying GPS accuracy on new geofenced daily sessions in a separate task; keep distance separate and grandfather open sessions.
+- [Official holidays policy](official-holidays-policy.md) — official Eid and national holidays only, separate approval permission, all worked hours count as standard Article 107 overtime once, prospective-only snapshots.

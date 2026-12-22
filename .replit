@@ -1,4 +1,4 @@
-modules = ["nodejs-20", "web", "nodejs-24", "python-3.11", "postgresql-16"]
+modules = ["web", "nodejs-24", "python-3.11", "postgresql-16"]
 run = "npm run dev"
 hidden = [".config", ".git", "generated-icon.png", "node_modules", "dist"]
 
@@ -9,13 +9,13 @@ packages = ["htop"]
 [deployment]
 deploymentTarget = "autoscale"
 build = ["npm", "run", "build"]
-run = ["npm", "run", "start"]
+run = ["env", "TZ=Asia/Riyadh", "NODE_ENV=production", "node", "dist/index.js"]
 
 [env]
 PORT = "5000"
 
 [workflows]
-runButton = "Start application"
+runButton = "Project"
 
 [[workflows.workflow]]
 name = "Start application"
@@ -39,25 +39,6 @@ author = "agent"
 task = "workflow.run"
 args = "Start application"
 
-[[workflows.workflow.tasks]]
-task = "workflow.run"
-args = "initial-load"
-
-[[workflows.workflow.tasks]]
-task = "workflow.run"
-args = "general-modals"
-
-[[workflows.workflow]]
-name = "initial-load"
-author = "agent"
-
-[[workflows.workflow.tasks]]
-task = "shell.exec"
-args = "node --test tests/initial-load-budget.test.cjs && npm run build && node scripts/check-initial-load-budget.cjs && node scripts/check-deferred-loading.cjs"
-
-[workflows.workflow.metadata]
-isValidation = true
-
 [[workflows.workflow]]
 name = "general-modals"
 author = "agent"
@@ -65,6 +46,39 @@ author = "agent"
 [[workflows.workflow.tasks]]
 task = "shell.exec"
 args = "npm run test:general-modals"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "replit-userenv"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run test:replit-userenv"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "environment-isolation"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run test:environment-isolation"
+
+[workflows.workflow.metadata]
+isValidation = true
+
+[[workflows.workflow]]
+name = "self-gps-accuracy-ui"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "npm run test:self-gps-accuracy-ui"
 
 [workflows.workflow.metadata]
 isValidation = true
@@ -84,21 +98,15 @@ defaultBucketID = "replit-objstore-f051a8bd-4d25-4be5-96f2-cace19458c51"
 
 [userenv.shared]
 TAQNYAT_SENDER_NAME = "MPBF"
-ADOBE_CLIENT_ID = "8aa5634f5c82489a944a48f93ef723da"
-ADOBE_ORGANIZATION_ID = "530624B567F2CE210A495EAC@AdobeOrg"
-META_APP_SECRET = "de0d7fb8b59e21fdc7716ad1dd45c3b1"
-BWA_Access_Token_MPBF_V2 = "EAAp2ZBXotLGQBS2P3JY1ZAIdf4Ca1tw8ZAnZBELzXxZCz5MEz732vyKZCWUNR5qWNz8eKYN9Goy3XsZAgUEiW2RrGCAiG7vHLiV47FawU7CQ3BLGRPqZAhFnjqN6J2ZAlnZAg2sJbL6zidPfFLbqZC5F3LBnfMGJWxDvz3wT0quIOd4CyWfoeHuDRgYjBXrHI546fjgeQLj4zjGRZAr5O34looBSGPFgJnGIGv4psrrCa9I3LH2Xlpbc9JyLiY2ZC7rcsyN6HWVLmg6i0KZAUpwgw2kkdJwCUpGgZDZD"
-MPBF_V2_META_PHONE_NUMBER_ID = "707125052493951"
-MPBF_V2_META_BUSINESS_ACCOUNT_ID = "1179138877371660"
-MPBF_V2_META_BUSINESS_Application_ID = "2945563635821668 "
-MPBF_V2_META_BUSINESS_USER_ID = "122273361236264861 "
+WHATSAPP_ARCHIVE_SYNC_ENABLED = "false"
 
 [userenv.development]
-PUBLIC_BASE_URL = "https://m.modplastic.com"
+PUBLIC_BASE_URL = "https://v2.mpbf.net"
 TWILIO_ALLOWED_NUMBERS = "+966550609050,+966539911985"
+WHATSAPP_PRIMARY_URL = "https://v2.mpbf.net"
 
 [userenv.production]
-PUBLIC_BASE_URL = "https://m.modplastic.com"
+PUBLIC_BASE_URL = "https://v2.mpbf.net"
 TWILIO_ALLOWED_NUMBERS = "+966550609050,+966539911985"
 
 [postMerge]
@@ -108,3 +116,11 @@ timeoutMs = 300000
 [[ports]]
 localPort = 5000
 externalPort = 80
+
+[[ports]]
+localPort = 5056
+externalPort = 3000
+
+[[ports]]
+localPort = 5057
+externalPort = 3001

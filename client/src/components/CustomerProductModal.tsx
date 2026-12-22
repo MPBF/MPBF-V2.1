@@ -78,7 +78,9 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
   const [newBackColor, setNewBackColor] = useState("#bd4e41");
   const [userCutChanged, setUserCutChanged] = useState(false);
   const [retryIndex, setRetryIndex] = useState(0);
-  const initialEditCut = useRef(Boolean(row.id));
+  const hasPreservableLegacyCut = Boolean(row.__legacy_map && Number(row.cutting_length_cm) > 0);
+  const initialEditCut = useRef(Boolean(row.id || hasPreservableLegacyCut));
+  const legacyMapRef = useRef(hasPreservableLegacyCut);
   const modalRef = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const fileRefs = useRef<Record<Side, HTMLInputElement | null>>({ front: null, back: null });
@@ -145,7 +147,7 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
 
   const category = options.categories.find((c) => String(c.id) === String(form.category_id));
   const categoryName = [category?.name_ar, category?.name].filter(Boolean).join(" ");
-  const availablePunching = punchingOptions(categoryName);
+  const availablePunching = punchingOptions(categoryName, category?.punching_types);
   const excludedNoPunching = !availablePunching.includes("بدون") && (!form.punching || form.punching === "بدون");
   const computed = useMemo(() => deriveCustomerProductFields(form, categoryName, initialEditCut.current && !userCutChanged), [form, categoryName, userCutChanged]);
   const manualCut = isManualCuttingProduct(form, categoryName);
@@ -189,14 +191,19 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   };
   const changeCategory = (id: string) => {
-    setUserCutChanged(true);
+    if (!legacyMapRef.current) setUserCutChanged(true);
     const selectedCategory = options.categories.find((category) => String(category.id) === id);
-    setForm((prev) => ({ ...prev, category_id: id, item_id: "", punching: defaultPunching(selectedCategory ? name(selectedCategory) : "") }));
+    setForm((prev) => ({
+      ...prev,
+      category_id: id,
+      item_id: "",
+      punching: defaultPunching(selectedCategory ? name(selectedCategory) : "", selectedCategory?.punching_types),
+    }));
   };
   const changeFacing = (value: string) => {
     setForm((prev) => ({ ...prev, right_facing: value, left_facing: value }));
   };
-  const changeCylinder = (v: string) => { setUserCutChanged(true); set("printing_cylinder", v); };
+  const changeCylinder = (v: string) => { legacyMapRef.current = false; setUserCutChanged(true); set("printing_cylinder", v); };
   const onFile = (side: Side, event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -302,7 +309,12 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
           String(saved.customer_id) !== String(fixedCustomerId)) {
           throw new Error(translate("لم يُرجع الخادم بيانات المنتج المحفوظ. تحقق من منتجات العميل قبل المحاولة مجددًا."));
         }
-        onAddedToOrder(saved);
+        onAddedToOrder({
+          ...saved,
+          master_batch_color_hex: saved.master_batch_color_hex ?? selectedBatch?.color_hex ?? null,
+          master_batch_name: saved.master_batch_name ?? selectedBatch?.name ?? null,
+          master_batch_name_ar: saved.master_batch_name_ar ?? selectedBatch?.name_ar ?? null,
+        });
         return;
       }
       onSaved();
@@ -367,7 +379,7 @@ export default function CustomerProductModal({ row, onClose, onSaved, fixedCusto
           <section className="cp-section"><h3 className="cp-section-title"><span>03</span>{translate("الطباعة والقطع")}</h3>
             <div className="cp-grid cp-three">
               <div className="cp-field"><label htmlFor="cp-cylinder">{translate("سلندر الطباعة")}</label><select id="cp-cylinder" value={String(form.printing_cylinder || "")} onChange={(e) => changeCylinder(e.target.value)}><option value="">{translate("بدون سلندر")}</option>{options.cylinders.map((v) => <option key={v} value={v}>{v}</option>)}{form.printing_cylinder && !options.cylinders.includes(String(form.printing_cylinder)) && <option value={String(form.printing_cylinder)}>{translate("القيمة الحالية:")}{" "}{String(form.printing_cylinder)}</option>}</select></div>
-               <ProductValueSelect label="طول القطع (سم)" id="cp-cut-length" value={manualCut ? form.cutting_length_cm : automaticCutLength ?? ""} values={PRODUCT_SELECT_VALUES.cuttingLength} onChange={(v) => { setUserCutChanged(true); set("cutting_length_cm", v); }} zeroMeansUnset disabled={!manualCut} hint={manualCut ? translate("من 0 إلى 300 · 0 = غير محدد") : translate("يُحسب من محيط السلندر")} />
+               <ProductValueSelect label="طول القطع (سم)" id="cp-cut-length" value={manualCut ? form.cutting_length_cm : automaticCutLength ?? ""} values={PRODUCT_SELECT_VALUES.cuttingLength} onChange={(v) => { legacyMapRef.current = false; setUserCutChanged(true); set("cutting_length_cm", v); }} zeroMeansUnset disabled={!manualCut} hint={manualCut ? translate("من 0 إلى 300 · 0 = غير محدد") : translate("يُحسب من محيط السلندر")} />
               <div className="cp-field"><label>{translate("حالة الطباعة")}</label><div className="cp-check"><input type="checkbox" checked={Boolean(computed.is_printed)} disabled readOnly aria-label={translate("منتج مطبوع")} /><span>{computed.is_printed ? translate("منتج مطبوع") : translate("بدون طباعة")}</span></div></div>
             </div>
           </section>

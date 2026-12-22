@@ -1,5 +1,8 @@
 /** English coverage for indirect configuration labels and localized validation. */
 const reviewed: Record<string, string> = {
+  "مسير الرواتب الشهري": "Monthly payroll",
+  "عرض مسير الرواتب": "View payroll",
+  "إدارة مسير الرواتب": "Manage payroll",
   "اختر التخريم": "Choose punching",
   "الطول": "Length",
   "غير مطبوعة": "Not printed",

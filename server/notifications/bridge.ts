@@ -5,8 +5,7 @@ import { safeEqual } from "../integrations/security";
 import { appendArchivePacket, archiveOutbound, archivePacket, packetKey, localArchiveOrigin, readArchiveState } from "./archive";
 import { readSettings } from "./service";
 import type { WhatsAppRuntimeStatus } from "../../shared/whatsapp-archive";
-import { bridgeSecret, primaryUrl } from "./bridge-config";
-import { applyAttendanceAuthority, attendanceAuthorityInput } from "./attendance-authority";
+import { archiveSyncEnabled, bridgeSecret, primaryUrl } from "./bridge-config";
 import { readStoredMedia, sendMedia, startWhatsAppMediaWorker, type PrivateMediaStore } from "./media";
 import { WHATSAPP_MEDIA_FILE_LIMIT, WHATSAPP_MEDIA_TYPES } from "../../shared/whatsapp-media";
 import { allowedMediaMime } from "./media-provider";
@@ -35,11 +34,12 @@ export async function whatsappRuntimeStatus(db: Database): Promise<WhatsAppRunti
   const sync = ready ? (await db.query(`SELECT last_success_at,error_code FROM notification_whatsapp_sync WHERE id=1`)).rows[0] : null;
   const last = ready ? (await db.query(`SELECT max(created_at) AS stamp FROM notification_whatsapp_events
     WHERE payload->>'kind'='webhook'`)).rows[0]?.stamp : null;
-  const secret = bridgeSecret();
-  const primary = primaryUrl();
+  const enabled = archiveSyncEnabled();
+  const secret = enabled ? bridgeSecret() : null;
+  const primary = enabled ? primaryUrl() : null;
   return { environment: production ? "production" : "development", schema_ready: ready, last_webhook_at: last ?? null,
     sync: { mode: production ? "primary" : "mirror", configured: !!secret && (production || !!primary),
-      primary_url: primary, last_success_at: sync?.last_success_at ?? null, error_code: sync?.error_code ?? null } };
+      primary_url: primary, last_success_at: sync?.last_success_at ?? null, error_code: enabled ? (sync?.error_code ?? null) : null } };
 }
 
 async function importEnvelopes(db: Database, entries: Envelope[]) {
@@ -59,6 +59,13 @@ async function importEnvelopes(db: Database, entries: Envelope[]) {
 // Attendance claims are a separate, fixed-purpose capability, not archive events.
 export function createWhatsAppBridge(db: Database, store?: PrivateMediaStore) {
   const router = Router();
+  // Block both directions, including old authenticated mirrors, without
+  // disabling the independent, authenticated attendance authority.
+  router.use(["/events", "/media"], (_req,res,next) => {
+    res.set("Cache-Control","no-store");
+    if (!archiveSyncEnabled()) return res.status(503).json({ code:"ARCHIVE_SYNC_DISABLED" });
+    next();
+  });
   router.use((req,res,next) => {
     try {
       const key = bridgeSecret();
@@ -70,25 +77,11 @@ export function createWhatsAppBridge(db: Database, store?: PrivateMediaStore) {
       next();
     } catch (error) { next(error); }
   });
-  router.post("/attendance/claim",endpoint(async (req,res) => {
-    // A mirror (including one with a cloned production DB) is never authority.
-    if (process.env.NODE_ENV !== "production")
-      throw httpError(409,"حماية الإرسال تُدار من الإنتاج فقط","Sending protection is managed in production only");
-    const input = attendanceAuthorityInput.parse(req.body);
-    const result = await transaction(db,async tx => {
-      const settings = await readSettings(tx,true);
-      if (input.waba_id !== settings.waba_id || input.phone_number_id !== settings.phone_number_id)
-        throw httpError(409,"حساب واتساب ورقم الهاتف مختلفان بين البيئتين","WhatsApp account and phone do not match across environments");
-      // Remote callers can claim ONLY as development, never impersonate production.
-      return applyAttendanceAuthority(tx,input,"development");
-    });
-    res.json(result);
-  }));
   router.get("/events",endpoint(async (req,res) => {
     await requireArchiveSchema(db);
     const after = cursor.parse(req.query.after ?? "0");
-    const rows = (await db.query(`SELECT id::text,event_key,origin,payload FROM notification_whatsapp_events
-      WHERE id>$1::bigint ORDER BY id LIMIT 10`,[after])).rows;
+    const rows = (await db.query(`SELECT e.id::text AS id,e.event_key,e.origin,e.payload FROM notification_whatsapp_events e
+      WHERE e.id>$1::bigint ORDER BY e.id LIMIT 10`,[after])).rows;
     res.json({ events: rows, cursor: rows.at(-1)?.id ?? after });
   }));
   // Dedicated, authenticated server-to-server reads only. Browser requests must
@@ -109,6 +102,8 @@ export function createWhatsAppBridge(db: Database, store?: PrivateMediaStore) {
 }
 
 export async function readPrimaryMedia(key: string, fetcher: typeof fetch = fetch) {
+  if (!archiveSyncEnabled())
+    throw httpError(503,"جلب مرفقات الإنتاج إلى المعاينة معطّل لفصل البيئتين","Production attachment access from preview is disabled to isolate environments");
   const url = primaryUrl(), secret = bridgeSecret();
   if (!url || !secret) throw httpError(503,"مزامنة المصدر الأساسي غير مهيأة","Primary archive synchronization is not configured");
   try {
@@ -142,6 +137,7 @@ export async function readPrimaryMedia(key: string, fetcher: typeof fetch = fetc
 
 export async function synchronizeWhatsAppArchive(db: Database, fetcher: typeof fetch = fetch) {
   if (process.env.NODE_ENV === "production") return { synchronized:false, reason:"PRIMARY_ENVIRONMENT" };
+  if (!archiveSyncEnabled()) return { synchronized:false, reason:"ARCHIVE_SYNC_DISABLED" };
   const url = primaryUrl(), secret = bridgeSecret();
   if (!url || !secret) return { synchronized:false, reason:"SYNC_NOT_CONFIGURED" };
   await requireArchiveSchema(db);
@@ -160,8 +156,8 @@ export async function synchronizeWhatsAppArchive(db: Database, fetcher: typeof f
   };
   try {
     // Push only locally-created events. Imported events never loop back.
-    const local = (await db.query(`SELECT id::text,event_key,origin,payload FROM notification_whatsapp_events
-      WHERE id>$1::bigint ORDER BY id LIMIT 10`,[String(state.push_cursor)])).rows;
+    const local = (await db.query(`SELECT e.id::text AS id,e.event_key,e.origin,e.payload FROM notification_whatsapp_events e
+      WHERE e.id>$1::bigint ORDER BY e.id LIMIT 10`,[String(state.push_cursor)])).rows;
     const outgoing = local.filter(e => e.origin === localArchiveOrigin(state.instance_id)).map(({id:_id,...event}) => event);
     if (outgoing.length) await call("/events",{ method:"POST",body:JSON.stringify({events:outgoing}) });
     if (local.length) await db.query(`UPDATE notification_whatsapp_sync SET push_cursor=GREATEST(push_cursor,$1::bigint),
@@ -188,17 +184,30 @@ export async function synchronizeWhatsAppArchive(db: Database, fetcher: typeof f
 
 export function startWhatsAppArchiveWorker(db: Database) {
   const stopMedia = startWhatsAppMediaWorker(db);
-  let running = false, warned = false;
+  let running = false, consecutiveFailures = 0, warned = false;
+  let timer: ReturnType<typeof setInterval> | null = null;
   const tick = () => {
     if (running) return;
     running = true;
-    void archiveOutbound(db).then(() => synchronizeWhatsAppArchive(db)).then(() => { warned=false; })
+    void archiveOutbound(db).then(() => synchronizeWhatsAppArchive(db))
+      .then(() => { consecutiveFailures = 0; warned = false; })
       .catch(() => {
-        if (!warned) console.error("WhatsApp archive unavailable; check archive migration and synchronization configuration.");
-        warned=true;
-      }).finally(() => { running=false; });
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= 2 && !warned) {
+          console.error("WhatsApp archive unavailable; check archive migration and synchronization configuration.");
+          warned = true;
+        }
+      }).finally(() => { running = false; });
   };
-  const timer = setInterval(tick,15000);
-  timer.unref();
-  return () => {clearInterval(timer);stopMedia();};
+  const startup = setTimeout(() => {
+    tick();
+    timer = setInterval(tick, 15000);
+    timer.unref();
+  }, 12000);
+  startup.unref();
+  return () => {
+    clearTimeout(startup);
+    if (timer) clearInterval(timer);
+    stopMedia();
+  };
 }

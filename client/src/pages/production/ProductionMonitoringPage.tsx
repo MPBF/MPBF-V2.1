@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Activity, ChevronDown, ChevronLeft, ChevronRight, Factory, FilterX, LayoutGrid, ListOrdered, Printer, RefreshCw, Table2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -14,6 +14,7 @@ import {
 import { formatMixNumber } from "../../../../shared/raw-mixing";
 import { formatNumber } from "../../lib/format-number";
 import { availablePlanningViews } from "../../lib/planning-navigation";
+import { printPlanningTable } from "../../lib/planning-print";
 import { monitoringApi } from "../../lib/production-monitoring-api";
 
 import { PlanningHeader, PlanningNavigation } from "./PlanningChrome";
@@ -54,6 +55,13 @@ const copy: Record<string, [string, string]> = {
   allStages: ["كل المراحل", "All stages"],
   printing: ["الطباعة", "Printing"],
   cutting: ["القص", "Cutting"],
+  actionFilm: ["تم إنتاج فيلم", "Film produced"],
+  actionPrinting: ["تمت طباعة", "Printed"],
+  actionCutting: ["تم قص", "Cut"],
+  rollLabel: ["الرول", "Roll"],
+  machineLabel: ["ماكينة", "Machine"],
+  byLabel: ["بواسطة", "By"],
+  mixSourcesShort: ["مصادر الخلط", "Mix sources"],
   machine: ["الماكينة", "Machine"],
   allMachines: ["كل الماكينات", "All machines"],
   from: ["من تاريخ", "From date"],
@@ -122,6 +130,22 @@ const stamp = (value: string | null | undefined, en: boolean) => {
       dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Riyadh",
     }).format(date);
 };
+const stampEvent = (value: string | null | undefined, en: boolean) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit", month: "2-digit", year: "numeric",
+    hour: "numeric", minute: "2-digit", hour12: true,
+    timeZone: "Asia/Riyadh",
+  }).formatToParts(date);
+  const pick = (type: string) => parts.find(p => p.type === type)?.value ?? "";
+  const dayPeriod = pick("dayPeriod").toUpperCase() === "PM" ? "PM" : "AM";
+  const sep = en ? ", " : "، ";
+  return `${pick("day")}/${pick("month")}/${pick("year")}${sep}${pick("hour")}:${pick("minute")} ${dayPeriod}`;
+};
+const stageAction = (stage: ProductionStage, en: boolean) =>
+  stage === "film" ? tr("actionFilm", en) : stage === "printing" ? tr("actionPrinting", en) : tr("actionCutting", en);
 const kg = (value: string | number | null | undefined) => value == null ? "—" : `${formatNumber(Number(value))} kg`;
 const getError = (cause: unknown, fallback: string) => cause instanceof Error && cause.message ? cause.message : fallback;
 
@@ -164,6 +188,9 @@ export default function ProductionMonitoringPage({ user }: ProductionMonitoringP
   const [rollDetails, setRollDetails] = useState<Record<number, DetailState<RollMixDetail>>>({});
   const [openMix, setOpenMix] = useState<number | null>(null);
   const [mixDetails, setMixDetails] = useState<Record<number, DetailState<MixMonitorDetail>>>({});
+  const [logViewMode, setLogViewMode] = useState<"cards" | "table">("cards");
+  const [selectedEventIds, setSelectedEventIds] = useState<Set<string>>(new Set());
+  const [selectedMixIds, setSelectedMixIds] = useState<Set<number>>(new Set());
   const generation = useRef(0);
   const requestSeq = useRef({ log: 0, mixes: 0, summary: 0, roll: {} as Record<number, number>, mix: {} as Record<number, number> });
   const busy = useRef({ log: false, mixes: false, summary: false, roll: {} as Record<number, boolean>, mix: {} as Record<number, boolean> });
@@ -404,12 +431,179 @@ export default function ProductionMonitoringPage({ user }: ProductionMonitoringP
   const views = availablePlanningViews(user);
   const viewLabels: Record<string, [string, string]> = {
     management: ["إدارة الإنتاج", "Production management"],
+    planning: ["التخطيط", "Planning"],
     monitoring: ["مراقبة الإنتاج", "Production monitoring"],
   };
+  const viewIcon = (view: string) =>
+    view === "management" ? <Factory /> : view === "planning" ? <ListOrdered /> : <Activity />;
   const logMachineOptions = summary?.production_machines ?? [];
   const mixMachineOptions = summary?.machines ?? [];
   const machineLabel = (machine: ProductionMachineOption) => localized(machine.machine_name_ar, machine.machine_name, en, machine.machine_id);
   const pageIndex = (previous: string[]) => previous.length + 1;
+
+  // Quick Riyadh Gregorian date preset helper
+  const riyadhDateOffset = (daysBack: number) => {
+    const d = new Date(Date.now() - daysBack * 86_400_000);
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh" }).format(d);
+  };
+  const applyDatePreset = (daysBack: number | null) => {
+    if (daysBack === null) { setFrom(""); setTo(""); return; }
+    setFrom(riyadhDateOffset(daysBack));
+    setTo(riyadhDateOffset(0));
+  };
+  const hasLogFilters = Boolean(stage || logMachine || from || to || searchInput.trim());
+  const clearLogFilters = () => { setStage(""); setLogMachine(""); setFrom(""); setTo(""); setSearchInput(""); setSearch(""); };
+
+  const logRecords = logPage.data?.records ?? [];
+  const logStats = useMemo(() => {
+    let film = 0, printing = 0, cutting = 0, grossKg = 0, netKg = 0, wasteKg = 0;
+    for (const ev of logRecords) {
+      if (ev.stage === "film") { film++; grossKg += Number(ev.weight_kg ?? 0) || 0; }
+      else if (ev.stage === "printing") { printing++; grossKg += Number(ev.weight_kg ?? 0) || 0; }
+      else if (ev.stage === "cutting") {
+        cutting++;
+        netKg += Number(ev.net_weight_kg ?? 0) || 0;
+        wasteKg += Number(ev.waste_kg ?? 0) || 0;
+      }
+    }
+    const wastePct = netKg + wasteKg > 0 ? Math.round((wasteKg / (netKg + wasteKg)) * 1000) / 10 : 0;
+    return { count: logRecords.length, film, printing, cutting, grossKg, netKg, wasteKg, wastePct };
+  }, [logRecords]);
+
+  const mixTotals = useMemo(() => {
+    const list = summary?.machines ?? [];
+    return list.reduce(
+      (acc, m) => ({
+        mixed: acc.mixed + (Number(m.mixed_kg) || 0),
+        consumed: acc.consumed + (Number(m.consumed_kg) || 0),
+        remaining: acc.remaining + (Number(m.remaining_kg) || 0),
+        film: acc.film + (Number(m.film_kg) || 0),
+        uncovered: acc.uncovered + (Number(m.uncovered_kg) || 0),
+      }),
+      { mixed: 0, consumed: 0, remaining: 0, film: 0, uncovered: 0 },
+    );
+  }, [summary]);
+
+  const toggleSelectAllEvents = () => {
+    if (logRecords.length > 0 && logRecords.every(ev => selectedEventIds.has(ev.id))) {
+      setSelectedEventIds(new Set());
+    } else {
+      setSelectedEventIds(new Set(logRecords.map(ev => ev.id)));
+    }
+  };
+  const toggleEventRow = (id: string) => {
+    setSelectedEventIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+  const handlePrintLog = () => {
+    const target = selectedEventIds.size > 0
+      ? logRecords.filter(ev => selectedEventIds.has(ev.id))
+      : logRecords;
+    void printPlanningTable({
+      title: en ? "Production Monitoring Log" : "تقرير سجل مراقبة الإنتاج",
+      subtitle: `${tr("page", en)} ${formatNumber(pageIndex(logPage.previous))}${from || to ? ` · ${from || "…"} → ${to || "…"}` : ""}`,
+      language: en ? "en" : "ar",
+      orientation: "landscape",
+      summary: [
+        { label: en ? "Events" : "عدد العمليات", value: formatNumber(target.length) },
+        { label: en ? "Film / Print / Cut" : "فيلم / طباعة / قص", value: `${formatNumber(logStats.film)} / ${formatNumber(logStats.printing)} / ${formatNumber(logStats.cutting)}` },
+        { label: tr("net", en), value: kg(logStats.netKg) },
+        { label: tr("waste", en), value: `${kg(logStats.wasteKg)} (${logStats.wastePct}%)` },
+      ],
+      columns: [
+        { label: tr("stage", en) },
+        { label: tr("roll", en), mono: true },
+        { label: tr("machine", en) },
+        { label: tr("order", en), mono: true },
+        { label: tr("productionOrder", en), mono: true },
+        { label: tr("actor", en) },
+        { label: tr("date", en) },
+        { label: tr("weights", en), align: "end", mono: true },
+      ],
+      rows: target.map(ev => [
+        tr(ev.stage, en),
+        ev.roll_number || `#${ev.roll_id}`,
+        localized(ev.machine_name_ar, ev.machine_name, en, ev.machine_id),
+        ev.order_number || "—",
+        ev.production_order_number || "—",
+        localized(ev.actor_name_ar, ev.actor_name, en, tr("unavailable", en)),
+        stamp(ev.registered_at, en),
+        ev.stage === "cutting"
+          ? `${tr("net", en)}: ${kg(ev.net_weight_kg)} | ${tr("waste", en)}: ${kg(ev.waste_kg)}`
+          : kg(ev.weight_kg),
+      ]),
+    });
+  };
+
+  const handlePrintBalances = () => {
+    const list = summary?.machines ?? [];
+    void printPlanningTable({
+      title: en ? "Machine Mix Balances Report" : "تقرير أرصدة الخلط للماكينات",
+      subtitle: `${tr("activation", en)}: ${summary ? stamp(summary.activated_at, en) : "—"}`,
+      language: en ? "en" : "ar",
+      orientation: "landscape",
+      summary: [
+        { label: tr("mixed", en), value: kg(mixTotals.mixed) },
+        { label: tr("consumed", en), value: kg(mixTotals.consumed) },
+        { label: tr("remaining", en), value: kg(mixTotals.remaining) },
+        { label: tr("uncovered", en), value: kg(mixTotals.uncovered) },
+      ],
+      columns: [
+        { label: tr("machine", en) },
+        { label: "ID", mono: true },
+        { label: tr("mixed", en), align: "end", mono: true },
+        { label: tr("consumed", en), align: "end", mono: true },
+        { label: tr("remaining", en), align: "end", mono: true },
+        { label: tr("film", en), align: "end", mono: true },
+        { label: tr("uncovered", en), align: "end", mono: true },
+      ],
+      rows: list.map(m => [
+        machineLabel(m),
+        m.machine_id,
+        kg(m.mixed_kg),
+        kg(m.consumed_kg),
+        kg(m.remaining_kg),
+        kg(m.film_kg),
+        kg(m.uncovered_kg),
+      ]),
+    });
+  };
+
+  const handlePrintMixes = () => {
+    const records = mixPage.data?.records ?? [];
+    const target = selectedMixIds.size > 0 ? records.filter(m => selectedMixIds.has(m.id)) : records;
+    void printPlanningTable({
+      title: en ? "Mix History Archive" : "تقرير سجل الخلطات",
+      subtitle: mixMachine ? `${tr("machine", en)}: ${mixMachine}` : tr("allMachines", en),
+      language: en ? "en" : "ar",
+      orientation: "landscape",
+      columns: [
+        { label: "#", mono: true },
+        { label: tr("machine", en) },
+        { label: tr("actor", en) },
+        { label: tr("date", en) },
+        { label: tr("screw", en), align: "center" },
+        { label: tr("total", en), align: "end", mono: true },
+        { label: tr("consumed", en), align: "end", mono: true },
+        { label: tr("remaining", en), align: "end", mono: true },
+        { label: tr("notes", en) },
+      ],
+      rows: target.map(m => [
+        formatMixNumber(m.id),
+        localized(m.machine_name_ar, m.machine_name, en, m.machine_id),
+        localized(m.actor_name_ar, m.actor_name, en, tr("unavailable", en)),
+        stamp(m.created_at, en),
+        m.screw || tr("screwUnknown", en),
+        kg(m.total_kg),
+        kg(m.consumed_kg),
+        m.tracked && m.remaining_kg !== null ? kg(m.remaining_kg) : "—",
+        m.notes || "—",
+      ]),
+    });
+  };
 
   return <main className="raw-ops production pm-page planning-page" dir={en ? "ltr" : "rtl"}>
     <PlanningHeader title={tr("planning", en)} description={tr("intro", en)} refreshLabel={tr("refresh", en)} onRefresh={() => refreshLatest.current()} showRefresh={permitted} />
@@ -417,6 +611,7 @@ export default function ProductionMonitoringPage({ user }: ProductionMonitoringP
       href: view.href,
       label: viewLabels[view.view]?.[en ? 1 : 0] ?? view.view,
       active: view.view === "monitoring",
+      icon: viewIcon(view.view),
     }))} />
     {!permitted ? <div className="raw-ops-banner error" role="alert">{tr("permission", en)}</div> : <>
       <div className="pm-tabs" aria-label={tr("title", en)}>
@@ -425,64 +620,192 @@ export default function ProductionMonitoringPage({ user }: ProductionMonitoringP
       </div>
 
       {section === "log" && <section className="pm-section">
+        {/* Live KPI Summary for current log view */}
+        <div className="plan-kpi-grid">
+          <div className="plan-kpi">
+            <span className="plan-kpi-label">{en ? "Events on page" : "العمليات بالصفحة"}</span>
+            <strong className="prod-number">{formatNumber(logStats.count)}</strong>
+            <small>{tr("film", en)}: {formatNumber(logStats.film)} · {tr("printing", en)}: {formatNumber(logStats.printing)} · {tr("cutting", en)}: {formatNumber(logStats.cutting)}</small>
+          </div>
+          <div className="plan-kpi">
+            <span className="plan-kpi-label">{tr("gross", en)}</span>
+            <strong className="prod-number">{kg(logStats.grossKg)}</strong>
+            <small>{en ? "Film & printing events" : "عمليات الفيلم والطباعة"}</small>
+          </div>
+          <div className="plan-kpi">
+            <span className="plan-kpi-label">{tr("net", en)}</span>
+            <strong className="prod-number">{kg(logStats.netKg)}</strong>
+            <small>{en ? "Cutting net output" : "صافي مخرجات القص"}</small>
+          </div>
+          <div className={`plan-kpi${logStats.wastePct >= 8 ? " plan-kpi-warn" : ""}`}>
+            <span className="plan-kpi-label">{tr("waste", en)}</span>
+            <strong className="prod-number">{kg(logStats.wasteKg)}</strong>
+            <small>{en ? "Waste percentage" : "نسبة الهالك"}: {formatNumber(logStats.wastePct)}%</small>
+          </div>
+        </div>
+
         <div className="raw-ops-card pm-filter-card">
-          <div className="raw-ops-card-head"><h2>{tr("log", en)}</h2><span className="pm-eyebrow">ROLL REGISTRATION / LIVE ARCHIVE</span></div>
+          <div className="raw-ops-card-head">
+            <h2>{tr("log", en)}</h2>
+            <div className="plan-head-actions">
+              <div className="plan-preset-pills" role="group" aria-label={en ? "Date presets" : "فترات سريعة"}>
+                <button type="button" onClick={() => applyDatePreset(0)}>{en ? "Today" : "اليوم"}</button>
+                <button type="button" onClick={() => applyDatePreset(6)}>{en ? "7 days" : "7 أيام"}</button>
+                <button type="button" onClick={() => applyDatePreset(29)}>{en ? "30 days" : "30 يوماً"}</button>
+                <button type="button" onClick={() => applyDatePreset(null)}>{en ? "All" : "الكل"}</button>
+              </div>
+              <div className="plan-view-toggle" role="group" aria-label={en ? "Display mode" : "طريقة العرض"}>
+                <button type="button" className={logViewMode === "cards" ? "active" : ""} onClick={() => setLogViewMode("cards")} title={en ? "Cards" : "بطاقات"}><LayoutGrid aria-hidden="true" /><span>{en ? "Cards" : "بطاقات"}</span></button>
+                <button type="button" className={logViewMode === "table" ? "active" : ""} onClick={() => setLogViewMode("table")} title={en ? "Selectable table" : "جدول قابل للتحديد"}><Table2 aria-hidden="true" /><span>{en ? "Table" : "جدول"}</span></button>
+              </div>
+              <button type="button" className="raw-btn outline" onClick={handlePrintLog} disabled={logRecords.length === 0} title={en ? "Print A4 report" : "طباعة تقرير A4 بشعار المصنع"}>
+                <Printer aria-hidden="true" />
+                {selectedEventIds.size > 0 ? `${en ? "Print" : "طباعة"} (${formatNumber(selectedEventIds.size)})` : (en ? "Print A4" : "طباعة A4")}
+              </button>
+            </div>
+          </div>
           <div className="raw-ops-card-body pm-filters">
             <div className="raw-ops-field"><label htmlFor="pm-stage">{tr("stage", en)}</label><select id="pm-stage" value={stage} onChange={event => setStage(event.target.value)}><option value="">{tr("allStages", en)}</option>{stages.map(item => <option key={item} value={item}>{tr(item, en)}</option>)}</select></div>
             <div className="raw-ops-field"><label htmlFor="pm-log-machine">{tr("machine", en)}</label><select id="pm-log-machine" value={logMachine} onChange={event => setLogMachine(event.target.value)}><option value="">{tr("allMachines", en)}</option>{logMachineOptions.map(machine => <option key={machine.machine_id} value={machine.machine_id}>{machineLabel(machine)}</option>)}</select></div>
             <div className="raw-ops-field"><label htmlFor="pm-from">{tr("from", en)}</label><input id="pm-from" type="date" value={from} onChange={event => setFrom(event.target.value)} /></div>
             <div className="raw-ops-field"><label htmlFor="pm-to">{tr("to", en)}</label><input id="pm-to" type="date" value={to} onChange={event => setTo(event.target.value)} /></div>
             <div className="raw-ops-field pm-search"><label htmlFor="pm-search">{tr("search", en)}</label><input id="pm-search" type="search" maxLength={120} value={searchInput} onChange={event => setSearchInput(event.target.value.slice(0, 120))} /></div>
+            {hasLogFilters && <button type="button" className="raw-btn quiet plan-clear-btn" onClick={clearLogFilters} title={en ? "Clear filters" : "مسح الفلاتر"}><FilterX aria-hidden="true" />{en ? "Clear" : "مسح"}</button>}
           </div>
         </div>
         {summaryError && <div className="raw-ops-banner error" role="alert"><span>{summaryError}</span><button className="raw-btn quiet" type="button" onClick={() => void loadSummary()}><RefreshCw />{tr("retry", en)}</button></div>}
         {logPage.error && <div className="raw-ops-banner error" role="alert"><span>{logPage.error || tr("logError", en)}</span><button className="raw-btn quiet" type="button" onClick={() => void loadLog(logPage.cursor, logPage.previous)}><RefreshCw />{tr("retry", en)}</button></div>}
-        {logPage.loading && !logPage.data ? <LoadingBlock label={tr("loading", en)} /> : logPage.data?.records.length ? <div className="pm-events">
-          {logPage.data.records.map(event => <article className="pm-event" key={event.id}>
-            <div className="pm-event-main">
-              <div className="pm-event-title"><span className={`pm-stage stage-${event.stage}`}>{tr(event.stage, en)}</span><strong>{event.roll_number || `#${event.roll_id}`}</strong></div>
-              <div className="pm-event-meta">
-                <span>{localized(event.machine_name_ar, event.machine_name, en, event.machine_id)}</span>
-                <span>{stamp(event.registered_at, en)}</span>
-                <span>{localized(event.actor_name_ar, event.actor_name, en, tr("unavailable", en))}</span>
+        {logPage.loading && !logPage.data ? <LoadingBlock label={tr("loading", en)} /> : logPage.data?.records.length ? (
+          logViewMode === "table" ? (
+            <div className="raw-ops-card">
+              <div className="prod-table-wrap plan-table-wrap">
+                <table className="prod-table plan-a4-table">
+                  <thead>
+                    <tr>
+                      <th className="plan-col-check"><input type="checkbox" checked={logRecords.length > 0 && logRecords.every(ev => selectedEventIds.has(ev.id))} onChange={toggleSelectAllEvents} aria-label={en ? "Select all" : "تحديد الكل"} /></th>
+                      <th>{tr("stage", en)}</th>
+                      <th>{tr("roll", en)}</th>
+                      <th>{tr("machine", en)}</th>
+                      <th>{tr("order", en)} / {tr("productionOrder", en)}</th>
+                      <th>{tr("actor", en)}</th>
+                      <th>{tr("date", en)}</th>
+                      <th>{tr("weights", en)}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {logRecords.map(ev => {
+                      const sel = selectedEventIds.has(ev.id);
+                      return (
+                        <tr key={ev.id} className={sel ? "is-selected" : undefined}>
+                          <td className="plan-col-check"><input type="checkbox" checked={sel} onChange={() => toggleEventRow(ev.id)} aria-label={ev.roll_number || `#${ev.roll_id}`} /></td>
+                          <td><span className={`pm-stage stage-${ev.stage}`}>{tr(ev.stage, en)}</span></td>
+                          <td><strong className="prod-number">{ev.roll_number || `#${ev.roll_id}`}</strong></td>
+                          <td>{localized(ev.machine_name_ar, ev.machine_name, en, ev.machine_id)}</td>
+                          <td><div className="plan-cell-stack"><strong className="prod-number">{ev.production_order_number || "—"}</strong><small className="prod-number">{ev.order_number || "—"}</small></div></td>
+                          <td>{localized(ev.actor_name_ar, ev.actor_name, en, tr("unavailable", en))}</td>
+                          <td><small>{stamp(ev.registered_at, en)}</small></td>
+                          <td className="prod-number">
+                            {ev.stage === "cutting"
+                              ? <div className="plan-cell-stack"><strong>{kg(ev.net_weight_kg)}</strong><small>{tr("waste", en)}: {kg(ev.waste_kg)}</small></div>
+                              : <strong>{kg(ev.weight_kg)}</strong>}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-              <div className="pm-orders"><span><small>{tr("order", en)}</small><b>{event.order_number || "—"}</b></span><span><small>{tr("productionOrder", en)}</small><b>{event.production_order_number || "—"}</b></span></div>
+              <Pager next={Boolean(logPage.data.next)} previous={logPage.previous.length > 0} loading={logPage.loading} page={pageIndex(logPage.previous)} en={en}
+                onPrevious={() => { const prev = [...logPage.previous]; const cursor = prev.pop(); void loadLog(cursor, prev); }}
+                onNext={() => { const next = logPage.data?.next; if (next) void loadLog(next, [...logPage.previous, logPage.cursor ?? ""]); }} />
             </div>
-            <div className="pm-event-weight">
-              {event.stage === "cutting" ? <>
-                <div><small>{tr("net", en)}</small><b className="raw-ops-number">{kg(event.net_weight_kg)}</b></div>
-                <div><small>{tr("waste", en)}</small><b className="raw-ops-number">{kg(event.waste_kg)}</b></div>
-              </> : <div><small>{tr("gross", en)}</small><b className="raw-ops-number">{kg(event.weight_kg)}</b></div>}
-              <button className="pm-expand" type="button" aria-expanded={openRoll?.eventKey === event.id} aria-controls={`roll-detail-${encodeURIComponent(event.id)}`} onClick={() => void openRollDetail(event.id, event.roll_id)}>
-                <ChevronDown aria-hidden="true" />{openRoll?.eventKey === event.id ? tr("collapse", en) : tr("expandRoll", en)}
-              </button>
+          ) : (
+            <div className="pm-events">
+              {logPage.data.records.map(event => {
+                const isOpen = openRoll?.eventKey === event.id;
+                const displayWeight = event.stage === "cutting" ? event.net_weight_kg : event.weight_kg;
+                const wasteNum = event.stage === "cutting" ? Number(event.waste_kg ?? 0) : 0;
+                const rollText = event.roll_number || `#${event.roll_id}`;
+                const machineText = localized(event.machine_name_ar, event.machine_name, en, event.machine_id);
+                const actorText = localized(event.actor_name_ar, event.actor_name, en, tr("unavailable", en));
+                return <article className={`pm-event stage-border-${event.stage}${isOpen ? " is-open" : ""}`} key={event.id}>
+                  <div className="pm-event-top">
+                    <time className="pm-event-time" dir="ltr">{stampEvent(event.registered_at, en)}</time>
+                    <button
+                      className="pm-expand"
+                      type="button"
+                      aria-expanded={isOpen}
+                      aria-controls={`roll-detail-${encodeURIComponent(event.id)}`}
+                      onClick={() => void openRollDetail(event.id, event.roll_id)}
+                      title={isOpen ? tr("collapse", en) : tr("expandRoll", en)}
+                    >
+                      <ChevronDown aria-hidden="true" />
+                      <span>{isOpen ? tr("collapse", en) : tr("mixSourcesShort", en)}</span>
+                    </button>
+                  </div>
+                  <div className="pm-event-action">
+                    <span className={`pm-stage stage-${event.stage}`}>{stageAction(event.stage, en)}</span>
+                  </div>
+                  <div className="pm-event-lines">
+                    <div className="pm-event-line pm-event-roll-line">
+                      <span className="pm-line-label">{tr("rollLabel", en)}:</span>{" "}
+                      <strong className="pm-roll-code" dir="ltr">{rollText}</strong>{" "}
+                      <span className="pm-roll-weight raw-ops-number" dir="ltr">({kg(displayWeight)})</span>
+                      {wasteNum > 0 && <small className="pm-roll-waste">· {tr("waste", en)}: <bdi dir="ltr">{kg(event.waste_kg)}</bdi></small>}
+                    </div>
+                    <div className="pm-event-line">
+                      <span className="pm-line-label">{tr("machineLabel", en)}:</span>{" "}
+                      <span className="pm-line-val">{machineText}</span>
+                    </div>
+                    <div className="pm-event-line">
+                      <span className="pm-line-label">{tr("byLabel", en)}:</span>{" "}
+                      <span className="pm-line-val">{actorText}</span>
+                    </div>
+                  </div>
+                  {isOpen && <div className="pm-detail" id={`roll-detail-${encodeURIComponent(event.id)}`}>
+                    <strong>{tr("detail", en)}</strong>
+                    {rollDetails[event.roll_id]?.loading && <LoadingBlock label={tr("loading", en)} />}
+                    {rollDetails[event.roll_id]?.error && <div className="raw-ops-banner error" role="alert">{rollDetails[event.roll_id].error}<button className="raw-btn quiet" type="button" onClick={() => void loadRollPage(event.roll_id)}> {tr("retry", en)}</button></div>}
+                    {rollDetails[event.roll_id]?.data && <>
+                      <div className="pm-facts">
+                        <span><small>{tr("gross", en)}</small><b className="raw-ops-number">{kg(rollDetails[event.roll_id].data!.weight_kg)}</b></span>
+                        <span><small>{tr("portion", en)}</small><b className="raw-ops-number">{kg(rollDetails[event.roll_id].data!.uncovered_kg)}</b></span>
+                      </div>
+                      {!rollDetails[event.roll_id].data!.tracked && <p className="pm-explainer">{tr("untrackedRoll", en)}</p>}
+                      <AllocationRows records={rollDetails[event.roll_id].data!.allocations.records} en={en} emptyLabel={tr("noAllocations", en)} showMixSource />
+                      <Pager next={Boolean(rollDetails[event.roll_id].data!.allocations.next)} previous={rollDetails[event.roll_id].previous.length > 0} loading={rollDetails[event.roll_id].loading} page={pageIndex(rollDetails[event.roll_id].previous)} en={en}
+                        onPrevious={() => { const prev = [...rollDetails[event.roll_id].previous]; const cursor = prev.pop(); void loadRollPage(event.roll_id, cursor, prev); }}
+                        onNext={() => { const detail = rollDetails[event.roll_id]; const next = detail.data?.allocations.next; if (next) void loadRollPage(event.roll_id, next, [...detail.previous, detail.cursor ?? ""]); }} />
+                    </>}
+                  </div>}
+                </article>;
+              })}
+              <Pager next={Boolean(logPage.data.next)} previous={logPage.previous.length > 0} loading={logPage.loading} page={pageIndex(logPage.previous)} en={en}
+                onPrevious={() => { const prev = [...logPage.previous]; const cursor = prev.pop(); void loadLog(cursor, prev); }}
+                onNext={() => { const next = logPage.data?.next; if (next) void loadLog(next, [...logPage.previous, logPage.cursor ?? ""]); }} />
             </div>
-            {openRoll?.eventKey === event.id && <div className="pm-detail" id={`roll-detail-${encodeURIComponent(event.id)}`}>
-              <strong>{tr("detail", en)}</strong>
-              {rollDetails[event.roll_id]?.loading && <LoadingBlock label={tr("loading", en)} />}
-              {rollDetails[event.roll_id]?.error && <div className="raw-ops-banner error" role="alert">{rollDetails[event.roll_id].error}<button className="raw-btn quiet" type="button" onClick={() => void loadRollPage(event.roll_id)}> {tr("retry", en)}</button></div>}
-              {rollDetails[event.roll_id]?.data && <>
-                <div className="pm-facts">
-                  <span><small>{tr("gross", en)}</small><b className="raw-ops-number">{kg(rollDetails[event.roll_id].data!.weight_kg)}</b></span>
-                  <span><small>{tr("portion", en)}</small><b className="raw-ops-number">{kg(rollDetails[event.roll_id].data!.uncovered_kg)}</b></span>
-                </div>
-                {!rollDetails[event.roll_id].data!.tracked && <p className="pm-explainer">{tr("untrackedRoll", en)}</p>}
-                <AllocationRows records={rollDetails[event.roll_id].data!.allocations.records} en={en} emptyLabel={tr("noAllocations", en)} showMixSource />
-                <Pager next={Boolean(rollDetails[event.roll_id].data!.allocations.next)} previous={rollDetails[event.roll_id].previous.length > 0} loading={rollDetails[event.roll_id].loading} page={pageIndex(rollDetails[event.roll_id].previous)} en={en}
-                  onPrevious={() => { const prev = [...rollDetails[event.roll_id].previous]; const cursor = prev.pop(); void loadRollPage(event.roll_id, cursor, prev); }}
-                  onNext={() => { const detail = rollDetails[event.roll_id]; const next = detail.data?.allocations.next; if (next) void loadRollPage(event.roll_id, next, [...detail.previous, detail.cursor ?? ""]); }} />
-              </>}
-            </div>}
-          </article>)}
-          <Pager next={Boolean(logPage.data.next)} previous={logPage.previous.length > 0} loading={logPage.loading} page={pageIndex(logPage.previous)} en={en}
-            onPrevious={() => { const prev = [...logPage.previous]; const cursor = prev.pop(); void loadLog(cursor, prev); }}
-            onNext={() => { const next = logPage.data?.next; if (next) void loadLog(next, [...logPage.previous, logPage.cursor ?? ""]); }} />
-        </div> : !logPage.loading && <div className="raw-ops-empty"><strong>{tr("noLog", en)}</strong></div>}
+          )
+        ) : !logPage.loading && <div className="raw-ops-empty"><strong>{tr("noLog", en)}</strong></div>}
       </section>}
 
       {section === "mixes" && <section className="pm-section">
+        {/* Aggregate Mix KPI Strip */}
+        {summary && (
+          <div className="plan-kpi-grid plan-kpi-grid-5">
+            <div className="plan-kpi"><span className="plan-kpi-label">{tr("mixed", en)}</span><strong className="prod-number">{kg(mixTotals.mixed)}</strong></div>
+            <div className="plan-kpi"><span className="plan-kpi-label">{tr("consumed", en)}</span><strong className="prod-number">{kg(mixTotals.consumed)}</strong></div>
+            <div className="plan-kpi"><span className="plan-kpi-label">{tr("remaining", en)}</span><strong className="prod-number">{kg(mixTotals.remaining)}</strong></div>
+            <div className="plan-kpi"><span className="plan-kpi-label">{tr("film", en)}</span><strong className="prod-number">{kg(mixTotals.film)}</strong></div>
+            <div className={`plan-kpi${mixTotals.uncovered > 0 ? " plan-kpi-warn" : ""}`}><span className="plan-kpi-label">{tr("uncovered", en)}</span><strong className="prod-number">{kg(mixTotals.uncovered)}</strong></div>
+          </div>
+        )}
         <section className="raw-ops-card pm-summary">
-          <div className="raw-ops-card-head"><div><h2>{tr("lifetime", en)}</h2><span className="pm-activation">{tr("activation", en)}: {summary ? stamp(summary.activated_at, en) : "—"}</span></div><span className="pm-eyebrow">LIFETIME / MACHINE-WIDE</span></div>
+          <div className="raw-ops-card-head">
+            <div><h2>{tr("lifetime", en)}</h2><span className="pm-activation">{tr("activation", en)}: {summary ? stamp(summary.activated_at, en) : "—"}</span></div>
+            <button type="button" className="raw-btn outline" onClick={handlePrintBalances} disabled={!summary?.machines.length} title={en ? "Print machine balances A4" : "طباعة أرصدة الماكينات A4"}>
+              <Printer aria-hidden="true" />{en ? "Print A4" : "طباعة A4"}
+            </button>
+          </div>
           <div className="raw-ops-card-body">
             <p className="pm-explainer">{tr("activationExplain", en)}</p>
             {summaryError && <div className="raw-ops-banner error" role="alert"><span>{summaryError || tr("summaryError", en)}</span><button className="raw-btn quiet" type="button" onClick={() => void loadSummary()}>{tr("retry", en)}</button></div>}
@@ -501,14 +824,23 @@ export default function ProductionMonitoringPage({ user }: ProductionMonitoringP
           </div>
         </section>
         <div className="raw-ops-card pm-history">
-          <div className="raw-ops-card-head"><h2>{tr("history", en)}</h2><span className="pm-eyebrow">ARCHIVE / MIX RECORDS</span></div>
+          <div className="raw-ops-card-head">
+            <h2>{tr("history", en)}</h2>
+            <button type="button" className="raw-btn outline" onClick={handlePrintMixes} disabled={!mixPage.data?.records.length} title={en ? "Print mix history A4" : "طباعة سجل الخلطات A4"}>
+              <Printer aria-hidden="true" />
+              {selectedMixIds.size > 0 ? `${en ? "Print" : "طباعة"} (${formatNumber(selectedMixIds.size)})` : (en ? "Print A4" : "طباعة A4")}
+            </button>
+          </div>
           <div className="raw-ops-card-body pm-filters pm-mix-filter">
             <div className="raw-ops-field"><label htmlFor="pm-mix-machine">{tr("machine", en)}</label><select id="pm-mix-machine" value={mixMachine} onChange={event => setMixMachine(event.target.value)}><option value="">{tr("allMachines", en)}</option>{mixMachineOptions.map(machine => <option key={machine.machine_id} value={machine.machine_id}>{machineLabel(machine)}</option>)}</select></div>
             <p className="raw-ops-helper">{tr("screwNote", en)}</p>
           </div>
           {mixPage.error && <div className="raw-ops-banner error" role="alert"><span>{mixPage.error || tr("mixError", en)}</span><button className="raw-btn quiet" type="button" onClick={() => void loadMixes(mixPage.cursor, mixPage.previous)}>{tr("retry", en)}</button></div>}
           {mixPage.loading && !mixPage.data ? <LoadingBlock label={tr("loading", en)} /> : mixPage.data?.records.length ? <div className="pm-mixes">
-            {mixPage.data.records.map(mix => <MixCard key={mix.id} mix={mix} open={openMix === mix.id} detail={mixDetails[mix.id]} en={en} onToggle={() => void openMixDetail(mix.id)}
+            {mixPage.data.records.map(mix => <MixCard key={mix.id} mix={mix} open={openMix === mix.id} detail={mixDetails[mix.id]} en={en}
+              selected={selectedMixIds.has(mix.id)}
+              onToggleSelect={() => setSelectedMixIds(prev => { const n = new Set(prev); if (n.has(mix.id)) n.delete(mix.id); else n.add(mix.id); return n; })}
+              onToggle={() => void openMixDetail(mix.id)}
               onRetry={() => void loadMixDetailPage(mix.id)}
               onPrevious={() => { const detail = mixDetails[mix.id]; const prev = [...detail.previous]; const cursor = prev.pop(); void loadMixDetailPage(mix.id, cursor, prev); }}
               onNext={() => { const detail = mixDetails[mix.id]; const next = detail.data?.allocations.next; if (next) void loadMixDetailPage(mix.id, next, [...detail.previous, detail.cursor ?? ""]); }} />)}
@@ -539,14 +871,22 @@ function AllocationRows({ records, en, emptyLabel, showMixSource = false }: {
   </div> : <div className="pm-no-allocation">{emptyLabel}</div>;
 }
 
-function MixCard({ mix, open, detail, en, onToggle, onRetry, onPrevious, onNext }: {
+function MixCard({ mix, open, detail, en, selected, onToggleSelect, onToggle, onRetry, onPrevious, onNext }: {
   mix: MixMonitorRecord; open: boolean; detail?: DetailState<MixMonitorDetail>; en: boolean;
+  selected: boolean; onToggleSelect: () => void;
   onToggle: () => void; onRetry: () => void; onPrevious: () => void; onNext: () => void;
 }) {
   const materialLines = mix.items ?? [];
-  return <article className="pm-mix-card">
+  return <article className={`pm-mix-card${selected ? " is-selected" : ""}`}>
     <div className="pm-mix-head">
-      <div className="pm-mix-id"><span className="pm-mix-mark">{formatMixNumber(mix.id)}</span><strong>{localized(mix.machine_name_ar, mix.machine_name, en, mix.machine_id)}</strong><small>{stamp(mix.created_at, en)} · {localized(mix.actor_name_ar, mix.actor_name, en, en ? "Unavailable" : "غير متاح")}</small></div>
+      <div className="pm-mix-id">
+        <div className="pm-mix-id-top">
+          <input type="checkbox" checked={selected} onChange={onToggleSelect} aria-label={`${en ? "Select" : "تحديد"} ${formatMixNumber(mix.id)}`} />
+          <span className="pm-mix-mark">{formatMixNumber(mix.id)}</span>
+        </div>
+        <strong>{localized(mix.machine_name_ar, mix.machine_name, en, mix.machine_id)}</strong>
+        <small>{stamp(mix.created_at, en)} · {localized(mix.actor_name_ar, mix.actor_name, en, en ? "Unavailable" : "غير متاح")}</small>
+      </div>
       <div className="pm-mix-total"><small>{tr("total", en)}</small><b className="raw-ops-number">{kg(mix.total_kg)}</b></div>
       <button className="pm-expand" type="button" aria-expanded={open} aria-controls={`mix-detail-${mix.id}`} onClick={onToggle}><ChevronDown aria-hidden="true" />{open ? tr("collapse", en) : tr("expandMix", en)}</button>
     </div>

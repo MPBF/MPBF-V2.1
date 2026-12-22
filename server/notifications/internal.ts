@@ -69,6 +69,23 @@ export function createInternalNotificationsRouter(db: Database) {
     if (!result.rows.length) throw httpError(404, "التنبيه غير موجود", "Notification not found");
     res.json(result.rows[0]);
   }));
+  router.delete("/", endpoint(async (req, res) => {
+    // Snapshot boundary avoids deleting notifications that arrived after the user loaded the page.
+    const { through_id } = z.object({ through_id: id }).strict().parse(req.body);
+    const result = await db.query(
+      "DELETE FROM internal_notifications WHERE user_id=$1 AND id<=$2 RETURNING id",
+      [req.user!.id, through_id],
+    );
+    res.json({ success: true, deleted: result.rows.length });
+  }));
+  router.delete("/:id", endpoint(async (req, res) => {
+    const result = await db.query(
+      "DELETE FROM internal_notifications WHERE user_id=$1 AND id=$2 RETURNING id",
+      [req.user!.id, id.parse(req.params.id)],
+    );
+    if (!result.rows.length) throw httpError(404, "التنبيه غير موجود", "Notification not found");
+    res.json({ success: true, id: result.rows[0].id });
+  }));
   const send = requireAnyPermission(...INTERNAL_SEND_PERMISSIONS);
   router.get("/targets", send, endpoint(async (req, res) => {
     const { search, section_id, offset } = z.object({
@@ -83,7 +100,7 @@ export function createInternalNotificationsRouter(db: Database) {
     const args = [`%${search}%`, section_id, roleIds];
     const [users, total, sections] = await Promise.all([
       db.query(`SELECT u.id,COALESCE(u.display_name,u.username,u.id::text) AS name,u.display_name_ar AS name_ar,u.section_id
-        FROM users u JOIN roles r ON r.id=u.role_id WHERE ${filter} ORDER BY u.id LIMIT 50 OFFSET $4`, [...args, offset]),
+        FROM users u JOIN roles r ON r.id=u.role_id WHERE ${filter} ORDER BY u.id LIMIT 200 OFFSET $4`, [...args, offset]),
       db.query(`SELECT count(*)::int AS count FROM users u JOIN roles r ON r.id=u.role_id WHERE ${filter}`, args),
       db.query("SELECT id,name,name_ar FROM sections ORDER BY name LIMIT 500"),
     ]);

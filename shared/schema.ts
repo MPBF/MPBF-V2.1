@@ -100,17 +100,30 @@ export const shift_definitions = pgTable(
     end_time: varchar("end_time", { length: 5 }).notNull(),
     next_day_checkin_time: varchar("next_day_checkin_time", { length: 5 }).notNull().default("06:00"),
     early_checkin_minutes: integer("early_checkin_minutes").notNull().default(15),
+    late_checkin_minutes: integer("late_checkin_minutes").notNull().default(120),
     late_checkout_minutes: integer("late_checkout_minutes").notNull().default(15),
     break_minutes: integer("break_minutes").notNull().default(30),
+    break_window_start: varchar("break_window_start", { length: 5 }),
+    break_window_end: varchar("break_window_end", { length: 5 }),
     geofence_enabled: boolean("geofence_enabled").notNull().default(true),
     geofence_center_lat: decimal("geofence_center_lat", { precision: 9, scale: 6 }),
     geofence_center_lng: decimal("geofence_center_lng", { precision: 9, scale: 6 }),
     geofence_radius_meters: integer("geofence_radius_meters").notNull().default(200),
+    allowed_site_ids: jsonb("allowed_site_ids").$type<string[] | null>(),
+    cutoff_time: varchar("cutoff_time", { length: 5 }),
+    expected_checkout_time: varchar("expected_checkout_time", { length: 5 }),
+    break_mode: varchar("break_mode", { length: 24 }).$type<"paid_within_limit" | "unpaid_deducted" | "fixed_deducted">().notNull().default("paid_within_limit"),
+    overtime_enabled: boolean("overtime_enabled").notNull().default(true),
+    overtime_max_minutes: integer("overtime_max_minutes"),
+    overtime_multiplier: decimal("overtime_multiplier", { precision: 4, scale: 2 }),
     is_active: boolean("is_active").notNull().default(true),
     created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index("idx_shift_definitions_active").on(table.is_active)],
+  (table) => [
+    index("idx_shift_definitions_active").on(table.is_active),
+    check("shift_definitions_break_mode_check", sql`${table.break_mode} IN ('paid_within_limit', 'unpaid_deducted', 'fixed_deducted')`),
+  ],
 );
 
 export const user_shift_assignments = pgTable(
@@ -119,6 +132,7 @@ export const user_shift_assignments = pgTable(
     id: serial("id").primaryKey(),
     user_id: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     shift_id: varchar("shift_id", { length: 80 }).notNull().references(() => shift_definitions.id, { onDelete: "restrict" }),
+    effective_date: date("effective_date"),
     assigned_at: timestamp("assigned_at", { withTimezone: true }).notNull().defaultNow(),
     unassigned_at: timestamp("unassigned_at", { withTimezone: true }),
     assigned_by: integer("assigned_by").references(() => users.id, { onDelete: "set null" }),
@@ -145,15 +159,29 @@ export const attendance_sessions = pgTable(
     expected_minutes: integer("expected_minutes").notNull(),
     check_in_at: timestamp("check_in_at", { withTimezone: true }).notNull(),
     check_out_at: timestamp("check_out_at", { withTimezone: true }),
+    session_status: varchar("session_status", { length: 24 }).notNull().default("open"),
+    closed_at: timestamp("closed_at", { withTimezone: true }),
+    policy_snapshot: jsonb("policy_snapshot").$type<import("./attendance-calculation").AttendancePolicy>(),
     created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("uniq_attendance_session_occurrence").on(table.user_id, table.shift_start_at),
     index("idx_attendance_sessions_user_date").on(table.user_id, table.shift_date),
+    uniqueIndex("uniq_attendance_daily_session").on(table.user_id, table.shift_date).where(sql`${table.policy_snapshot} IS NOT NULL`),
+    uniqueIndex("uniq_attendance_open_session").on(table.user_id).where(sql`${table.policy_snapshot} IS NOT NULL AND ${table.session_status} = 'open' AND ${table.check_out_at} IS NULL`),
     check("attendance_session_time_check", sql`${table.shift_start_at} < ${table.shift_end_at} AND ${table.window_start_at} <= ${table.shift_start_at} AND ${table.window_end_at} >= ${table.shift_end_at}`),
     check("attendance_session_checkout_check", sql`${table.check_out_at} IS NULL OR ${table.check_out_at} >= ${table.check_in_at}`),
   ],
 );
+
+export const attendance_day_exceptions = pgTable("attendance_day_exceptions", {
+  id: serial("id").primaryKey(),
+  user_id: integer("user_id").notNull().references(() => users.id),
+  accounting_date: date("accounting_date").notNull(),
+  reason: text("reason").notNull(),
+  created_by: integer("created_by").notNull().references(() => users.id),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [uniqueIndex("uniq_attendance_day_exception").on(table.user_id, table.accounting_date)]);
 
 export const attendance_events = pgTable(
   "attendance_events",
@@ -167,6 +195,9 @@ export const attendance_events = pgTable(
     latitude: decimal("latitude", { precision: 9, scale: 6 }).notNull(),
     longitude: decimal("longitude", { precision: 9, scale: 6 }).notNull(),
     accuracy: decimal("accuracy", { precision: 10, scale: 2 }).notNull(),
+    site_id: varchar("site_id", { length: 80 }),
+    site_name: varchar("site_name", { length: 120 }),
+    site_distance_meters: integer("site_distance_meters"),
     source: varchar("source", { length: 20 }).notNull().default("employee"),
     created_by: integer("created_by").references(() => users.id, { onDelete: "set null" }),
     updated_by: integer("updated_by").references(() => users.id, { onDelete: "set null" }),
@@ -182,6 +213,77 @@ export const attendance_events = pgTable(
     check("attendance_events_source_check", sql`${table.source} IN ('employee', 'manual')`),
   ],
 );
+
+export type AttendanceCorrectionEventSnapshot = {
+  id?: number;
+  action: string;
+  occurred_at: string;
+  source?: string;
+  site_id?: string | null;
+  site_name?: string | null;
+};
+
+export const attendance_correction_logs = pgTable(
+  "attendance_correction_logs",
+  {
+    id: serial("id").primaryKey(),
+    user_id: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    session_id: integer("session_id").references(() => attendance_sessions.id, { onDelete: "set null" }),
+    shift_date: date("shift_date").notNull(),
+    actor_id: integer("actor_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    reason: text("reason").notNull(),
+    original_events: jsonb("original_events").$type<AttendanceCorrectionEventSnapshot[]>().notNull().default([]),
+    corrected_events: jsonb("corrected_events").$type<AttendanceCorrectionEventSnapshot[]>().notNull().default([]),
+    source: varchar("source", { length: 24 }).notNull().default("manual"),
+    created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("idx_attendance_correction_logs_user_date").on(table.user_id, table.shift_date, table.created_at),
+  ],
+);
+
+export const employee_salaries = pgTable("employee_salaries", {
+  user_id: integer("user_id").primaryKey().references(() => users.id),
+  salary: decimal("salary", { precision: 11, scale: 2 }).notNull(),
+  food: decimal("food", { precision: 11, scale: 2 }).notNull().default("0.00"),
+  other: decimal("other", { precision: 11, scale: 2 }).notNull().default("0.00"),
+  revision: integer("revision").notNull().default(1),
+  last_request_id: varchar("last_request_id", { length: 36 }).notNull(),
+  updated_by: integer("updated_by").notNull().references(() => users.id),
+  updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const payroll_months = pgTable("payroll_months", {
+  month: varchar("month", { length: 7 }).primaryKey(),
+  revision: integer("revision").notNull().default(0),
+  status: varchar("status", { length: 16 }).$type<"draft" | "approved">().notNull().default("draft"),
+  entries: jsonb("entries").$type<import("./payroll").PayrollEntry[]>().notNull().default([]),
+  last_commit_id: varchar("last_commit_id", { length: 36 }),
+  updated_by: integer("updated_by").references(() => users.id),
+  updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const payroll_previews = pgTable("payroll_previews", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  month: varchar("month", { length: 7 }).notNull(),
+  revision: integer("revision").notNull(),
+  actor_id: integer("actor_id").notNull().references(() => users.id),
+  entries: jsonb("entries").$type<import("./payroll").PayrollEntry[]>().notNull(),
+  expires_at: timestamp("expires_at", { withTimezone: true }).notNull(),
+  committed_revision: integer("committed_revision"),
+}, table => [index("idx_payroll_previews_expiry").on(table.expires_at)]);
+
+export const payroll_reviews = pgTable("payroll_reviews", {
+  id: serial("id").primaryKey(),
+  month: varchar("month", { length: 7 }).notNull().references(() => payroll_months.month),
+  revision: integer("revision").notNull(),
+  action: varchar("action", { length: 16 }).$type<"save" | "approve" | "reopen">().notNull(),
+  actor_id: integer("actor_id").notNull().references(() => users.id),
+  reason: text("reason").notNull().default(""),
+  entries: jsonb("entries").$type<import("./payroll").PayrollEntry[]>().notNull(),
+  totals: jsonb("totals").$type<Record<string, import("./payroll").PayrollTotals>>().notNull(),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [uniqueIndex("idx_payroll_reviews_revision").on(table.month, table.revision)]);
 
 export const internal_messages = pgTable(
   "internal_messages",
@@ -211,6 +313,10 @@ export const administrative_requests = pgTable(
     details: text("details").notNull(),
     leave_start_date: date("leave_start_date"),
     leave_end_date: date("leave_end_date"),
+    correction_date: date("correction_date"),
+    correction_action: varchar("correction_action", { length: 20 }),
+    correction_time: varchar("correction_time", { length: 5 }),
+    correction_session_id: integer("correction_session_id").references(() => attendance_sessions.id, { onDelete: "set null" }),
     status: varchar("status", { length: 20 }).notNull().default("pending"),
     response: text("response"),
     created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -219,9 +325,10 @@ export const administrative_requests = pgTable(
   (table) => [
     index("idx_administrative_requests_user_created").on(table.user_id, table.created_at),
     index("idx_administrative_requests_status_created").on(table.status, table.created_at),
-    check("administrative_requests_type_check", sql`${table.type} IN ('leave', 'permission', 'other')`),
+    check("administrative_requests_type_check", sql`${table.type} IN ('leave', 'permission', 'correction', 'other')`),
     check("administrative_requests_status_check", sql`${table.status} IN ('pending', 'approved', 'rejected')`),
     check("administrative_requests_leave_dates_check", sql`(${table.leave_start_date} IS NULL AND ${table.leave_end_date} IS NULL) OR (${table.type} = 'leave' AND ${table.leave_start_date} IS NOT NULL AND ${table.leave_end_date} IS NOT NULL AND ${table.leave_start_date} <= ${table.leave_end_date})`),
+    check("administrative_requests_correction_check", sql`(${table.correction_date} IS NULL AND ${table.correction_action} IS NULL AND ${table.correction_time} IS NULL AND ${table.correction_session_id} IS NULL) OR (${table.type} = 'correction' AND ${table.correction_date} IS NOT NULL AND ${table.correction_action} IN ('check_in', 'break_start', 'break_end', 'check_out') AND ${table.correction_time} ~ '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$')`),
   ],
 );
 
@@ -278,6 +385,7 @@ export const categories = pgTable("categories", {
   code: varchar("code", { length: 20 }),
   parent_id: varchar("parent_id", { length: 20 }),
   overrun_percentage: integer("overrun_percentage").notNull().default(0),
+  punching_types: text("punching_types").array().notNull().default(sql`ARRAY[]::text[]`),
 }, (table) => [
   check("categories_overrun_percentage_allowed", sql`${table.overrun_percentage} IN (0, 5, 10, 20)`),
 ]);
@@ -563,9 +671,21 @@ export const insertRoleSchema = createInsertSchema(roles).omit({ id: true });
 export const insertSectionSchema = createInsertSchema(sections).omit({ id: true });
 export const insertUserSchema = createInsertSchema(users).omit({ id: true, created_at: true, updated_at: true });
 export const insertShiftDefinitionSchema = createInsertSchema(shift_definitions).omit({ created_at: true, updated_at: true });
-export const insertCustomerSchema = createInsertSchema(customers).omit({ created_at: true });
+const optionalCustomerTaxNumber = z.preprocess(
+  (value) => (typeof value === "string" ? (value.trim() === "" ? null : value.trim()) : value),
+  z.string().regex(/^[0-9]{10,20}$/, "الرقم الضريبي يجب أن يتكون من 10 إلى 20 رقماً فقط").nullish(),
+);
+const optionalCustomerUnifiedNumber = z.preprocess(
+  (value) => (typeof value === "string" ? (value.trim() === "" ? null : value.trim()) : value),
+  z.string().regex(/^7[0-9]{9}$/, "الرقم الموحد يجب أن يتكون من 10 أرقام ويبدأ بالرقم 7").nullish(),
+);
+export const insertCustomerSchema = createInsertSchema(customers, {
+  tax_number: optionalCustomerTaxNumber,
+  unified_number: optionalCustomerUnifiedNumber,
+}).omit({ created_at: true });
 export const insertCategorySchema = createInsertSchema(categories).omit({ id: true }).extend({
   overrun_percentage: z.union([z.literal(0), z.literal(5), z.literal(10), z.literal(20)]).optional(),
+  punching_types: z.array(z.enum(["بدون", "علاقي", "علاقي هوك", "بنانة", "بنانة 6سم"])).refine((v) => new Set(v).size === v.length).optional(),
 });
 export const insertItemSchema = createInsertSchema(items).omit({ id: true });
 export const insertMasterBatchColorSchema = createInsertSchema(master_batch_colors).omit(omitGenerated);

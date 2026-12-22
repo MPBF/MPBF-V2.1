@@ -60,6 +60,62 @@ module.exports = function createInterfaceFixture({ customer, product, order, emp
       if (path === "/api/dashboard") return ok({ customers: 1, orders: 1, production_orders: 1, machines: 3, users: 1 });
       if (path === "/api/hr/data") return ok({ shifts: [shift], users: [employee], history: [] });
       if (path === "/api/hr/attendance-calendar") return ok({ leaves: [] });
+      if (path === "/api/hr/salaries") {
+        return ok({
+          employees: [{
+            id: employee.id,
+            nameAr: employee.display_name_ar || "مشغل تجريبي",
+            nameEn: employee.display_name || "Fixture Operator",
+            username: employee.username,
+            active: true,
+            profile: { userId: employee.id, salary: "4500.00", food: "400.00", other: "250.00", revision: 1, updatedAt: now },
+          }],
+        });
+      }
+      if (/^\/api\/hr\/payroll\/\d{4}-\d{2}$/.test(path)) {
+        const month = path.split("/").pop();
+        return ok({
+          month,
+          revision: 1,
+          status: "draft",
+          canApprove: true,
+          canReopen: false,
+          ruleDefaults: { monthlyDays: 30, dailyBasicHours: 8, overtimeMultiplier: 1.5, configured: true },
+          configIssues: [],
+          reviews: [],
+          employees: [{
+            id: employee.id,
+            nameAr: employee.display_name_ar || "مشغل تجريبي",
+            nameEn: employee.display_name || "Fixture Operator",
+            username: employee.username,
+          }],
+          salaryDefaults: {},
+          salaryMismatches: [],
+          entries: [{
+            userId: employee.id,
+            salary: "4500.00",
+            food: "400.00",
+            other: "250.00",
+            calculationVersion: 3,
+            monthlySummary: { overtimeHours: 2, absenceDays: 0 },
+            overtimeRatePercent: 150,
+            ruleSnapshot: { monthlyDays: 30, dailyBasicHours: 8, overtimeMultiplier: 1.5 },
+            adjustments: [],
+            days: [],
+          }],
+          totals: {
+            [String(employee.id)]: {
+              overtimeMinutes: 120,
+              deductionMinutes: 0,
+              overtime: "45.00",
+              deduction: "0.00",
+              net: "5195.00",
+              pending: 0,
+              ready: true,
+            },
+          },
+        });
+      }
       if (path.startsWith("/api/self/") && path !== "/api/self/attendance") {
         if (path === "/api/self/admin/requests" || path === "/api/self/admin/violations") return ok([]);
         return ok([]);
@@ -70,7 +126,16 @@ module.exports = function createInterfaceFixture({ customer, product, order, emp
         orders: [productionOrder], rolls: [roll], machines, queues: [], locations: [],
         inventory: [], movements: [], receipts: [],
       });
-      if (path === "/api/production/customer-deliveries") return ok({ records: [], next: null });
+      if (path === "/api/production/customer-deliveries") return ok({
+        records: [{
+          production_order_id: 20, production_order_number: "PO-FIXTURE", order_number: order.order_number,
+          customer_id: customer.id, customer_name: customer.name, customer_name_ar: customer.name_ar,
+          item_id: "ITM001", product: { name: "Fixture product", name_ar: "منتج تجريبي" },
+          delivered_kg: "100.00", last_delivered_at: now,
+          deliveries: [{ id: 1, voucher_number: "FP-Del0001", created_at: now, quantity_kg: "100.00" }],
+        }],
+        next: null,
+      });
       if (path === "/api/production/rolls/9") return ok({
         ...roll, film_duration: { machine_id: "F01", roll_count: 1, duration_seconds: null,
           first_roll_at: now, last_roll_at: now }, created_actor: employee, printed_actor: null, cut_actor: null,

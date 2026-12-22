@@ -500,7 +500,7 @@ export default function RawMixingPage({ user }: RawMixingPageProps) {
       <div className="prod-heading-copy"><div className="prod-eyebrow">MPBF / {tx("machinesTitle", en)}</div><h2>{tx("title", en)}</h2><p>{tx("intro", en)}</p></div>
       <div className="prod-heading-controls">
         <button className="prod-btn quiet prod-header-refresh" type="button" onClick={() => void load()} disabled={loading} aria-label={tx("refresh", en)} title={tx("refresh", en)}><RefreshCw /><span className="prod-header-refresh-label">{tx("refresh", en)}</span></button>
-        <div className="prod-mark" aria-hidden="true"><i /><span>RAW<br />TRACE / 02</span></div>
+        <div className="prod-mark" lang="en" aria-hidden="true"><i /><span>RAW<br />TRACE / 02</span></div>
       </div>
     </header>
     <Nav user={user} en={en} />
@@ -598,7 +598,7 @@ export default function RawMixingPage({ user }: RawMixingPageProps) {
             {state.records.map(record => <article className="raw-ops-record" key={record.id}>
               <div className="raw-ops-record-head">
                 <div><div className="raw-ops-record-machine" dir="ltr">{getMachine(record)}-{record.screw === "A" || record.screw === "B" ? record.screw : "—"}</div><div className="raw-ops-record-meta"><span>{tx("actor", en)}: {getActor(record)}</span><time dateTime={record.created_at}>{tx("date", en)}: {dateTime(record.created_at, en)}</time><span className="raw-ops-number">{formatMixNumber(record.id)}</span></div></div>
-                <div className="raw-ops-record-total">{tx("total", en)}: {formatNumber(record.total_kg)} kg</div>
+                <div className="raw-ops-record-total">{tx("total", en)}: <bdi className="mono">{formatNumber(record.total_kg)} kg</bdi></div>
               </div>
               <div className="raw-ops-record-lines">{record.items.map((item, index) => <div className="raw-ops-material-chip" key={`${item.material_id}-${index}`}><span lang="en" dir="ltr">{englishMaterialName(item.name)}</span><b className="raw-ops-number">{formatNumber(item.quantity_kg)} kg</b></div>)}</div>
               {record.notes && <p className="raw-ops-record-notes">{tx("comments", en)}: {record.notes}</p>}

@@ -45,6 +45,12 @@ export const productionApi = {
   start: (id: number, request_id: string) => productionRequest(`/orders/${id}/start`, { request_id }),
    film: (id: number, input: FilmInput) => productionRequest<ProductionRollRecord & {mix_tracking?: FilmMixTracking}>(`/orders/${id}/rolls`, input),
   closeFilm: (id: number, request_id: string) => productionRequest(`/orders/${id}/close-film`, { request_id }),
+  forceCompleteProductionOrder: (id: number, request_id: string) =>
+    productionRequest<{ production_order_id: number; completed: boolean; closed_rolls: number; parent_order_completed: boolean }>(`/orders/${id}/force-complete`, { request_id }),
+  forceCompleteRoll: (id: number, request_id: string) =>
+    productionRequest<{ roll: ProductionRollRecord; production_order_id: number; forced: boolean }>(`/rolls/${id}/force-complete`, { request_id }),
+  forceCompleteCustomerOrder: (id: number, request_id: string) =>
+    productionRequest<{ order_id: number; completed: boolean; closed_production_orders: number; closed_rolls: number }>(`/customer-orders/${id}/force-complete`, { request_id }),
   print: (id: number, machine_id: string, request_id: string) => productionRequest(`/rolls/${id}/print`, { machine_id, request_id }),
   cut: (id: number, machine_id: string, net_weight_kg: string, request_id: string) =>
     productionRequest(`/rolls/${id}/cut`, { machine_id, net_weight_kg, request_id }),

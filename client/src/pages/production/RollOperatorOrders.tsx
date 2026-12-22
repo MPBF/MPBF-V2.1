@@ -91,7 +91,7 @@ export default function RollOperatorOrders(props: Props) {
               <span>{group.customerName}</span>
             </span>
             <span className="film-group-count">
-              {number(group.members.length, 0)} <span>{text("ordersUnit")}</span>
+              <bdi className="mono">{number(group.members.length, 0)}</bdi> <span>{text("ordersUnit")}</span>
             </span>
             <ChevronDown aria-hidden="true" className={expanded ? "is-open" : ""} />
           </button>

@@ -41,7 +41,7 @@ import {
   system_settings,
   users,
 } from "@shared/schema";
-import { db, pool } from "./db";
+import { db, pool, withDbRetry } from "./db";
 import { nextCategoryId } from "./category-id";
 import { nextItemId } from "./item-id";
 import { nextSectionId } from "./section-id";
@@ -52,6 +52,7 @@ import { customerFormSchema, nextCustomerId, salesRepresentativeRoleCondition, v
 import { allocateOrderNumber, previewOrderNumber, productionOrderNumber, productionOrderSequence } from "./order-number";
 import { deliveryDateFromDays, orderDateInRiyadh } from "./order-delivery";
 import { getOrderDetails } from "./order-details";
+import { translateCustomerName, translateCustomerNameSchema } from "./customer-name-translate";
 import { customerOrderHistory } from "./customer-order-history";
 import { orderWorkflow } from "./order-workflow";
 import { canViewOrderWorkflow } from "../shared/order-workflow";
@@ -62,12 +63,19 @@ import rolePreviewRouter from "./role-preview";
 import { canGrantPermissions, isProtectedProductionOrder, plannedFinalQuantity } from "./audit-rules";
 import { categoryProductionPlan } from "./category-production-plan";
 import hr from "./hr";
+import payroll from "./payroll";
+import salaries from "./salaries";
 import selfService from "./self-service";
+import factoryAttendance from "./factory-attendance";
 import factoryProduction from "./production/routes";
 import dataTransfer from "./data-transfer/routes";
 import databaseBackups from "./database-backups/routes";
 import { createIntegrationRouter, createScopedApiRouter } from "./integrations/routes";
+import { createToolsRouter } from "./tools/routes";
+import { createMonitoringRouter } from "./monitoring/routes";
+import { createMyOrdersRouter } from "./my-orders/routes";
 import { createNotificationsRouter } from "./notifications/routes";
+import legacyRouter from "./legacy-routes";
 
 const router = Router();
 router.use(createPublicOrderPrintRouter(getOrderDetails));
@@ -78,27 +86,41 @@ const rolesWrite = requireAnyPermission("manage_roles", "admin");
 const sectionsRead = requireAnyPermission("manage_users", "manage_sections", "manage_machines", "manage_maintenance", "admin");
 const sectionsWrite = requireAnyPermission("manage_sections", "admin");
 const settingsRead = requireAnyPermission("manage_settings", "admin");
-const businessRead = requireAnyPermission("manage_customers", "manage_orders", "view_orders", "admin");
-const customerProductsRead = requireAnyPermission("manage_customers", "manage_orders", "view_orders", "manage_production", "admin");
+const businessRead = requireAnyPermission("view_customers", "manage_customers", "manage_orders", "view_orders", "admin");
+const customerProductsRead = requireAnyPermission("view_customers", "manage_customers", "manage_orders", "view_orders", "manage_production", "admin");
 const ordersRead = requireAnyPermission("view_orders", "manage_orders", "manage_production", "admin");
-const productionRead = requireAnyPermission("view_production", "manage_production", "admin");
-const machinesRead = requireAnyPermission("view_production", "manage_machines", "view_maintenance", "manage_maintenance", "admin");
+const productionRead = requireAnyPermission("view_production", "manage_production", "view_planning", "manage_planning", "admin");
+const machinesRead = requireAnyPermission("view_production", "manage_production", "view_planning", "manage_planning", "manage_machines", "view_maintenance", "manage_maintenance", "admin");
 const maintenanceRead = requireAnyPermission("view_maintenance", "manage_maintenance", "admin");
 const businessWrite = requireAnyPermission("manage_customers", "manage_orders", "admin");
 const ordersWrite = requireAnyPermission("manage_orders", "admin");
-const productionWrite = requireAnyPermission("manage_production", "admin");
+const productionWrite = requireAnyPermission("manage_production", "manage_planning", "admin");
 const machinesWrite = requireAnyPermission("manage_machines", "manage_maintenance", "admin");
 const maintenanceWrite = requireAnyPermission("manage_maintenance", "admin");
-const categoriesRead = requireAnyPermission("manage_categories", "manage_definitions", "manage_customers", "manage_orders", "view_orders", "admin");
-const itemsRead = requireAnyPermission("manage_items", "manage_definitions", "manage_customers", "manage_orders", "view_orders", "admin");
-const masterBatchRead = requireAnyPermission("manage_master_batch", "manage_definitions", "manage_customers", "manage_orders", "view_orders", "admin");
+const categoriesRead = requireAnyPermission("manage_categories", "manage_definitions", "view_customers", "manage_customers", "manage_orders", "view_orders", "admin");
+const itemsRead = requireAnyPermission("manage_items", "manage_definitions", "view_customers", "manage_customers", "manage_orders", "view_orders", "admin");
+const masterBatchRead = requireAnyPermission("manage_master_batch", "manage_definitions", "view_customers", "manage_customers", "manage_orders", "view_orders", "admin");
 const categoriesWrite = requireAnyPermission("manage_categories", "manage_definitions", "manage_customers", "manage_orders", "admin");
 const itemsWrite = requireAnyPermission("manage_items", "manage_definitions", "manage_customers", "manage_orders", "admin");
 const masterBatchWrite = requireAnyPermission("manage_master_batch", "manage_definitions", "manage_customers", "manage_orders", "admin");
 
-const positiveWhole = z.string().regex(/^\d+$/, "يجب إدخال عدد صحيح دون كسور")
-  .refine((value) => Number(value) > 0, "يجب أن تكون القيمة أكبر من صفر").nullish();
-const nonnegativeWhole = z.string().regex(/^\d+$/, "يجب إدخال عدد صحيح دون كسور").nullish();
+const normalizeWholeString = (value: unknown) => {
+  if (typeof value === "number" && Number.isInteger(value)) return String(value);
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return /^\d+\.0+$/.test(trimmed) ? trimmed.replace(/\.0+$/, "") : trimmed;
+  }
+  return value;
+};
+const positiveWhole = z.preprocess(
+  normalizeWholeString,
+  z.string().regex(/^\d+$/, "يجب إدخال عدد صحيح دون كسور")
+    .refine((value) => Number(value) > 0, "يجب أن تكون القيمة أكبر من صفر").nullish(),
+);
+const nonnegativeWhole = z.preprocess(
+  normalizeWholeString,
+  z.string().regex(/^\d+$/, "يجب إدخال عدد صحيح دون كسور").nullish(),
+);
 const positiveDecimalString = (maxIntegerDigits: number, maxDecimalDigits: number) => z.string()
   .regex(new RegExp(`^\\d{1,${maxIntegerDigits}}(?:\\.\\d{1,${maxDecimalDigits}})?$`))
   .refine((value) => Number(value) > 0, "يجب أن تكون القيمة أكبر من صفر").nullish();
@@ -640,6 +662,9 @@ function userId(raw: string) {
 router.get("/health", (_req, res) => res.json({ status: "ok" }));
 router.use("/me/role-preview", rolePreviewRouter);
 router.use("/self", selfService);
+router.use("/factory-attendance", factoryAttendance);
+router.use("/hr/salaries", salaries);
+router.use("/hr/payroll", payroll);
 router.use("/hr", hr);
 router.use("/production", factoryProduction);
 router.use("/data-transfer", dataTransfer);
@@ -647,28 +672,67 @@ router.use("/database-backups", databaseBackups);
 router.use("/notifications", createNotificationsRouter());
 router.use("/integrations", createIntegrationRouter());
 router.use("/integration/v1", createScopedApiRouter());
+router.use("/monitoring", createMonitoringRouter());
+router.use("/my-orders", createMyOrdersRouter());
+router.use("/", createToolsRouter());
+router.use("/legacy", legacyRouter);
+type PublicBrandingPayload = {
+  companyNameAr: string;
+  companyNameEn: string;
+  logoSrc: string;
+  defaultLanguage: "ar" | "en";
+};
+const PUBLIC_BRANDING_CACHE_TTL_MS = 60_000;
+let publicBrandingCache: { data: PublicBrandingPayload; expiresAt: number } | null = null;
+let publicBrandingInFlight: Promise<PublicBrandingPayload> | null = null;
+
+function invalidatePublicBrandingCache() {
+  publicBrandingCache = null;
+  publicBrandingInFlight = null;
+}
+
+async function loadPublicBranding(): Promise<PublicBrandingPayload> {
+  const now = Date.now();
+  if (publicBrandingCache && publicBrandingCache.expiresAt > now) {
+    return publicBrandingCache.data;
+  }
+  if (!publicBrandingInFlight) {
+    publicBrandingInFlight = withDbRetry(async () => {
+      const [profiles, settings] = await Promise.all([
+        db.select().from(company_profile).limit(1),
+        db
+          .select({ setting_key: system_settings.setting_key, setting_value: system_settings.setting_value })
+          .from(system_settings)
+          .where(eq(system_settings.setting_key, "company_logo_data_url"))
+          .limit(1),
+      ]);
+      const profile = profiles[0] ?? null;
+      const logoSetting = settings[0]?.setting_value;
+      const logoSrc = typeof logoSetting === "string" && logoSetting.trim()
+        ? logoSetting.trim()
+        : typeof profile?.logo_url === "string" && profile.logo_url.trim()
+          ? profile.logo_url.trim()
+          : "";
+      const data: PublicBrandingPayload = {
+        companyNameAr: profile?.name_ar || profile?.name || "MPBF",
+        companyNameEn: profile?.name || profile?.name_ar || "PLASTIC MANUFACTURING",
+        logoSrc,
+        defaultLanguage: profile?.default_language === "en" ? "en" : "ar",
+      };
+      publicBrandingCache = { data, expiresAt: Date.now() + PUBLIC_BRANDING_CACHE_TTL_MS };
+      return data;
+    }, { label: "public-branding" }).finally(() => {
+      publicBrandingInFlight = null;
+    });
+  }
+  return publicBrandingInFlight;
+}
+
 router.get("/public-branding", async (_req, res, next) => {
   try {
-    const profile = (await db.select().from(company_profile).limit(1))[0] ?? null;
-    const settings = await db
-      .select({ setting_key: system_settings.setting_key, setting_value: system_settings.setting_value })
-      .from(system_settings)
-      .where(eq(system_settings.setting_key, "company_logo_data_url"))
-      .limit(1);
-
-    const logoSetting = settings[0]?.setting_value;
-    const logoSrc = typeof logoSetting === "string" && logoSetting.trim()
-      ? logoSetting.trim()
-      : typeof profile?.logo_url === "string" && profile.logo_url.trim()
-        ? profile.logo_url.trim()
-        : "";
-
-    res.json({
-      companyNameAr: profile?.name_ar || profile?.name || "MPBF",
-      companyNameEn: profile?.name || profile?.name_ar || "PLASTIC MANUFACTURING",
-      logoSrc,
-      defaultLanguage: profile?.default_language === "en" ? "en" : "ar",
-    });
+    const branding = await loadPublicBranding();
+    res.set("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
+    res.json(branding);
   } catch (error) {
     next(error);
   }
@@ -752,6 +816,7 @@ router.get("/dashboard", admin, async (_req, res, next) => {
   try {
     const names = [
       ["customers", customers],
+      ["customer_products", customer_products],
       ["orders", orders],
       ["production_orders", production_orders],
       ["machines", machines],
@@ -1372,6 +1437,14 @@ router.get("/customers/sales-representatives", businessRead, async (_req, res, n
   } catch (error) { next(error); }
 });
 
+router.post("/customers/translate-name", businessWrite, async (req, res, next) => {
+  try {
+    const input = translateCustomerNameSchema.parse(req.body ?? {});
+    const result = await translateCustomerName(input);
+    res.json(result);
+  } catch (error) { next(error); }
+});
+
 router.get("/customer-products/form-options", customerProductsRead, async (_req, res, next) => {
   try {
     const rows = await db.selectDistinct({ printing_cylinder: customer_products.printing_cylinder })
@@ -1398,6 +1471,7 @@ router.get("/items/category-options", itemsRead, async (req, res, next) => {
       id: categories.id,
       name: categories.name,
       name_ar: categories.name_ar,
+      punching_types: categories.punching_types,
     }).from(categories).orderBy(asc(categories.id)).limit(limit).offset(offset);
     res.json(rows);
   } catch (error) { next(error); }
@@ -1733,6 +1807,9 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
       }
       const body = parsed(schemas[path].strict(), input);
       const row: any[] = (await db.insert(table).values(body).returning()) as any;
+      if (path === "system-settings" && body.setting_key === "company_logo_data_url") {
+        invalidatePublicBrandingCache();
+      }
       res.status(201).json(row[0]);
     } catch (error) { next(error); }
   });
@@ -1778,6 +1855,9 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
           .set({ setting_value: input.setting_value, updated_at: new Date(), updated_by: req.user!.id })
           .where(eq(system_settings.id, key as number))
           .returning();
+        if (current[0].setting_key === "company_logo_data_url") {
+          invalidatePublicBrandingCache();
+        }
         return res.json(updated[0]);
       }
       if (path === "customer-products") {
@@ -2131,6 +2211,7 @@ router.get("/customers/:id/detail", businessRead, async (req, res, next) => {
       item_name_ar: items.name_ar,
       master_batch_name: master_batch_colors.name,
       master_batch_name_ar: master_batch_colors.name_ar,
+      master_batch_color_hex: master_batch_colors.color_hex,
     }).from(customer_products)
       .leftJoin(customers, eq(customer_products.customer_id, customers.id))
       .leftJoin(categories, eq(customer_products.category_id, categories.id))
@@ -2143,6 +2224,6 @@ router.get("/customers/:id/detail", businessRead, async (req, res, next) => {
 });
 
 router.get("/company-profile", settingsRead, async (_req, res, next) => { try { res.json((await db.select().from(company_profile).limit(1))[0] ?? null); } catch (e) { next(e); } });
-router.put("/company-profile", settingsRead, async (req, res, next) => { try { const body = parsed(insertCompanyProfileSchema.strict(), req.body); const existing = (await db.select({ id: company_profile.id }).from(company_profile).limit(1))[0]; const row = existing ? await db.update(company_profile).set(body).where(eq(company_profile.id, existing.id)).returning() : await db.insert(company_profile).values(body).returning(); res.json(row[0]); } catch (e) { next(e); } });
+router.put("/company-profile", settingsRead, async (req, res, next) => { try { const body = parsed(insertCompanyProfileSchema.strict(), req.body); const existing = (await db.select({ id: company_profile.id }).from(company_profile).limit(1))[0]; const row = existing ? await db.update(company_profile).set(body).where(eq(company_profile.id, existing.id)).returning() : await db.insert(company_profile).values(body).returning(); invalidatePublicBrandingCache(); res.json(row[0]); } catch (e) { next(e); } });
 
 export default router;

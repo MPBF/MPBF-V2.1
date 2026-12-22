@@ -1,7 +1,16 @@
 .order-product-picker { min-width: 0; }
 .order-product-picker-input { position: relative; }
 .order-line-field .order-product-picker-input input { padding-inline-end: 34px; text-overflow: ellipsis; }
-.order-product-picker-input > svg {
+.order-line-field .order-product-picker-input.has-swatch input { padding-inline-start: 34px; }
+.order-product-picker-input > svg.order-product-picker-input-swatch {
+  position: absolute;
+  inset-inline-start: 10px;
+  inset-inline-end: auto;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.order-product-picker-input > svg:not(.order-product-picker-input-swatch) {
   position: absolute;
   inset-inline-end: 11px;
   top: 50%;
@@ -52,6 +61,12 @@
   line-height: 1.65;
   text-align: start;
   cursor: pointer;
+}
+.order-product-picker-option-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 .order-product-picker-option span { min-width: 0; overflow-wrap: anywhere; }
 .order-product-picker-option svg { flex-shrink: 0; }

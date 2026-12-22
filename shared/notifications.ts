@@ -1,5 +1,43 @@
 import type { TemplateVariableMapping } from "./notification-variables";
-export const INTEGRATION_SCOPES = ["users:read", "orders:read", "production:read"] as const;
+export const INTEGRATION_SCOPES = [
+  "users:read",
+  "orders:read",
+  "production:read",
+  "customers:read",
+  "warehouse:read",
+  "machines:read",
+  "attendance:read",
+  "mcp:access",
+] as const;
+export const WEBHOOK_EVENT_TYPES = [
+  "order.created",
+  "order.status_changed",
+  "production.roll_recorded",
+  "warehouse.receipt_created",
+  "warehouse.delivery_created",
+  "attendance.checked_in",
+  "attendance.checked_out",
+  "system.test",
+] as const;
+export type WebhookEventType = typeof WEBHOOK_EVENT_TYPES[number];
+export const CONNECTION_PROVIDERS = [
+  "generic",
+  "erp",
+  "accounting",
+  "crm",
+  "bi_analytics",
+  "whatsapp",
+  "sms",
+  "webhook_relay",
+  "other",
+] as const;
+export type ConnectionProvider = typeof CONNECTION_PROVIDERS[number];
+export const CONNECTION_AUTH_TYPES = ["none", "bearer", "api_key_header", "basic", "custom_header"] as const;
+export type ConnectionAuthType = typeof CONNECTION_AUTH_TYPES[number];
+export const CONNECTION_DIRECTIONS = ["outbound", "inbound", "bidirectional"] as const;
+export type ConnectionDirection = typeof CONNECTION_DIRECTIONS[number];
+export const MCP_TRANSPORTS = ["streamable_http", "sse"] as const;
+export type McpTransport = typeof MCP_TRANSPORTS[number];
 export const NOTIFICATION_PERMISSIONS = ["view_notifications", "view_alerts", "manage_alerts", "manage_whatsapp", "send_notifications", "admin"];
 export type IntegrationScope = typeof INTEGRATION_SCOPES[number];
 export const MESSAGE_STATUSES = ["queued", "sending", "accepted", "sent", "delivered", "read", "failed", "unknown", "cancelled"] as const;
@@ -15,6 +53,7 @@ export type NotificationSettings = {
 export type WhatsAppTemplate = {
   id: number; meta_id: string; name: string; language: string; status: string; category: string;
   body: string; parameter_count: number; supported: boolean; unsupported_reason: string | null;
+  rejected_reason?: string | null;
   synced_at: string;
   template_signature?: string;
   variable_mapping?: TemplateVariableMapping | null;
@@ -45,12 +84,39 @@ export type NotificationOverview = {
   approved_templates: number; channels: { whatsapp: boolean; sms: false; internal: boolean };
 };
 export type ApiIntegrationKey = {
-  id: number; name: string; prefix: string; scopes: IntegrationScope[];
+  id: number; name: string; description?: string | null; prefix: string; scopes: IntegrationScope[];
+  rate_limit_per_min?: number; allowed_ips?: string | null;
   expires_at: string; revoked_at: string | null; last_used_at: string | null; created_at: string;
 };
 export type ExternalIntegration = {
-  id: string; name: string; provider: string; base_url: string | null;
-  enabled: boolean; has_secret: boolean; created_at: string; updated_at: string;
+  id: string; name: string; provider: string; direction?: ConnectionDirection;
+  auth_type?: ConnectionAuthType; auth_header_name?: string | null; timeout_ms?: number;
+  notes?: string | null; base_url: string | null;
+  enabled: boolean; has_secret: boolean;
+  last_tested_at?: string | null; last_test_status?: string | null; last_test_message?: string | null;
+  created_at: string; updated_at: string;
+};
+export type IntegrationWebhook = {
+  id: string; name: string; target_url: string; events: WebhookEventType[];
+  enabled: boolean; has_signing_secret: boolean; custom_headers: Record<string, string>;
+  last_triggered_at: string | null; last_status_code: number | null; last_error: string | null;
+  created_at: string; updated_at: string;
+};
+export type IntegrationWebhookDelivery = {
+  id: number; webhook_id: string; webhook_name?: string; event_type: string;
+  status_code: number | null; success: boolean; duration_ms: number | null;
+  response_snippet: string | null; created_at: string;
+};
+export type McpToolSummary = {
+  name: string; description?: string; scope?: string;
+};
+export type IntegrationMcpServer = {
+  id: string; name: string; transport: McpTransport; server_url: string;
+  auth_type: "none" | "bearer" | "api_key_header"; auth_header_name: string | null;
+  enabled: boolean; has_secret: boolean; notes: string | null;
+  cached_tools: McpToolSummary[];
+  last_tested_at: string | null; last_test_status: string | null; last_test_message: string | null;
+  created_at: string; updated_at: string;
 };
 export type IntegrationAudit = {
   id: number; action: string; resource: string; actor_id: number | null; created_at: string;

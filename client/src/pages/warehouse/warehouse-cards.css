@@ -21,7 +21,13 @@
 }
 .production .warehouse-section-kicker {
   color: var(--theme-warehouse-cards-production-warehouse-section-kicker-text);
-  font: 700 9px "IBM Plex Mono", monospace;
+  font-family: var(--font-ui);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: normal;
+}
+.production .warehouse-section-kicker:lang(en) {
+  font-family: "IBM Plex Mono", monospace;
   letter-spacing: 1.2px;
 }
 .production .warehouse-hall-grid,
@@ -202,7 +208,7 @@
 .production .warehouse-receipt-history-line { display: grid; grid-template-columns: 25px minmax(0,1fr) auto; align-items: start; gap: 9px; padding: 10px 0; border-bottom: 1px solid var(--theme-warehouse-cards-production-warehouse-receipt-history-line-border); }
 .production .warehouse-receipt-history-line > span { color: var(--theme-warehouse-cards-production-warehouse-receipt-history-line-span-text); font: 700 10px "IBM Plex Mono", monospace; }
 .production .warehouse-receipt-history-line > div { display: grid; gap: 3px; min-width: 0; }
-.production .warehouse-receipt-history-line > div strong { color: var(--theme-warehouse-cards-production-warehouse-receipt-history-line-div-strong-text); font: 650 11px "IBM Plex Mono", monospace; }
+.production .warehouse-receipt-history-line > div strong { color: var(--theme-warehouse-cards-production-warehouse-receipt-history-line-div-strong-text); font-family: var(--font-ui); font-size: 11px; font-weight: 650; }
 .production .warehouse-receipt-history-line > div small { color: var(--theme-warehouse-cards-production-warehouse-receipt-history-line-div-small-text); font-size: 9px; overflow-wrap: anywhere; }
 .production .warehouse-receipt-history-line > bdi { color: var(--theme-warehouse-cards-production-warehouse-receipt-history-line-bdi-text); font: 650 10px "IBM Plex Mono", monospace; white-space: nowrap; }
 .production .warehouse-order-state,

@@ -1,215 +1,153 @@
+import { attendanceDay, calculateAttendanceSession, calculateLegacyAttendanceSession, isAttendanceRestDay, overlappingAttendanceDays, type AttendancePolicy, type SessionMovement } from "../shared/attendance-calculation";
+import { legacyShiftOccurrence } from "./legacy-attendance-shift";
+
 export type ReportEvent = {
-  id: number;
-  userId: number;
-  assignmentId: number | null;
-  sessionId?: number | null;
-  action: string;
-  occurredAt: Date;
+  id: number; userId: number; assignmentId: number | null;
+  sessionId?: number | null; action: string; occurredAt: Date;
 };
-
 export type ReportSession = {
-  id: number;
-  userId: number;
-  shiftDate: string;
-  shiftStartAt: Date;
-  shiftEndAt: Date;
-  expectedMinutes: number;
-  checkInAt: Date;
-  checkOutAt: Date | null;
+  id: number; userId: number; shiftDate: string; shiftStartAt: Date;
+  shiftEndAt: Date; expectedMinutes: number; checkInAt: Date; checkOutAt: Date | null;
+  policy?: AttendancePolicy | null; sessionStatus?: string;
 };
-
+// Definitions remain available for non-attendance scheduling consumers.
 export type ReportAssignment = {
-  id: number;
-  userId: number;
-  assignedAt: Date;
-  unassignedAt: Date | null;
-  startTime: string;
-  endTime: string;
-  breakMinutes: number;
-  lateCheckoutMinutes?: number;
+  id: number; userId: number; assignedAt: Date; unassignedAt: Date | null;
+  startTime: string; endTime: string; breakMinutes: number; lateCheckoutMinutes?: number;
 };
-
 export type AttendanceTotals = {
-  workedMinutes: number;
-  daysWorked: number;
-  absentDays: number;
-  overtimeMinutes: number;
-  incompleteDays: number;
+  workedMinutes: number; daysWorked: number; absentDays: number;
+  overtimeMinutes: number; incompleteDays: number;
 };
-
+export const riyadhDayKey = attendanceDay;
 const RIYADH_OFFSET = 3 * 60 * 60 * 1000;
-
-export function riyadhDayKey(value: Date) {
-  return new Date(value.getTime() + RIYADH_OFFSET).toISOString().slice(0, 10);
-}
 
 export function monthRange(month: string) {
   const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
   if (!match) throw Object.assign(new Error("صيغة الشهر غير صالحة"), { status: 400 });
-  const year = Number(match[1]);
-  const monthIndex = Number(match[2]) - 1;
-  const start = new Date(Date.UTC(year, monthIndex, 1) - RIYADH_OFFSET);
-  const end = new Date(Date.UTC(year, monthIndex + 1, 1) - RIYADH_OFFSET);
-  return { start, end };
+  const year = Number(match[1]), monthIndex = Number(match[2]) - 1;
+  return {
+    start: new Date(Date.UTC(year, monthIndex, 1) - RIYADH_OFFSET),
+    end: new Date(Date.UTC(year, monthIndex + 1, 1) - RIYADH_OFFSET),
+  };
 }
-
 export function dayRange(day: string) {
   const match = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.exec(day);
   if (!match) throw Object.assign(new Error("صيغة اليوم غير صالحة"), { status: 400 });
   const start = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) - RIYADH_OFFSET);
   if (riyadhDayKey(start) !== day) throw Object.assign(new Error("اليوم المحدد غير صالح"), { status: 400 });
-  return { start, end: new Date(start.getTime() + 86_400_000) };
+  return { start, end: new Date(+start + 86_400_000) };
 }
 
-function shiftMinutes(assignment: ReportAssignment) {
-  const [startHour, startMinute] = assignment.startTime.split(":").map(Number);
-  const [endHour, endMinute] = assignment.endTime.split(":").map(Number);
-  let minutes = endHour * 60 + endMinute - startHour * 60 - startMinute;
-  if (minutes <= 0) minutes += 1440;
-  return Math.max(0, minutes - assignment.breakMinutes);
-}
+export type AttendanceAbsenceContext = {
+  serviceStart?: string | null;
+  approvedLeaves?: { start: string | null; end: string | null }[];
+  exceptions?: string[];
+  effectiveDate?: string;
+  weeklyRestDay?: number;
+};
 
-function workingDay(day: string) {
-  const weekday = new Date(`${day}T12:00:00+03:00`).getUTCDay();
-  return weekday !== 5 && weekday !== 6;
-}
-
-function dateKeys(start: Date, end: Date, cutoff: Date) {
-  const keys: string[] = [];
-  for (let cursor = new Date(start); cursor < end && cursor < cutoff; cursor = new Date(cursor.getTime() + 86_400_000)) {
-    keys.push(riyadhDayKey(cursor));
-  }
-  return keys;
-}
-
+/** One accounting source for administration, reports and session-based payroll. */
 export function summarizeAttendance(
-  userId: number,
-  events: ReportEvent[],
-  assignments: ReportAssignment[],
-  range: { start: Date; end: Date },
-  now = new Date(),
-  sessions: ReportSession[] = [],
+  userId: number, events: ReportEvent[], assignments: ReportAssignment[],
+  range: { start: Date; end: Date }, now = new Date(), sessions: ReportSession[] = [],
+  context: AttendanceAbsenceContext = {},
 ): AttendanceTotals {
-  const userEvents = events.filter((event) => event.userId === userId && event.sessionId == null)
-    .sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || a.id - b.id);
-  const userAssignments = assignments.filter((assignment) => assignment.userId === userId);
-  const inMonth = (day: string) => {
-    const { start, end } = range;
-    return day >= riyadhDayKey(start) && day < riyadhDayKey(end);
-  };
-  const perDay = new Map<string, { worked: number; expected: number }>();
-  const presentDays = new Set<string>();
-  const workedDays = new Set<string>();
-
-  const userSessions = sessions.filter((session) => session.userId === userId && inMonth(session.shiftDate));
-  const sessionIds = new Set(userSessions.map((session) => session.id));
-  const sessionEvents = events.filter((event) =>
-    event.userId === userId && event.sessionId != null && sessionIds.has(event.sessionId),
-  );
-
-  for (const session of userSessions) {
-    presentDays.add(session.shiftDate);
-    const row = perDay.get(session.shiftDate) ?? { worked: 0, expected: 0 };
-    row.expected += Math.max(0, session.expectedMinutes);
-    perDay.set(session.shiftDate, row);
-    if (!session.checkOutAt) continue;
-
-    const matchingEvents = sessionEvents.filter((event) => event.sessionId === session.id)
-      .sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || a.id - b.id);
-    let workingSince: Date | null = null;
-    let sessionWorked = 0;
-    const closeSessionInterval = (at: Date) => {
-      if (!workingSince) return;
-      const start = Math.max(workingSince.getTime(), session.checkInAt.getTime());
-      const end = Math.min(at.getTime(), session.checkOutAt!.getTime());
-      if (end > start) sessionWorked += Math.round((end - start) / 60_000);
-      workingSince = null;
-    };
-    for (const event of matchingEvents) {
-      if (event.occurredAt < session.checkInAt || event.occurredAt > session.checkOutAt) continue;
-      if (event.action === "check_in") {
-        closeSessionInterval(event.occurredAt);
-        workingSince = event.occurredAt;
-      } else if (event.action === "break_start" || event.action === "check_out") {
-        closeSessionInterval(event.occurredAt);
-      } else if (event.action === "break_end" && !workingSince) {
-        workingSince = event.occurredAt;
-      }
-      if (event.action === "check_out") break;
-    }
-    // The persisted checkout timestamp is authoritative even if its event is absent.
-    if (workingSince) closeSessionInterval(session.checkOutAt);
-    if (sessionWorked > 0) {
-      row.worked += sessionWorked;
-      workedDays.add(session.shiftDate);
-    }
+  const first = attendanceDay(range.start), last = attendanceDay(range.end);
+  const inRange = (day: string) => day >= first && day < last;
+  const groups: { day: string; events: SessionMovement[]; session?: ReportSession; expected?: number }[] = [];
+  const ownAssignments = assignments.filter(assignment => assignment.userId === userId);
+  const ownEvents = events.filter(event => event.userId === userId);
+  const bySession = new Map<number, SessionMovement[]>();
+  for (const event of ownEvents) {
+    if (event.sessionId == null) continue;
+    const list = bySession.get(event.sessionId) ?? [];
+    list.push({ id: event.id, action: event.action, at: event.occurredAt });
+    bySession.set(event.sessionId, list);
   }
-
-  const incompleteDaysSet = new Set(userSessions.filter((session) => !session.checkOutAt).map((session) => session.shiftDate));
-
-  let workingSince: Date | null = null;
-  let activeDay = "";
-  let activeAssignment: ReportAssignment | undefined;
-  let legacyWorked = 0;
-  const legacyIncomplete = new Set<string>();
-
-  const closeInterval = (at: Date) => {
-    if (!workingSince || !activeDay) return;
-    const safeEnd = Math.min(at.getTime(), workingSince.getTime() + 24 * 60 * 60 * 1000, now.getTime());
-    legacyWorked += Math.round(Math.max(0, safeEnd - workingSince.getTime()) / 60000);
-    workingSince = null;
+  for (const session of sessions.filter(row => row.userId === userId && inRange(row.shiftDate))) {
+    groups.push({ day: session.shiftDate, session, events: bySession.get(session.id) ?? [] });
+  }
+  // Retain old records without inventing a checkout or splitting overnight work.
+  let legacy: SessionMovement[] = [];
+  let legacyExpected: number | undefined;
+  const finishLegacy = () => {
+    if (legacy.length) {
+      const day = attendanceDay(legacy[0].at);
+      if (inRange(day)) groups.push({ day, events: legacy, expected: legacyExpected });
+      legacy = [];
+      legacyExpected = undefined;
+    }
   };
-
-  for (const event of userEvents) {
+  for (const event of ownEvents.filter(row => row.sessionId == null)
+    .sort((a, b) => +a.occurredAt - +b.occurredAt || a.id - b.id)) {
     if (event.action === "check_in") {
-      if (activeDay && inMonth(activeDay)) legacyIncomplete.add(activeDay);
-      activeDay = riyadhDayKey(event.occurredAt);
-      activeAssignment = userAssignments.find((assignment) => assignment.id === event.assignmentId)
-        ?? userAssignments.find((assignment) => assignment.assignedAt <= event.occurredAt && (!assignment.unassignedAt || assignment.unassignedAt > event.occurredAt));
-      legacyWorked = 0;
-      if (inMonth(activeDay)) presentDays.add(activeDay);
-      workingSince = event.occurredAt;
-    } else if (event.action === "break_start" || event.action === "check_out") {
-      closeInterval(event.occurredAt);
-      if (event.action === "check_out" && activeDay) {
-        if (inMonth(activeDay) && legacyWorked > 0) {
-          const row = perDay.get(activeDay) ?? { worked: 0, expected: activeAssignment ? shiftMinutes(activeAssignment) : 0 };
-          row.worked += legacyWorked;
-          perDay.set(activeDay, row);
-          workedDays.add(activeDay);
-        }
-        activeDay = "";
-        legacyWorked = 0;
+      finishLegacy();
+      const day = attendanceDay(event.occurredAt);
+      if (context.effectiveDate && day < context.effectiveDate) {
+        const assignment = ownAssignments.find(item => item.id === event.assignmentId) ??
+          ownAssignments.find(item => item.assignedAt <= event.occurredAt &&
+            (!item.unassignedAt || item.unassignedAt > event.occurredAt));
+        const shift = assignment && legacyShiftOccurrence(day, { ...assignment, grace: assignment.lateCheckoutMinutes ?? 0 });
+        legacyExpected = shift && assignment ? Math.max(0, shift.durationMinutes - assignment.breakMinutes) : 0;
       }
-    } else if (event.action === "break_end" && activeDay) {
-      workingSince = event.occurredAt;
     }
+    legacy.push({ id: event.id, action: event.action, at: event.occurredAt });
+    if (event.action === "check_out") finishLegacy();
   }
-  if (activeDay && inMonth(activeDay)) legacyIncomplete.add(activeDay);
-  const cutoff = now < range.end ? now : range.end;
-  let absentDays = 0;
-  for (const day of dateKeys(range.start, range.end, cutoff)) {
-    if (!workingDay(day) || presentDays.has(day)) continue;
-    const localMidnight = new Date(`${day}T00:00:00+03:00`).getTime();
-    if (userAssignments.some((assignment) => {
-      const [startHour, startMinute] = assignment.startTime.split(":").map(Number);
-      const [endHour, endMinute] = assignment.endTime.split(":").map(Number);
-      if (![startHour, startMinute, endHour, endMinute].every(Number.isFinite)) return false;
-      const startMinutes = startHour * 60 + startMinute;
-      const endMinutes = endHour * 60 + endMinute;
-      const shiftStart = localMidnight + startMinutes * 60_000;
-      const shiftEnd = localMidnight + (endMinutes + (endMinutes <= startMinutes ? 1440 : 0)) * 60_000;
-      return assignment.assignedAt.getTime() <= shiftStart
-        && (!assignment.unassignedAt || assignment.unassignedAt.getTime() > shiftStart)
-        && now.getTime() > shiftEnd + (assignment.lateCheckoutMinutes ?? 0) * 60_000;
-    })) absentDays += 1;
+  finishLegacy();
+  const present = new Set(groups.map(group => group.day));
+  const incomplete = new Set<string>(), worked = new Set<string>();
+  let workedMinutes = 0, overtimeMinutes = 0, absentDays = 0;
+  const spans: { day: string; start: number; end: number }[] = [];
+  const results = groups.map(group => {
+    const session = group.session;
+    const closed = session?.sessionStatus === "missing_checkout";
+    const expected = session && !session.policy ? session.expectedMinutes : group.expected;
+    const result = expected === undefined
+      ? calculateAttendanceSession(group.events, now, session?.policy ?? undefined, closed)
+      : calculateLegacyAttendanceSession(group.events, now, expected, closed);
+    return { group, result };
+  });
+  for (const { group, result } of results) {
+    if (result.state === "completed") spans.push({ day: group.day,
+      start: +new Date(group.events.find(event => event.action === "check_in")!.at),
+      end: +new Date(group.events.find(event => event.action === "check_out")!.at) });
   }
-
-  let workedMinutes = 0;
-  let overtimeMinutes = 0;
-  for (const row of perDay.values()) {
-    workedMinutes += row.worked;
-    if (row.expected > 0) overtimeMinutes += Math.max(0, row.worked - row.expected);
+  const conflicting = overlappingAttendanceDays(spans);
+  const counts = new Map<string, number>();
+  for (const group of groups) counts.set(group.day, (counts.get(group.day) ?? 0) + 1);
+  for (const { group, result } of results) {
+    const session = group.session;
+    const stampsMatch = !session || (
+      result.accountingDay === session.shiftDate &&
+      +new Date(group.events.find(event => event.action === "check_in")?.at ?? NaN) === +session.checkInAt &&
+      session.checkOutAt && +new Date(group.events.find(event => event.action === "check_out")?.at ?? NaN) === +session.checkOutAt
+    );
+    if (result.state !== "completed" || !stampsMatch || counts.get(group.day)! > 1 || conflicting.has(group.day)) {
+      incomplete.add(group.day); continue;
+    }
+    worked.add(group.day);
+    workedMinutes += result.payableMinutes!;
+    overtimeMinutes += result.overtimeMinutes!;
   }
-  return { workedMinutes, daysWorked: workedDays.size, absentDays, overtimeMinutes, incompleteDays: new Set([...incompleteDaysSet, ...legacyIncomplete]).size };
+  const leaves = context.approvedLeaves ?? [];
+  const undatedLeave = leaves.some(leave => !leave.start || !leave.end || leave.start > leave.end);
+  const today = attendanceDay(now);
+  for (let cursor = range.start; cursor < range.end; cursor = new Date(+cursor + 86_400_000)) {
+    const day = attendanceDay(cursor);
+    if (present.has(day) ||
+      (context.serviceStart && day < context.serviceStart) || context.exceptions?.includes(day) ||
+      undatedLeave || leaves.some(leave => leave.start && leave.end && leave.start <= day && leave.end >= day)) continue;
+    if (context.effectiveDate && day < context.effectiveDate) {
+      const weekday = new Date(day + "T12:00:00+03:00").getUTCDay();
+      if (weekday === 5 || weekday === 6 || !ownAssignments.some(assignment => {
+        const shift = legacyShiftOccurrence(day, { ...assignment, grace: assignment.lateCheckoutMinutes ?? 0 });
+        return shift && shift.endWithGrace < +now;
+      })) continue;
+    } else if (day >= today || isAttendanceRestDay(day, context.weeklyRestDay)) continue;
+    absentDays++;
+  }
+  return { workedMinutes: Math.round(workedMinutes), overtimeMinutes: Math.round(overtimeMinutes),
+    daysWorked: worked.size, absentDays, incompleteDays: incomplete.size };
 }

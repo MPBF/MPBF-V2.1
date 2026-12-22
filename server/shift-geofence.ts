@@ -1,3 +1,5 @@
+import type { AttendanceBreakMode } from "../shared/attendance-calculation";
+
 export type ShiftDefinition = {
   id: string;
   nameAr?: string;
@@ -6,8 +8,18 @@ export type ShiftDefinition = {
   endTime: string;
   nextDayCheckinTime?: string;
   earlyCheckinMinutes: number;
+  lateCheckinMinutes?: number;
   lateCheckoutMinutes: number;
   breakMinutes?: number;
+  breakWindowStart?: string | null;
+  breakWindowEnd?: string | null;
+  cutoffTime?: string | null;
+  expectedCheckoutTime?: string | null;
+  breakMode?: AttendanceBreakMode;
+  overtimeEnabled?: boolean;
+  overtimeMaxMinutes?: number | null;
+  overtimeMultiplier?: number | null;
+  allowedSiteIds?: string[] | null;
   geofenceEnabled: boolean;
   geofenceCenterLat?: number;
   geofenceCenterLng?: number;
@@ -120,6 +132,7 @@ export function parseWorkShifts(raw: unknown): ShiftDefinition[] {
       startTime: String(item?.start_time ?? "").trim(),
       endTime: String(item?.end_time ?? "").trim(),
       earlyCheckinMinutes: nonNegativeMinutes(item?.early_checkin_minutes),
+      lateCheckinMinutes: item?.late_checkin_minutes === undefined ? 120 : nonNegativeMinutes(item?.late_checkin_minutes),
       lateCheckoutMinutes: nonNegativeMinutes(item?.late_checkout_minutes),
       geofenceEnabled: toBoolean(item?.geofence_enabled),
       geofenceCenterLat: optionalNumber(item?.geofence_center_lat),

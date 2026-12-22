@@ -179,7 +179,7 @@ function VoucherDialog({
     <section ref={dialogRef} className="finished-delivery-dialog" role="dialog" aria-modal="true"
       aria-labelledby="finished-delivery-title" dir={language === "ar" ? "rtl" : "ltr"} tabIndex={-1}>
       <header className="finished-delivery-header">
-        <div><span className="warehouse-section-kicker">WAREHOUSE / DELIVERY</span><h2 id="finished-delivery-title">{saved ? t.saved : t.newTitle}</h2>
+        <div><span className="warehouse-section-kicker" lang="en">WAREHOUSE / DELIVERY</span><h2 id="finished-delivery-title">{saved ? t.saved : t.newTitle}</h2>
           <p>{saved ? `${t.voucher} ${saved.voucher_number} · ${localized(saved.customer_name_ar, saved.customer_name, language)}` : t.subtitle}</p></div>
         <div className="finished-delivery-header-actions">
           {saved && <button className="prod-btn secondary" type="button" onClick={printable}><Printer />{t.print}</button>}
@@ -436,7 +436,7 @@ export default function FinishedInventory({ user, language, refresh, reload }: P
   return <div className="finished-inventory-page">
     <section className="warehouse-finished-view">
       <div className="warehouse-section-heading">
-        <div><span className="warehouse-section-kicker">FINISHED STOCK / CUSTOMER DELIVERY</span><h3>{t.balances}</h3></div>
+        <div><span className="warehouse-section-kicker" lang="en">FINISHED STOCK / CUSTOMER DELIVERY</span><h3>{t.balances}</h3></div>
         <div className="finished-inventory-actions">
           <span>{asKg(visibleStock.length, language)} {t.stockCount}</span>
           <button className="prod-btn quiet" type="button" disabled={stockLoading} onClick={() => { void loadStock(stockQuery); void loadHistory(historyQuery); }}><RefreshCw />{t.refresh}</button>
@@ -479,7 +479,7 @@ export default function FinishedInventory({ user, language, refresh, reload }: P
 
     <details className="warehouse-receipt-history finished-delivery-history">
       <summary className="warehouse-section-heading finished-delivery-history-toggle">
-        <span><span className="warehouse-section-kicker">DELIVERY / AUDIT TRAIL</span><strong>{t.history}</strong></span>
+        <span><span className="warehouse-section-kicker" lang="en">DELIVERY / AUDIT TRAIL</span><strong>{t.history}</strong></span>
         <ChevronDown aria-hidden="true" />
       </summary>
       <form className="finished-inventory-search" onSubmit={event => { event.preventDefault(); setHistoryQuery(historySearch.trim()); }}>

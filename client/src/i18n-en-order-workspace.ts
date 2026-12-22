@@ -53,6 +53,11 @@ const orderWorkspaceEnglish: Record<string, string> = {
   "حذف الطلبات المحددة": "Delete selected orders",
   "عدد الطلبات المحددة": "Number of selected orders",
   "تأكيد حذف الطلبات المحددة نهائيًا؟ سيتم حذف أوامر الإنتاج والرولات وسجلات الإنتاج وبنود الاستلام والتسليم وحركات وأرصدة المخزون وروابط استهلاك الخلطات التابعة لها. ستبقى الخلطات وصرف خاماتها وبنود الطلبات الأخرى في السندات المشتركة. لا يمكن التراجع عن هذا الحذف. إذا تعذر حذف أي طلب فلن يُحذف أي منها.": "Permanently delete the selected orders? Their production orders, rolls, production records, receipt and delivery items, stock movements, inventory balances and mix consumption links will be deleted. Mixes, their raw-material issues and other orders' items in shared vouchers will remain. This deletion cannot be undone. If any order cannot be deleted, none will be deleted.",
+  "إقفال قسري": "Force close",
+  "إقفال قسري (مكتمل)": "Force close (complete)",
+  "تعذر إقفال الطلب قسرياً.": "Could not force-complete the order.",
+  "تعذر إقفال أمر الإنتاج قسرياً.": "Could not force-complete the production order.",
+  "تأكيد الإقفال القسري للطلب وجعله مكتملاً؟ سيتم إكمال جميع أوامر الإنتاج والرولات المفتوحة التابعة له دون تلفيق أي أوزان غير مسجلة.": "Force-complete this order? All open production orders and rolls under it will be marked completed without fabricating missing weights.",
 };
 
 export default orderWorkspaceEnglish;

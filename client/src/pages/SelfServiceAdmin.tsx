@@ -1,15 +1,24 @@
-import { intlLocale, translate, translateError } from "../i18n";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { AlertCircle, Check, ClipboardList, RefreshCw, ShieldAlert, UserRound } from "lucide-react";
+import i18n, { intlLocale, translate, translateError } from "../i18n";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { AlertCircle, Check, ClipboardList, Clock3, Edit3, MapPin, RefreshCw, Search, ShieldAlert, UserRound } from "lucide-react";
+import {
+  classifyAttendanceCorrectionRequest,
+  countAdminRequestsByFilter,
+  filterAdminRequests,
+  type AdminRequestFilterType,
+  type AdminRequestStatusFilter,
+} from "../../../shared/attendance-request-classification";
 import "./user-dashboard.css";
 
+type CorrectionAction = "check_in" | "break_start" | "break_end" | "check_out";
 type RequestRecord = {
-  id: number; user_id: number; user_name: string; type: "leave" | "permission" | "other"; title: string;
+  id: number; user_id: number; user_name: string; type: "leave" | "permission" | "correction" | "other"; title: string;
   details: string; status: "pending" | "approved" | "rejected"; response: string | null; created_at: string;
   leave_start_date?: string | null; leave_end_date?: string | null;
+  correction_date?: string | null; correction_action?: CorrectionAction | null; correction_time?: string | null;
 };
 type Violation = { id: number; user_id: number; user_name: string; title: string; details: string; created_at: string; acknowledged_at: string | null };
-type UserOption = { id: number; username: string; display_name: string | null; display_name_ar: string | null; status: string };
+type UserOption = { id: number; username: string; display_name: string | null; display_name_ar: string | null; status: string; include_in_attendance?: boolean };
 
 const api = async <T,>(path: string, options: RequestInit = {}): Promise<T> => {
   const response = await fetch(`/api${path}`, {
@@ -40,19 +49,40 @@ const isCalendarDate = (value: string) => {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 };
 const validLeaveRange = (start: string, end: string) => isCalendarDate(start) && isCalendarDate(end) && start <= end;
-const requestTypeNames: Record<RequestRecord["type"], string> = { leave: "إجازة", permission: "استئذان", other: "أخرى" };
+const requestTypeNames: Record<RequestRecord["type"], string> = { leave: "إجازة", permission: "استئذان", correction: "تصحيح حضور", other: "أخرى" };
+const correctionActionLabel = (action: CorrectionAction) => i18n.language === "en"
+  ? (action === "check_in" ? "Check-in" : action === "break_start" ? "Break start" : action === "break_end" ? "Break end" : "Check-out")
+  : (action === "check_in" ? "حضور" : action === "break_start" ? "بداية استراحة" : action === "break_end" ? "نهاية استراحة" : "انصراف");
 
-export default function SelfServiceAdmin({ mode, refreshToken = 0 }: { mode: "requests" | "violations"; refreshToken?: number }) {
+export default function SelfServiceAdmin({
+  mode,
+  refreshToken = 0,
+  onOpenAttendanceDay,
+}: {
+  mode: "requests" | "violations";
+  refreshToken?: number;
+  onOpenAttendanceDay?: (date: string, userId: number, requestId?: number) => void;
+}) {
   const [requests, setRequests] = useState<RequestRecord[]>([]);
   const [violations, setViolations] = useState<Violation[]>([]);
   const [users, setUsers] = useState<UserOption[]>([]);
   const [drafts, setDrafts] = useState<Record<number, RequestDraft>>({});
   const [missingLeaveDates, setMissingLeaveDates] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<AdminRequestFilterType>("all");
+  const [statusFilter, setStatusFilter] = useState<AdminRequestStatusFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [form, setForm] = useState({ user_id: "", title: "", details: "" });
   const [busy, setBusy] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  const requestCounts = useMemo(() => countAdminRequestsByFilter(requests), [requests]);
+  const filteredRequests = useMemo(
+    () => filterAdminRequests(requests, { type: typeFilter, status: statusFilter, search: searchQuery }),
+    [requests, typeFilter, statusFilter, searchQuery],
+  );
+  const hasActiveFilters = typeFilter !== "all" || statusFilter !== "all" || searchQuery.trim().length > 0;
 
   const load = useCallback(async () => {
     setLoading(true); setError("");
@@ -67,7 +97,7 @@ export default function SelfServiceAdmin({ mode, refreshToken = 0 }: { mode: "re
           api<UserOption[]>("/users?limit=200"),
         ]);
         setViolations(records);
-        setUsers(directory.filter((user) => user.status === "active"));
+        setUsers(directory.filter((user) => user.status === "active" && user.include_in_attendance !== false));
       }
     } catch (cause) { setError((cause as Error).message); }
     finally { setLoading(false); }
@@ -114,7 +144,13 @@ export default function SelfServiceAdmin({ mode, refreshToken = 0 }: { mode: "re
       };
       await api(`/self/admin/requests/${request.id}`, { method: "PATCH", body: JSON.stringify(payload) });
       clearDraft(request.id);
-      setNotice(translate("تم تحديث حالة الطلب."));
+      if (request.type === "correction") {
+        window.dispatchEvent(new Event("attendance:updated"));
+        window.dispatchEvent(new Event("notifications-changed"));
+      }
+      setNotice(request.type === "correction" && draft.status === "approved"
+        ? (i18n.language === "en" ? "Correction request approved and applied to attendance." : "تمت الموافقة على طلب التصحيح وتطبيقه على سجل الحضور.")
+        : translate("تم تحديث حالة الطلب."));
       await load();
     } catch (cause) { setError((cause as Error).message); }
     finally { setBusy(""); }
@@ -168,15 +204,143 @@ export default function SelfServiceAdmin({ mode, refreshToken = 0 }: { mode: "re
 
       {mode === "requests" ? (
         <section className="self-panel">
-          <div className="self-panel-heading"><div><span className="self-section-kicker"><ClipboardList size={15} />{" "}{translate("صندوق المتابعة")}</span><h3>{translate("طلبات الموظفين")}</h3></div><span className="self-count">{requests.length}</span></div>
-          <label className="self-admin-missing-leave-filter"><input type="checkbox" checked={missingLeaveDates} disabled={loading || !!busy} onChange={(event) => setMissingLeaveDates(event.target.checked)} /><span>{translate("إظهار الإجازات المعتمدة بلا تواريخ")}</span></label>
-          {loading ? <div className="self-empty">{translate("جارٍ تحميل الطلبات…")}</div> : !requests.length ? <div className="self-empty">{translate(missingLeaveDates ? "لا توجد إجازات معتمدة بلا تواريخ." : "لا توجد طلبات بانتظار العرض.")}</div> : <div className="self-admin-list">
-            {requests.map((request) => {
+          <div className="self-panel-heading">
+            <div><span className="self-section-kicker"><ClipboardList size={15} />{" "}{translate("صندوق المتابعة")}</span><h3>{translate("طلبات الموظفين")}</h3></div>
+            <span className="self-count">{hasActiveFilters ? `${filteredRequests.length} / ${requests.length}` : requests.length}</span>
+          </div>
+          <div className="self-admin-filters" role="region" aria-label={translate("تصفية حسب النوع")}>
+            <label className="self-admin-filter-search">
+              <Search size={14} aria-hidden="true" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder={translate("بحث بالموظف أو العنوان…")}
+                aria-label={translate("بحث بالموظف أو العنوان…")}
+                disabled={loading}
+              />
+            </label>
+            <select
+              className="self-admin-filter-select"
+              value={typeFilter}
+              onChange={(event) => setTypeFilter(event.target.value as AdminRequestFilterType)}
+              aria-label={translate("تصفية حسب النوع")}
+              disabled={loading || missingLeaveDates}
+              data-testid="hr-requests-type-filter"
+            >
+              <option value="all">{translate("جميع الأنواع")} ({requestCounts.all})</option>
+              <option value="attendance_correction">{translate("تصحيح حضور")} ({requestCounts.attendance_correction})</option>
+              <option value="leave">{translate("إجازة")} ({requestCounts.leave})</option>
+              <option value="permission">{translate("استئذان")} ({requestCounts.permission})</option>
+              <option value="other">{translate("أخرى")} ({requestCounts.other})</option>
+            </select>
+            <select
+              className="self-admin-filter-select"
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value as AdminRequestStatusFilter)}
+              aria-label={translate("تصفية حسب الحالة")}
+              disabled={loading || missingLeaveDates}
+              data-testid="hr-requests-status-filter"
+            >
+              <option value="all">{translate("جميع الحالات")}</option>
+              <option value="pending">{translate("قيد المراجعة")}</option>
+              <option value="approved">{translate("مقبول")}</option>
+              <option value="rejected">{translate("مرفوض")}</option>
+            </select>
+            <button
+              type="button"
+              className={`self-admin-correction-chip${typeFilter === "attendance_correction" ? " is-active" : ""}`}
+              aria-pressed={typeFilter === "attendance_correction"}
+              disabled={loading || missingLeaveDates}
+              data-testid="hr-requests-correction-quick-filter"
+              onClick={() => setTypeFilter((current) => (current === "attendance_correction" ? "all" : "attendance_correction"))}
+            >
+              <Clock3 size={14} aria-hidden="true" />
+              <span>{translate("تصحيح حضور")} ({requestCounts.attendance_correction})</span>
+            </button>
+          </div>
+          <label className="self-admin-missing-leave-filter">
+            <input
+              type="checkbox"
+              checked={missingLeaveDates}
+              disabled={loading || !!busy}
+              onChange={(event) => {
+                const checked = event.target.checked;
+                setMissingLeaveDates(checked);
+                if (checked) {
+                  setTypeFilter("all");
+                  setStatusFilter("all");
+                }
+              }}
+            />
+            <span>{translate("إظهار الإجازات المعتمدة بلا تواريخ")}</span>
+          </label>
+          {loading ? <div className="self-empty">{translate("جارٍ تحميل الطلبات…")}</div> : !filteredRequests.length ? (
+            <div className="self-empty">
+              <div>{translate(missingLeaveDates ? "لا توجد إجازات معتمدة بلا تواريخ." : hasActiveFilters && requests.length > 0 ? "لا توجد طلبات مطابقة للتصفية الحالية." : "لا توجد طلبات بانتظار العرض.")}</div>
+              {hasActiveFilters && requests.length > 0 && (
+                <button
+                  type="button"
+                  className="self-admin-filter-reset"
+                  onClick={() => {
+                    setTypeFilter("all");
+                    setStatusFilter("all");
+                    setSearchQuery("");
+                  }}
+                >
+                  {translate("إعادة تعيين التصفية")}
+                </button>
+              )}
+            </div>
+          ) : <div className="self-admin-list">
+            {filteredRequests.map((request) => {
               const draft = getDraft(request);
-              return <article className="self-admin-record" key={request.id}>
-                <div className="self-admin-record-head"><div className="self-person"><span className="self-person-icon"><UserRound size={16} /></span><div><strong>{request.user_name || `${translate("موظف")} ${request.user_id}`}</strong><small>{translate(requestTypeNames[request.type])} · {dateTime(request.created_at)}</small></div></div><span className={`self-status status-${request.status}`}>{request.status === "pending" ? translate("قيد المراجعة") : request.status === "approved" ? translate("مقبول") : translate("مرفوض")}</span></div>
+              const classification = classifyAttendanceCorrectionRequest(request);
+              const displayTypeName = classification.isCorrection ? translate("تصحيح حضور") : translate(requestTypeNames[request.type]);
+              return <article className={`self-admin-record${classification.isCorrection ? " is-attendance-correction" : ""}`} key={request.id} data-attendance-correction={classification.isCorrection ? "true" : "false"}>
+                <div className="self-admin-record-head">
+                  <div className="self-person"><span className="self-person-icon"><UserRound size={16} /></span><div><strong>{request.user_name || `${translate("موظف")} ${request.user_id}`}</strong><small>{displayTypeName} · {dateTime(request.created_at)}</small></div></div>
+                  <div className="self-admin-record-badges">
+                    {classification.isCorrection && (
+                      <span className="self-correction-tag" data-testid="hr-request-correction-badge">
+                        <Clock3 size={12} aria-hidden="true" />
+                        <span>{translate("تصحيح حضور")}</span>
+                      </span>
+                    )}
+                    {classification.isCorrection && classification.reason === "gps_accuracy" && (
+                      <span className="self-correction-reason is-gps" data-testid="hr-request-correction-reason">
+                        <MapPin size={12} aria-hidden="true" />
+                        <span>{translate("ضعف دقة GPS")}</span>
+                      </span>
+                    )}
+                    {classification.isCorrection && classification.reason === "missing_checkout" && (
+                      <span className="self-correction-reason is-missing-checkout" data-testid="hr-request-correction-reason">
+                        <AlertCircle size={12} aria-hidden="true" />
+                        <span>{translate("انصراف مفقود")}</span>
+                      </span>
+                    )}
+                    <span className={`self-status status-${request.status}`}>{request.status === "pending" ? translate("قيد المراجعة") : request.status === "approved" ? translate("مقبول") : translate("مرفوض")}</span>
+                  </div>
+                </div>
                 <h4>{request.title}</h4><p className="self-admin-details">{request.details}</p>
                 {request.type === "leave" && (request.leave_start_date || request.leave_end_date) && <small className="self-request-leave-range">{leaveRangeLabel(request.leave_start_date, request.leave_end_date)}</small>}
+                {request.type === "correction" && request.correction_date && request.correction_action && request.correction_time && (
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, marginTop: 6 }}>
+                    <small className="self-request-leave-range">
+                      {i18n.language === "en" ? "Record" : "السجل"}: {request.correction_date} · {correctionActionLabel(request.correction_action)} ← <bdi dir="ltr">{request.correction_time}</bdi>
+                    </small>
+                    {onOpenAttendanceDay && (
+                      <button
+                        type="button"
+                        className="self-correction-request"
+                        onClick={() => onOpenAttendanceDay(request.correction_date!, request.user_id, request.id)}
+                      >
+                        <Edit3 size={14} />{" "}
+                        {i18n.language === "en" ? "Open day's record to edit" : "فتح سجل اليوم للتعديل"}
+                      </button>
+                    )}
+                  </div>
+                )}
                 {request.type === "leave" && <div className="self-admin-leave-dates">
                   <label className="self-field" htmlFor={`admin-leave-start-${request.id}`}><span>{translate("بداية الإجازة")}</span><input id={`admin-leave-start-${request.id}`} type="date" value={draft.leave_start_date} max={draft.leave_end_date || undefined} onChange={(event) => updateDraft(request, { leave_start_date: event.target.value })} /></label>
                   <label className="self-field" htmlFor={`admin-leave-end-${request.id}`}><span>{translate("نهاية الإجازة")}</span><input id={`admin-leave-end-${request.id}`} type="date" value={draft.leave_end_date} min={draft.leave_start_date || undefined} onChange={(event) => updateDraft(request, { leave_end_date: event.target.value })} /></label>
@@ -185,7 +349,14 @@ export default function SelfServiceAdmin({ mode, refreshToken = 0 }: { mode: "re
                 <div className="self-admin-decision">
                   <label className="self-field"><span>{translate("القرار")}</span><select value={draft.status} onChange={(event) => updateDraft(request, { status: event.target.value as "approved" | "rejected" })}><option value="approved">{translate("مقبول")}</option><option value="rejected">{translate("مرفوض")}</option></select></label>
                   <label className="self-field"><span>{translate("رد الإدارة")}</span><textarea rows={2} maxLength={3000} value={draft.response} onChange={(event) => updateDraft(request, { response: event.target.value })} placeholder={translate("أضف توضيحًا للموظف…")} /></label>
-                  <button className="self-submit" type="button" disabled={busy === `request-${request.id}`} onClick={() => void decide(request, draft)}><Check size={16} />{busy === `request-${request.id}` ? translate("جارٍ الحفظ…") : translate("حفظ القرار")}</button>
+                  <button className="self-submit" type="button" disabled={busy === `request-${request.id}`} onClick={() => void decide(request, draft)}>
+                    <Check size={16} />
+                    {busy === `request-${request.id}`
+                      ? translate("جارٍ الحفظ…")
+                      : request.type === "correction" && draft.status === "approved" && request.status !== "approved"
+                        ? (i18n.language === "en" ? "Approve & apply correction" : "موافقة وتطبيق التصحيح")
+                        : translate("حفظ القرار")}
+                  </button>
                 </div>
               </article>;
             })}

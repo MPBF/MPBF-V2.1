@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { TransferRow, TransferSchema, TransferTable } from "../../shared/data-transfer";
 import { identifier, labels, policies, protectedColumn, eligibleTable, productDerived, privateSettingKey, MAX_BYTES, MAX_ROWS, MAX_EXPORT_ROWS, RETENTION_DAYS, fail } from "./policy";
+import { businessDependencies } from "./adapters";
 
 export interface Queryable { query(text: string, values?: any[]): Promise<{ rows: any[] }> }
 export interface TransferConnection extends Queryable { release(): void }
@@ -70,7 +71,7 @@ export async function discover(q: Queryable, namespace = "public"): Promise<Tran
   });
   const ready = ["data_transfer_previews", "data_transfer_operations", "data_transfer_backups", "data_transfer_templates"]
     .every(n => names.includes(n));
-  return { version: hash({ columns, constraints, indices, policies, transferPolicy: "business-users-v2" }), tables, ready,
+  return { version: hash({ columns, constraints, indices, policies, businessDependencies, transferPolicy: "business-users-v2" }), tables, ready,
     environment: process.env.NODE_ENV === "production" ? "production" : "development",
     limits: { bytes: MAX_BYTES, rows: MAX_ROWS, retentionDays: RETENTION_DAYS } };
 }
@@ -98,12 +99,29 @@ export async function readRows(q: Queryable, table: TransferTable, namespace: st
   return rows;
 }
 export type Snapshot = Record<string, TransferRow[]>;
-export async function snapshot(q: Queryable, schema: TransferSchema, namespace: string): Promise<Snapshot> {
+export function relatedTables(schema: TransferSchema, roots: string[]): string[] {
+  const edges = new Map(schema.tables.filter(t => t.exportable).map(t => [t.name, new Set<string>()]));
+  for (const table of schema.tables.filter(t => t.exportable)) {
+    for (const target of [...table.relations.map(r => r.table), ...(businessDependencies[table.name] ?? [])]) {
+      if (!edges.has(target)) continue;
+      edges.get(table.name)!.add(target);
+      edges.get(target)!.add(table.name);
+    }
+  }
+  const selected = new Set(roots.map(name => approved(schema, name, true).name));
+  // Set iteration visits newly added members too, so cycles and transitive
+  // incoming/outgoing (including logical) dependencies reach a fixed point.
+  for (const name of selected) for (const target of edges.get(name)!) selected.add(target);
+  return [...selected].sort();
+}
+export async function snapshot(q: Queryable, schema: TransferSchema, namespace: string,
+  names = schema.tables.filter(t => t.exportable).map(t => t.name)): Promise<Snapshot> {
   const out: Snapshot = {};
   let count = 0, bytes = 0;
-  // A conservative whole business graph guard detects both incoming and outgoing
-  // relationships, including logical links lacking database constraints.
-  for (const table of schema.tables.filter(t => t.exportable)) {
+  // Default full scope keeps historical preview/backup compatibility. New
+  // imports pass their complete connected business component explicitly.
+  for (const name of [...new Set(names)].sort()) {
+    const table = approved(schema, name);
     out[table.name] = await readRows(q, table, namespace);
     count += out[table.name].length; bytes += Buffer.byteLength(stable(out[table.name]));
     if (count > MAX_EXPORT_ROWS || bytes > 30 * 1024 * 1024) fail("Related snapshot exceeds safe transfer limits", 413);

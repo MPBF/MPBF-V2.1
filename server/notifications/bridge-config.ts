@@ -1,5 +1,11 @@
 import { httpError } from "../integrations/common";
 
+// A retained peer URL/key is also used for attendance deduplication. It is
+// never consent to copy messages or attachments between environments.
+export function archiveSyncEnabled() {
+  return process.env.WHATSAPP_ARCHIVE_SYNC_ENABLED === "true";
+}
+
 export function bridgeSecret() {
   const key = process.env.WHATSAPP_SYNC_SECRET;
   if (!key) return null;

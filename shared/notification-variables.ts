@@ -1,10 +1,9 @@
 export type VariableKind = "text" | "number" | "date" | "time" | "duration";
-export type VariableGroup = "recipient" | "calendar" | "attendance" | "customer" | "order" | "production" | "custom";
+export type VariableGroup = "recipient" | "calendar" | "customer" | "order" | "production" | "custom";
 export type VariableDefinition = {
   key: string; ar: string; en: string; group: VariableGroup; kind: VariableKind;
   record?: "customer" | "order" | "production"; permissions?: readonly string[];
 };
-const hr = ["manage_hr", "manage_attendance", "admin"];
 const customers = ["manage_customers", "manage_orders", "view_orders", "admin"];
 const orders = ["view_orders", "manage_orders", "manage_production", "admin"];
 const production = ["view_production", "manage_production", "admin"];
@@ -18,12 +17,6 @@ export const NOTIFICATION_VARIABLES: readonly VariableDefinition[] = [
     ["date", "التاريخ", "Date", "date"], ["time", "الوقت", "Time", "time"],
     ["day", "اليوم", "Day", "date"], ["month", "الشهر", "Month", "date"], ["year", "السنة", "Year", "date"],
   ] as const).map(([key, ar, en, kind]) => ({ key, ar, en, kind, group: "calendar" as const })),
-  ...([
-    ["shift_name", "اسم الوردية", "Shift name", "text"],
-    ["shift_start", "بداية الوردية", "Shift start", "time"], ["shift_end", "نهاية الوردية", "Shift end", "time"],
-    ["check_in", "وقت الحضور", "Check-in time", "time"], ["check_out", "وقت الانصراف", "Check-out time", "time"],
-    ["work_hours", "ساعات العمل", "Work hours", "duration"], ["overtime_hours", "ساعات الإضافي", "Overtime hours", "duration"],
-  ] as const).map(([key, ar, en, kind]) => ({ key, ar, en, kind, group: "attendance" as const, permissions: hr })),
   ...([
     ["customer_name", "اسم العميل", "Customer name"], ["customer_code", "رمز العميل", "Customer code"],
     ["customer_phone", "هاتف العميل", "Customer phone"],

@@ -8,6 +8,17 @@ Run focus-dependent interaction checks sequentially across responsive iframe vie
 Bring the application target to the foreground before testing browser PDF
 exports after opening a separate print target.
 
+For raw CDP keyboard checks, foreground the target and send Enter with carriage
+return text as well as its key/code. A focused button alone is not evidence
+that native keyboard activation occurred.
+
+**Why:** the synthetic administration test reached a tab with Tab but did not
+activate it until the keyboard fixture used a foreground target and complete
+Enter input.
+
+**How to apply:** assert the associated panel actually changes after Enter,
+not just `document.activeElement` or the button's presence.
+
 **Why:** Chromium can delay image decoding and canvas-clone work in background
 targets, making a working foreground export appear permanently busy. A loaded
 off-screen iframe image can also have a pending `decode()` despite valid
@@ -168,3 +179,12 @@ Escape key works in the operating system's browser prompt.
 **How to apply:** trigger the real prompt with pointer events, verify its type
 and message, dismiss/accept through the browser protocol, and test application
 Escape separately with keyboard input. State this boundary in test reports.
+
+Wait for language persistence to finish before reopening the language selector.
+
+**Why:** The document language changes optimistically while the selector remains
+disabled during the preference save. Clicking as soon as the language changes
+can produce a false dropdown failure even though the save succeeds.
+
+**How to apply:** synchronize on both the intended language and an enabled,
+closed selector before the next language interaction.

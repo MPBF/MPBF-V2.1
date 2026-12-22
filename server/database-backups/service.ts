@@ -13,10 +13,9 @@ export class DatabaseBackupService {
   constructor(private pool: TransferPool, private namespace = "public") {}
   private table(name: string) { return tableRef(this.namespace, name); }
   private async setup(q: Queryable) {
-    await q.query("SET LOCAL TIME ZONE 'UTC'");
-    await q.query("SET LOCAL DateStyle='ISO,YMD'");
-    await q.query("SET LOCAL statement_timeout='120s'");
-    await q.query("SET LOCAL lock_timeout='8s'");
+    await q.query(
+      "SELECT set_config('TimeZone', 'UTC', true), set_config('DateStyle', 'ISO,YMD', true), set_config('statement_timeout', '120s', true), set_config('lock_timeout', '8s', true)",
+    );
   }
   private cleanup() {
     for (const [id, ctx] of this.contexts) if (ctx.expires <= Date.now() && !ctx.working) {

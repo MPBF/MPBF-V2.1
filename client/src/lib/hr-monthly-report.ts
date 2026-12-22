@@ -3,10 +3,12 @@ import { monthlyReportCss } from "./hr-monthly-report.css";
 export type MonthlyReportRow = {
   nameAr: string; nameEn: string; section: string; worked: string;
   days: number; absent: number; incomplete: number; overtime: string;
+  cells?: string[];
 };
 export type MonthlyReport = {
   language: "ar" | "en"; title: string; month: string;
   filters: string[]; headers: string[]; rows: MonthlyReportRow[];
+  columnWidths?: number[];
 };
 export type ReportBranding = { companyNameAr: string; companyNameEn: string; logoSrc: string };
 const escape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g,
@@ -55,15 +57,18 @@ export function monthlyReportHtml(report: MonthlyReport, branding: ReportBrandin
   <style>${monthlyReportCss}</style></head><body><main class="report-document">
   <section class="report-page"><header class="report-header"><img class="report-logo" alt="${label(report, "شعار المصنع", "Factory logo")}" src="${escape(branding.logoSrc)}">
   <div class="report-factory"><strong lang="ar" dir="rtl">${escape(branding.companyNameAr)}</strong><span lang="en" dir="ltr">${escape(branding.companyNameEn)}</span></div></header>
-  <div class="report-heading"><h1>${escape(report.title)}</h1><span class="report-month">${label(report, "الشهر", "Month")} <bdi>${escape(report.month)}</bdi></span></div>
+  <div class="report-heading"><h1>${escape(report.title)}</h1><span class="report-month">${label(report, "التاريخ / الفترة", "Date / period")} <bdi>${escape(report.month)}</bdi></span></div>
   <div class="report-meta">${report.filters.map(filter => `<span>${escape(filter)}</span>`).join("")}</div>
-  <table class="report-table"><colgroup><col style="width:26%"><col style="width:19%">${Array.from({ length: 5 }, () => '<col style="width:11%">').join("")}</colgroup>
+  <table class="report-table"><colgroup>${(report.columnWidths || report.headers.map(() => 100 / report.headers.length)).map(width => `<col style="width:${width}%">`).join("")}</colgroup>
   <thead><tr>${report.headers.map(header => `<th>${escape(header)}</th>`).join("")}</tr></thead><tbody></tbody></table>
   <footer class="report-footer"><span>${label(report, "تاريخ الإصدار (الرياض)", "Generated (Riyadh)")}: <bdi>${escape(generated)}</bdi></span><span class="report-page-number"></span></footer>
   </section></main></body></html>`;
 }
 
 function rowHtml(row: MonthlyReportRow) {
+  if (row.cells) return row.cells.map((cell, index) =>
+    `<td>${index === 0 ? `<strong lang="ar" dir="rtl">${escape(row.nameAr)}</strong><small lang="en" dir="ltr">${escape(row.nameEn)}</small><small>${escape(cell).replace(/\n/g, "<br>")}</small>` : escape(cell).replace(/\n/g, "<br>")}</td>`
+  ).join("");
   return `<td><strong lang="ar" dir="rtl">${escape(row.nameAr)}</strong><small lang="en" dir="ltr">${escape(row.nameEn)}</small></td>
     <td>${escape(row.section)}</td><td><bdi>${escape(row.worked)}</bdi></td><td>${escape(row.days)}</td>
     <td>${escape(row.absent)}</td><td>${escape(row.incomplete)}</td><td><bdi>${escape(row.overtime)}</bdi></td>`;
@@ -75,7 +80,7 @@ export async function prepareMonthlyReport(report: MonthlyReport, branding: Repo
   frame.title = report.title;
   frame.dataset.hrMonthlyReport = "";
   frame.setAttribute("aria-hidden", "true");
-  frame.style.cssText = "position:fixed;left:-10000px;top:0;width:1123px;height:794px;border:0";
+  frame.style.cssText = "position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0";
   const loaded = new Promise<void>((resolve) => { frame.onload = () => resolve(); });
   frame.srcdoc = monthlyReportHtml(report, branding);
   document.body.appendChild(frame);
@@ -112,7 +117,7 @@ export async function prepareMonthlyReport(report: MonthlyReport, branding: Repo
     }
     if (!report.rows.length) {
       const tr = doc.createElement("tr");
-      const td = doc.createElement("td"); td.colSpan = 7;
+      const td = doc.createElement("td"); td.colSpan = report.headers.length;
       td.textContent = label(report, "لا توجد بيانات مطابقة للفلاتر.", "No records match the filters.");
       tr.appendChild(td); page.querySelector("tbody")!.appendChild(tr);
     }
@@ -124,27 +129,44 @@ export async function prepareMonthlyReport(report: MonthlyReport, branding: Repo
   } catch (error) { frame.remove(); throw error; }
 }
 
-export async function printMonthlyReport(report: MonthlyReport) {
+export async function printMonthlyReport(report: MonthlyReport, previewWindow?: Window, directPrint = false) {
   const branding = await loadReportBranding(report.language);
   const prepared = await prepareMonthlyReport(report, branding);
-  const target = prepared.frame.contentWindow!;
-  target.addEventListener("afterprint", prepared.dispose, { once: true });
+  const sourceDoc = prepared.frame.contentDocument!;
+  if (directPrint) {
+    const target = prepared.frame.contentWindow!;
+    target.addEventListener("afterprint", prepared.dispose, { once: true });
+    window.setTimeout(prepared.dispose, 300000);
+    target.focus(); target.print(); return;
+  }
+  const target = previewWindow || window.open("about:blank", "_blank");
+  if (!target) { prepared.dispose(); throw new Error(report.language === "ar" ? "اسمح بالنوافذ المنبثقة للمعاينة." : "Allow pop-ups to open the preview."); }
+  target.opener = null;
+  target.document.open(); target.document.write(`<!doctype html>${sourceDoc.documentElement.outerHTML}`); target.document.close();
+  const toolbar = target.document.createElement("nav");
+  toolbar.className = "report-preview-tools";
+  toolbar.innerHTML = `<span>${label(report, "معاينة التقرير", "Report preview")}</span><button type="button">${label(report, "طباعة", "Print")}</button>`;
+  toolbar.querySelector("button")!.addEventListener("click", () => { target.focus(); target.print(); });
+  target.document.body.prepend(toolbar);
+  const style = target.document.createElement("style");
+  style.textContent = `.report-preview-tools{position:sticky;top:0;z-index:5;display:flex;justify-content:center;align-items:center;gap:18px;padding:10px;background:#234c43;color:white;font:14px Payroll,sans-serif}.report-preview-tools button{border:0;padding:8px 24px;background:#f4f1e8;color:#234c43;font-weight:700;cursor:pointer}@media print{.report-preview-tools{display:none!important}}`;
+  target.document.head.append(style);
   window.setTimeout(prepared.dispose, 300000);
-  target.focus();
-  target.print();
 }
 
 export async function downloadMonthlyPdf(report: MonthlyReport) {
   const branding = await loadReportBranding(report.language);
   const prepared = await prepareMonthlyReport(report, branding);
   try {
-    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
-    const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
+    const { jsPDF } = await import("jspdf");
+    const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4", compress: true });
+    const { loadPayrollPdfFonts, paintPayrollPdfPage } = await import("./payroll-pdf");
+    const fonts = await loadPayrollPdfFonts();
+    fonts.forEach(({ name, data }, index) => { pdf.addFileToVFS(name, data); pdf.addFont(name, "Payroll", index ? "bold" : "normal"); });
     pdf.setProperties({ title: `${report.title} — ${report.month}`, author: branding.companyNameAr || branding.companyNameEn });
     for (const [index, page] of prepared.pages.entries()) {
-      const canvas = await html2canvas(page, { scale: 2, backgroundColor: "#ffffff", windowWidth: 1123, windowHeight: 794 });
       if (index) pdf.addPage();
-      pdf.addImage(canvas.toDataURL("image/png"), "PNG", 10, 10, 277, 177, undefined, "FAST");
+      paintPayrollPdfPage(pdf, page);
     }
     pdf.save(`${report.language === "en" ? "attendance" : "كشف-الحضور"}-${report.month}.pdf`);
   } finally { prepared.dispose(); }

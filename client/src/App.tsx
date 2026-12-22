@@ -1,11 +1,13 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, Boxes, Copy, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound } from "lucide-react";
+import { Activity, ArrowRight, BellRing, Boxes, CheckCircle2, ClipboardList, Copy, Database, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound } from "lucide-react";
 import { NOTIFICATION_PERMISSIONS } from "../../shared/notifications";
+import { PUNCHING_TYPE_OPTIONS } from "../../shared/customer-product-fields";
 import { NotificationUnread, useNotificationUnread } from "./components/NotificationUnread";
 import { Link, Redirect, Route, Switch, useLocation, useRoute, useSearchParams } from "wouter";
 import { availableOrderTabs, selectedOrderTab, type OrderPageTab } from "./lib/order-tabs";
-import { productionPermissions } from "../../shared/production";
+import { hasProductionPermission, productionPermissions } from "../../shared/production";
+import { productionApi } from "./lib/production-api";
 import { initialProductionPath } from "./lib/production-navigation";
 import { useDialogReturnFocus } from "./lib/use-dialog-return-focus";
 import { initialPlanningPath } from "./lib/planning-navigation";
@@ -17,8 +19,10 @@ import DeferredContent from "./components/DeferredContent";
 import FlagLanguageSelector from "./components/FlagLanguageSelector";
 import type { WorkspaceOrder } from "./components/OrderWorkspaceControls";
 import MasterBatchSwatch from "./components/MasterBatchSwatch";
+import { PunchingIcon } from "./components/PunchingIcon";
 import { createLatestRequestGate, LIST_PAGE_SIZE, runLatestRequest } from "./lib/listing";
 import { api, can, latinDigits, list, listPage, type Row } from "./lib/app-api";
+import { formatWholeNumber } from "./lib/format-number";
 import { sortCustomerProductsByCategory } from "./lib/customer-product-sort";
 import type { OrderWorkspaceAction, OrderStatusFilter } from "../../shared/order-workspace";
 import type { OrderDisplayFolder } from "./lib/order-workspace";
@@ -35,11 +39,14 @@ const HumanResources = lazy(() => import("./pages/HumanResources"));
 const ProductionPage = lazy(() => import("./pages/production/ProductionPage"));
 const RawMixingPage = lazy(() => import("./pages/production/RawMixingPage"));
 const ProductionMonitoringPage = lazy(() => import("./pages/production/ProductionMonitoringPage"));
+const AdminEventLogPanel = lazy(() => import("./components/AdminEventLogPanel"));
+const MyOrdersPage = lazy(() => import("./pages/MyOrdersPage"));
 const RawInventoryPage = lazy(() => import("./pages/warehouse/RawInventoryPage"));
 const CustomerDeliveriesPage = lazy(() => import("./pages/warehouse/CustomerDeliveriesPage"));
 const WarehousePage = lazy(() => import("./pages/warehouse/WarehousePage"));
 const OrderCreateModal = lazy(() => import("./components/OrderCreateModal"));
 const CustomerProductModal = lazy(() => import("./components/CustomerProductModal"));
+const LegacyCustomerProductsTab = lazy(() => import("./components/LegacyCustomerProductsTab"));
 const CustomerModal = lazy(() => import("./components/CustomerModal"));
 const LazyCustomerOrderHistory = lazy(() => import("./components/CustomerOrderHistory"));
 function CustomerOrderHistory(props: ComponentProps<typeof LazyCustomerOrderHistory>) {
@@ -54,11 +61,15 @@ const OrderSelectionBox = lazy(() => import("./components/OrderWorkspaceControls
 const RoleSwitcher = lazy(() => import("./components/RoleSwitcher"));
 const MobileNavigation = lazy(() => import("./components/MobileNavigation"));
 const UsersAdmin = lazy(() => import("./pages/admin/UsersAdmin"));
+const UserSalaries = lazy(() => import("./pages/UserSalaries"));
 const RolesAdmin = lazy(() => import("./pages/admin/RolesAdmin"));
 const SettingsAdmin = lazy(() => import("./pages/admin/SettingsAdmin"));
 const DataTransferAdmin = lazy(() => import("./pages/admin/DataTransferAdmin"));
 const NotificationsPage = lazy(() => import("./pages/NotificationsPage"));
+const NotificationsAdmin = lazy(() => import("./pages/admin/NotificationsAdmin"));
 const ApiIntegrationsAdmin = lazy(() => import("./pages/admin/ApiIntegrationsAdmin"));
+const SystemMonitoringAdmin = lazy(() => import("./pages/admin/SystemMonitoringAdmin"));
+const ToolsPage = lazy(() => import("./pages/tools/ToolsPage"));
 const OrderWorkflowPage = lazy(() => import("./pages/OrderWorkflowPage"));
 
 type OrderProductionSummary = {
@@ -69,8 +80,8 @@ type OrderProductionSummary = {
   item_id: string | null;
   quantity_kg: string;
 };
-type Field = { key: string; label: string; type?: "integer" | "decimal" | "date" | "select" | "percentage" | "textarea" | "boolean"; options?: string[]; relation?: string; required?: boolean; wide?: boolean; onlyMachineType?: string };
-type Column = { key: string; label: string; kind?: "text" | "number" | "date" | "status" | "relation" | "color" | "boolean" | "bilingual"; priority?: boolean; unit?: string; tightUnit?: boolean; fallbackKey?: string; secondaryKey?: string; secondaryRelation?: string; joinKey?: string; joinUnit?: string; colorKey?: string; compact?: "customer"; width?: "category" | "size" | "numeric" | "combined" | "material" | "color" | "order-customer"; centered?: boolean; truncateNumbers?: boolean; customerLink?: boolean };
+type Field = { key: string; label: string; type?: "integer" | "decimal" | "date" | "select" | "multiselect" | "percentage" | "textarea" | "boolean"; options?: string[]; optionLabels?: Record<string, string>; hint?: string; relation?: string; required?: boolean; wide?: boolean; onlyMachineType?: string };
+type Column = { key: string; label: string; kind?: "text" | "number" | "date" | "status" | "relation" | "color" | "boolean" | "bilingual" | "punching"; priority?: boolean; unit?: string; tightUnit?: boolean; fallbackKey?: string; secondaryKey?: string; secondaryRelation?: string; joinKey?: string; joinUnit?: string; colorKey?: string; colorRelation?: string; compact?: "customer"; width?: "category" | "size" | "numeric" | "combined" | "material" | "color" | "order-customer"; centered?: boolean; truncateNumbers?: boolean; customerLink?: boolean };
 type Config = { path: string; title: string; singular: string; read: string[]; write: string[]; del?: string[]; fields: Field[]; columns?: Column[]; mobileColumnLimit?: number; lockedFields?: string[]; clone?: boolean };
 
 const orderStatuses = ["waiting", "on_hold", "in_production", "for_production", "paused", "cancelled", "completed", "delivered", "archived"];
@@ -116,11 +127,13 @@ const displayValue = (row: Row, col: Column) => {
     ? localizedName(row[col.key], row[col.key.replace(/_ar$/, "")], String(row[col.key.replace(/_name_ar$/, "_id")] || row.id || "—"))
     : row[col.key] ?? (col.fallbackKey ? row[col.fallbackKey] : undefined);
   const value = col.kind === "relation" ? relationLabel(row, col.key) : raw;
+  if (Array.isArray(value)) return value.length ? value.map((v) => String(v)).join(i18n.language === "en" ? ", " : "، ") : "—";
   if (col.joinKey) {
-    const first = value === null || value === undefined || value === "" ? "" : latinDigits(String(value));
+    const rawFirst = value === null || value === undefined || value === "" ? "" : latinDigits(String(value)).trim();
+    const first = col.key === "printing_cylinder" && (rawFirst === "بدون طباعة" || rawFirst.toLowerCase() === "no printing") ? "" : rawFirst;
     const joinedRaw = row[col.joinKey];
     const second = joinedRaw === null || joinedRaw === undefined || joinedRaw === "" ? "" : `${latinDigits(String(joinedRaw))}${col.joinUnit ? ` ${translate(col.joinUnit)}` : ""}`;
-    if (!first && !second) return "X";
+    if (!first && !second) return "—";
     if (!first) return second;
     if (!second) return first;
     return `${first} / ${second}`;
@@ -148,9 +161,9 @@ function OrderProductionCell({ entries }: { entries: OrderProductionSummary[] })
   })}</div>;
 }
 const configs: Record<string, Config> = {
-  customers: { path: "/customers", title: "العملاء", singular: "عميل", read: ["manage_customers", "manage_orders", "view_orders", "admin"], write: ["manage_customers", "manage_orders", "admin"], fields: [{ key: "name_ar", label: "الاسم بالعربية" }, { key: "name", label: "الاسم بالإنجليزية", required: true }, { key: "tax_number", label: "الرقم الضريبي" }, { key: "phone", label: "الهاتف" }, { key: "sales_rep_id", label: "المندوب", type: "integer", relation: "/customers/sales-representatives" }, { key: "city", label: "المدينة" }, { key: "is_active", label: "نشط", type: "boolean" }], columns: [{ key: "__sequence", label: "م", kind: "relation" }, { key: "name_ar", label: "الاسم العربي", priority: true, customerLink: true }, { key: "name", label: "الاسم الإنجليزي", priority: true }, { key: "plate_drawer_code", label: "رقم الدرج", priority: true }, { key: "sales_rep", label: "اسم المندوب", kind: "relation", priority: true }] },
-  products: { path: "/customer-products", title: "منتجات العملاء", singular: "منتج", read: ["manage_customers", "manage_orders", "view_orders", "admin"], write: ["manage_customers", "manage_orders", "admin"], clone: true, mobileColumnLimit: 8, fields: [{ key: "customer_id", label: "العميل", relation: "/customers", required: true }, { key: "category_id", label: "التصنيف", relation: "/categories" }, { key: "item_id", label: "الصنف", relation: "/items" }, { key: "size_caption", label: "وصف المقاس" }, { key: "width", label: "العرض بالسنتيمتر", type: "decimal" }, { key: "thickness", label: "السماكة", type: "decimal" }, { key: "bag_weight_grams", label: "وزن الكيس بالجرام", type: "decimal" }, { key: "raw_material", label: "المادة الخام" }, { key: "master_batch_id", label: "لون الماستر باتش", relation: "/master-batch-colors" }, { key: "status", label: "الحالة", type: "select", options: ["active", "inactive"] }, { key: "notes", label: "ملاحظات", type: "textarea", wide: true }], columns: [{ key: "__sequence", label: "م", centered: true }, { key: "customer_name_ar", label: "العميل", secondaryKey: "customer_name", priority: true, compact: "customer" }, { key: "category", label: "التصنيف / الصنف", kind: "relation", secondaryRelation: "item", priority: true, centered: true, width: "category" }, { key: "size_caption", label: "وصف المقاس", truncateNumbers: true, priority: true, centered: true, width: "size" }, { key: "width", label: "العرض", kind: "number", unit: "سم", priority: true, centered: true, width: "numeric" }, { key: "thickness", label: "السماكة", kind: "number", priority: true, centered: true, width: "numeric" }, { key: "printing_cylinder", label: "السلندر / الطول", joinKey: "cutting_length_cm", joinUnit: "سم", centered: true, width: "combined" }, { key: "raw_material", label: "المادة الخام", centered: true, width: "material" }, { key: "master_batch", label: "الماستر باتش", kind: "relation", colorKey: "master_batch_color_hex", centered: true, width: "color" }] },
-  categories: { path: "/categories", title: "التصنيفات", singular: "تصنيف", read: ["manage_categories", "manage_definitions", "manage_customers", "manage_orders", "view_orders", "admin"], write: ["manage_categories", "manage_definitions", "manage_customers", "manage_orders", "admin"], fields: [{ key: "name", label: "الاسم بالإنجليزية", required: true }, { key: "name_ar", label: "الاسم بالعربية" }, { key: "parent_id", label: "التصنيف الأب", relation: "/categories" }, { key: "overrun_percentage", label: "نسبة الزيادة في الإنتاج", type: "percentage", options: ["0", "5", "10", "20"], required: true }], columns: [{ key: "id", label: "الرمز", priority: true }, { key: "name_ar", label: "الاسم العربي", priority: true }, { key: "name", label: "الاسم الإنجليزي" }, { key: "parent", label: "التصنيف الأب", kind: "relation", priority: true }, { key: "overrun_percentage", label: "نسبة الزيادة في الإنتاج", kind: "number", unit: "%", tightUnit: true, priority: true }] },
+  customers: { path: "/customers", title: "العملاء", singular: "عميل", read: ["view_customers", "manage_customers", "manage_orders", "view_orders", "admin"], write: ["manage_customers", "manage_orders", "admin"], fields: [{ key: "name_ar", label: "الاسم بالعربية" }, { key: "name", label: "الاسم بالإنجليزية", required: true }, { key: "tax_number", label: "الرقم الضريبي" }, { key: "phone", label: "الهاتف" }, { key: "sales_rep_id", label: "المندوب", type: "integer", relation: "/customers/sales-representatives" }, { key: "city", label: "المدينة" }, { key: "is_active", label: "نشط", type: "boolean" }], columns: [{ key: "__sequence", label: "م", kind: "relation" }, { key: "id", label: "معرّف العميل", priority: true }, { key: "name_ar", label: "الاسم العربي", priority: true, customerLink: true }, { key: "name", label: "الاسم الإنجليزي", priority: true }, { key: "plate_drawer_code", label: "رقم الدرج", priority: true }, { key: "sales_rep", label: "اسم المندوب", kind: "relation", priority: true }] },
+  products: { path: "/customer-products", title: "منتجات العملاء", singular: "منتج", read: ["view_customers", "manage_customers", "manage_orders", "view_orders", "admin"], write: ["manage_customers", "manage_orders", "admin"], clone: true, mobileColumnLimit: 9, fields: [{ key: "customer_id", label: "العميل", relation: "/customers", required: true }, { key: "category_id", label: "التصنيف", relation: "/categories" }, { key: "item_id", label: "الصنف", relation: "/items" }, { key: "size_caption", label: "وصف المقاس" }, { key: "width", label: "العرض بالسنتيمتر", type: "decimal" }, { key: "thickness", label: "السماكة", type: "decimal" }, { key: "bag_weight_grams", label: "وزن الكيس بالجرام", type: "decimal" }, { key: "raw_material", label: "المادة الخام" }, { key: "master_batch_id", label: "لون الماستر باتش", relation: "/master-batch-colors" }, { key: "status", label: "الحالة", type: "select", options: ["active", "inactive"] }, { key: "notes", label: "ملاحظات", type: "textarea", wide: true }], columns: [{ key: "__sequence", label: "م", centered: true }, { key: "customer_id", label: "معرّف العميل", priority: true, centered: true }, { key: "customer_name_ar", label: "العميل", secondaryKey: "customer_name", priority: true, compact: "customer" }, { key: "category", label: "التصنيف / الصنف", kind: "relation", secondaryRelation: "item", priority: true, centered: true, width: "category" }, { key: "size_caption", label: "وصف المقاس", truncateNumbers: true, priority: true, centered: true, width: "size" }, { key: "width", label: "العرض", kind: "number", unit: "سم", priority: true, centered: true, width: "numeric" }, { key: "thickness", label: "السماكة", kind: "number", unit: "µm", priority: true, centered: true, width: "numeric" }, { key: "printing_cylinder", label: "السلندر / الطول", joinKey: "cutting_length_cm", joinUnit: "سم", centered: true, width: "combined" }, { key: "raw_material", label: "المادة / اللون", colorKey: "master_batch_color_hex", colorRelation: "master_batch", centered: true, width: "material" }, { key: "punching", label: "نوع التخريم", kind: "punching", centered: true, priority: true }] },
+  categories: { path: "/categories", title: "التصنيفات", singular: "تصنيف", read: ["manage_categories", "manage_definitions", "manage_customers", "manage_orders", "view_orders", "admin"], write: ["manage_categories", "manage_definitions", "manage_customers", "manage_orders", "admin"], fields: [{ key: "name", label: "الاسم بالإنجليزية", required: true }, { key: "name_ar", label: "الاسم بالعربية" }, { key: "parent_id", label: "التصنيف الأب", relation: "/categories" }, { key: "overrun_percentage", label: "نسبة الزيادة في الإنتاج", type: "percentage", options: ["0", "5", "10", "20"], required: true }, { key: "punching_types", label: "نوع التخريم", type: "multiselect", options: [...PUNCHING_TYPE_OPTIONS], wide: true }], columns: [{ key: "id", label: "الرمز", priority: true }, { key: "name_ar", label: "الاسم العربي", priority: true }, { key: "name", label: "الاسم الإنجليزي" }, { key: "parent", label: "التصنيف الأب", kind: "relation", priority: true }, { key: "overrun_percentage", label: "نسبة الزيادة في الإنتاج", kind: "number", unit: "%", tightUnit: true, priority: true }, { key: "punching_types", label: "نوع التخريم", priority: true }] },
   items: { path: "/items", title: "الأصناف", singular: "صنف", read: ["manage_items", "manage_definitions", "manage_customers", "manage_orders", "view_orders", "admin"], write: ["manage_items", "manage_definitions", "manage_customers", "manage_orders", "admin"], clone: true, fields: [{ key: "category_id", label: "التصنيف", relation: "/categories" }, { key: "name", label: "الاسم بالإنجليزية" }, { key: "name_ar", label: "الاسم بالعربية" }, { key: "status", label: "الحالة", type: "select", options: ["active", "inactive"] }], columns: [{ key: "__sequence", label: "م", priority: true }, { key: "id", label: "الرمز", priority: true }, { key: "category", label: "التصنيف", kind: "relation", priority: true }, { key: "name_ar", label: "الاسم العربي", secondaryKey: "name", priority: true }] },
   colors: { path: "/master-batch-colors", title: "ألوان الماستر باتش", singular: "لون", read: ["manage_master_batch", "manage_definitions", "manage_customers", "manage_orders", "view_orders", "admin"], write: ["manage_master_batch", "manage_definitions", "manage_customers", "manage_orders", "admin"], fields: [{ key: "id", label: "الرمز", required: true }, { key: "name", label: "الاسم بالإنجليزية", required: true }, { key: "name_ar", label: "الاسم بالعربية", required: true }, { key: "color_hex", label: "رمز لون الماستر باتش", required: true }, { key: "text_color", label: "رمز لون النص", required: true }, { key: "brand", label: "العلامة التجارية" }, { key: "aliases", label: "أسماء بديلة" }, { key: "is_active", label: "نشط", type: "boolean" }], columns: [{ key: "__sequence", label: "م", priority: true }, { key: "id", label: "الرمز", secondaryKey: "brand", priority: true }, { key: "name_ar", label: "الاسم العربي", priority: true }, { key: "color_hex", label: "عينة اللون", kind: "color", priority: true }] },
   orders: { path: "/orders", title: "الطلبات", singular: "طلب", read: ["view_orders", "manage_orders", "admin"], write: ["manage_orders", "admin"], fields: [{ key: "order_number", label: "رقم الطلب", required: true }, { key: "customer_id", label: "العميل", relation: "/customers", required: true }, { key: "status", label: "الحالة", type: "select", options: orderStatuses }, { key: "notes", label: "ملاحظات", type: "textarea", wide: true }], columns: [{ key: "order_number", label: "رقم الطلب", priority: true }, { key: "customer", label: "العميل", kind: "relation", priority: true, width: "order-customer" }, { key: "production_orders_summary", label: "أوامر الإنتاج", priority: true }, { key: "status", label: "الحالة", kind: "status", priority: true }] },
@@ -158,7 +171,7 @@ const configs: Record<string, Config> = {
   machines: { path: "/machines", title: "الماكينات", singular: "ماكينة", read: ["view_production", "manage_machines", "view_maintenance", "manage_maintenance", "admin"], write: ["manage_machines", "manage_maintenance", "admin"], fields: [
     { key: "id", label: "رمز الماكينة", required: true }, { key: "name", label: "الاسم بالإنجليزية", required: true }, { key: "name_ar", label: "الاسم بالعربية" }, { key: "type", label: "نوع الماكينة", type: "select", options: machineTypes, required: true }, { key: "section_id", label: "القسم", relation: "/sections" }, { key: "status", label: "حالة الماكينة", type: "select", options: ["active", "maintenance", "down"], required: true },
     { key: "capacity_small_kg_per_hour", label: "السعة الصغيرة (كجم/ساعة)", type: "decimal", onlyMachineType: MACHINE_CAPACITY_TYPES.join("|") }, { key: "capacity_medium_kg_per_hour", label: "السعة المتوسطة (كجم/ساعة)", type: "decimal", onlyMachineType: MACHINE_CAPACITY_TYPES.join("|") }, { key: "capacity_large_kg_per_hour", label: "السعة الكبيرة (كجم/ساعة)", type: "decimal", onlyMachineType: MACHINE_CAPACITY_TYPES.join("|") },
-    { key: "screw_type", label: "نوع اللولب", type: "select", options: ["A", "ABA"], onlyMachineType: "extruder" }, { key: "raw_material_type", label: "نوع المادة الخام", type: "select", options: [...MACHINE_RAW_MATERIAL_TYPES], onlyMachineType: "extruder" }, { key: "min_thickness", label: "أقل سماكة", type: "decimal", onlyMachineType: "extruder" }, { key: "max_thickness", label: "أعلى سماكة", type: "decimal", onlyMachineType: "extruder" }, { key: "min_width_cm", label: "أقل عرض (سم)", type: "decimal", onlyMachineType: "extruder|printer" }, { key: "max_width_cm", label: "أعلى عرض (سم)", type: "decimal", onlyMachineType: "extruder|printer" }, { key: "inline_printer_id", label: "ماكينة الطباعة المدمجة", relation: "/machines", onlyMachineType: "extruder" },
+    { key: "screw_type", label: "نوع اللولب", type: "select", options: ["A", "ABA"], onlyMachineType: "extruder" }, { key: "raw_material_type", label: "نوع المادة الخام", type: "select", options: [...MACHINE_RAW_MATERIAL_TYPES], optionLabels: { "HDPE\\LDPE": "HDPE\\LDPE (جميع المواد الخام)" }, hint: "خيار HDPE\\LDPE يقبل جميع المواد الخام (HDPE / LDPE / LLDPE / Regrind).", onlyMachineType: "extruder" }, { key: "min_thickness", label: "أقل سماكة", type: "decimal", onlyMachineType: "extruder" }, { key: "max_thickness", label: "أعلى سماكة", type: "decimal", onlyMachineType: "extruder" }, { key: "min_width_cm", label: "أقل عرض (سم)", type: "decimal", onlyMachineType: "extruder|printer" }, { key: "max_width_cm", label: "أعلى عرض (سم)", type: "decimal", onlyMachineType: "extruder|printer" }, { key: "inline_printer_id", label: "ماكينة الطباعة المدمجة", relation: "/machines", onlyMachineType: "extruder" },
     { key: "max_print_colors", label: "أقصى عدد ألوان الطباعة", type: "integer", onlyMachineType: "printer" }, { key: "min_cylinder_inch", label: "أقل محيط أسطوانة (بوصة)", type: "decimal", onlyMachineType: "printer" }, { key: "max_cylinder_inch", label: "أعلى محيط أسطوانة (بوصة)", type: "decimal", onlyMachineType: "printer" }, { key: "min_length_cm", label: "أقل طول (سم)", type: "decimal", onlyMachineType: "cutter" }, { key: "max_length_cm", label: "أعلى طول (سم)", type: "decimal", onlyMachineType: "cutter" },
     { key: "width_cm", label: "العرض الكلي (سم)", type: "decimal" }, { key: "length_cm", label: "الطول الكلي (سم)", type: "decimal" }, { key: "height_cm", label: "الارتفاع الكلي (سم)", type: "decimal" }, { key: "weight_kg", label: "الوزن (كجم)", type: "decimal" }, { key: "manufacturer", label: "الشركة المصنعة" }, { key: "serial_number", label: "الرقم التسلسلي" }, { key: "manufacture_date", label: "تاريخ التصنيع", type: "date" }, { key: "metal_plate", label: "بيانات لوحة المعدن", type: "textarea", wide: true },
   ], columns: [{ key: "id", label: "الرمز", priority: true }, { key: "name_ar", label: "الاسم", kind: "bilingual", secondaryKey: "name", priority: true }, { key: "type", label: "نوع الماكينة", kind: "status", priority: true }, { key: "section", label: "القسم", kind: "relation", priority: true }, { key: "status", label: "الحالة", kind: "status", priority: true }] },
@@ -173,19 +186,30 @@ const localizeConfig = (config: Config): Config => ({
   ...config,
   title: translate(config.title),
   singular: translate(config.singular),
-  fields: config.fields.map((field) => ({ ...field, label: translate(field.label) })),
+  fields: config.fields.map((field) => ({
+    ...field,
+    label: translate(field.label),
+    hint: field.hint ? translate(field.hint) : undefined,
+    optionLabels: field.optionLabels
+      ? Object.fromEntries(Object.entries(field.optionLabels).map(([value, label]) => [value, translate(label)]))
+      : undefined,
+  })),
   columns: config.columns?.map((column) => ({ ...column, label: translate(column.label) })),
 });
 
+const legacyDatabaseRead = ["view_legacy_database", "manage_legacy_database", "manage_definitions", "manage_customers", "admin"] as const;
+
 const nav = [
-  ["/", "لوحة الإدارة", Gauge, ["admin"]], ["/my-dashboard", "لوحة المستخدم", Users, []], ["/customers", "العملاء", Users, configs.customers.read],
-  ["/orders", "الطلبات", FileText, [...configs.orders.read, ...configs.production.read]],
+  ["/", "لوحة الإدارة", Gauge, ["admin"]], ["/my-dashboard", "لوحة المستخدم", Users, []], ["/customers", "العملاء", Users, ["view_customers", "manage_customers", "view_legacy_database", "manage_legacy_database", "admin"]],
+  ["/orders", "الطلبات", FileText, ["view_orders", "manage_orders", "manage_production", "admin"]],
+  ["/my-orders", "طلباتي", ClipboardList, ["view_my_orders", "admin"]],
   ["/production", "الإنتاج والتشغيل", Factory, ["admin", ...productionPermissions, "view_mixing", "manage_mixing"]],
-  ["/planning", "التخطيط والمراقبة", Gauge, ["admin", "view_production", "manage_production"]],
+  ["/planning", "التخطيط والمراقبة", Gauge, ["admin", "view_planning", "manage_planning", "manage_production"]],
   ["/warehouse", "المستودع", Boxes, ["view_production_hall", "view_finished_inventory", "receive_production", "manage_finished_warehouse", "view_raw_inventory", "manage_raw_materials"]],
-  ["/hr", "الموارد البشرية", UsersRound, ["manage_hr", "manage_attendance", "admin"]],
+  ["/hr", "الموارد البشرية", UsersRound, ["manage_hr", "manage_attendance", "view_payroll", "manage_payroll", "admin"]],
   ["/notifications", "مركز الإشعارات", FileText, NOTIFICATION_PERMISSIONS],
-  ["/admin", "الإدارة", Shield, ["manage_users", "manage_roles", "manage_sections", "manage_settings", "manage_machines", "manage_maintenance", "manage_categories", "manage_items", "manage_master_batch", "manage_definitions", "view_orders", "manage_customers", "manage_orders", "admin"]],
+  ["/tools", "الأدوات", Wrench, ["view_tools", "admin"]],
+  ["/admin", "الإدارة", Shield, ["manage_users", "manage_roles", "manage_sections", "manage_settings", "approve_official_holidays", "manage_machines", "manage_maintenance", "manage_categories", "manage_items", "manage_master_batch", "manage_definitions", "view_payroll", "manage_payroll", "manage_whatsapp", "manage_alerts", "manage_api_integrations", "view_system_monitoring", "admin"]],
 ] as const;
 
 function mainNavActive(href: string, location: string) {
@@ -343,12 +367,13 @@ function Layout({ children, user, setUser, branding }: { children: ReactNode; us
 }
 
 function Dashboard({ user }: { user: Row }) {
-  const [data, setData] = useState<Row | null>(null); const [error, setError] = useState(""); const [refreshing, setRefreshing] = useState(false);
-  const load = () => { setRefreshing(true); setError(""); api("/dashboard").then(setData).catch((e) => setError(e.message)).finally(() => setRefreshing(false)); };
+  const [data, setData] = useState<Row | null>(null); const [error, setError] = useState(""); const [refreshing, setRefreshing] = useState(false); const [eventRefresh, setEventRefresh] = useState(0);
+  const isAdmin = Array.isArray(user.permissions) && user.permissions.includes("admin");
+  const load = () => { setRefreshing(true); setError(""); setEventRefresh(v => v + 1); api("/dashboard").then(result => setData(Object.fromEntries(Object.entries(result).map(([key, value]) => [key, formatWholeNumber(value as number)])))).catch((e) => setError(e.message)).finally(() => setRefreshing(false)); };
   useEffect(load, []);
-  const cards = [["customers", "العملاء", "عملاء مسجلون"], ["orders", "الطلبات", "إجمالي الطلبات"], ["production_orders", "أوامر الإنتاج", "قيد المتابعة"], ["machines", "الماكينات", "أصول المصنع"], ["users", "المستخدمون", "حسابات النظام"]];
+  const cards = [["customers", "العملاء", "عملاء مسجلون"], ["customer_products", "المنتجات", "سجلات منتجات العملاء"], ["orders", "الطلبات", "إجمالي الطلبات"], ["production_orders", "أوامر الإنتاج", "قيد المتابعة"], ["machines", "الماكينات", "أصول المصنع"], ["users", "المستخدمون", "حسابات النظام"]];
   const shortcuts = nav.filter(([href, , , permissions]) => !["/", "/my-dashboard", "/admin"].includes(href) && canOpenMainNavigation(user, href, permissions));
-  return <><PageHero kicker="نظرة تشغيلية · اليوم" title={translate("لوحة الإدارة")} description="ملخص مباشر لأداء المصنع ومحطات العمل." onRefresh={load} refreshing={refreshing} actions={<span className="tag">{translate("اتصال مباشر بالبيانات")}</span>} />{error && <div className="error">{error}</div>}<div className="stats">{cards.map(([key, label, sub]) => <div className="stat" key={key}><label>{translate(label)}</label><strong>{data ? data[key] ?? 0 : <span className="skeleton" style={{ display: "inline-block", width: 55 }} />}</strong><small>{translate(sub)}</small></div>)}</div><div className="panel"><div className="panel-head"><h3>{translate("محطات العمل")}</h3><span className="eyebrow">{translate("اختصارات سريعة")}</span></div><div style={{ padding: 20, display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 12 }}>{shortcuts.map(([href, label, Icon]) => <Link className="btn btn-muted" href={href} key={href}><Icon size={17} />{translate(label)}</Link>)}</div></div></>;
+  return <><PageHero kicker="نظرة تشغيلية · اليوم" title={translate("لوحة الإدارة")} description="ملخص مباشر لأداء المصنع ومحطات العمل." onRefresh={load} refreshing={refreshing} actions={<span className="tag">{translate("اتصال مباشر بالبيانات")}</span>} />{error && <div className="error">{error}</div>}<div className="stats">{cards.map(([key, label, sub]) => <div className="stat" key={key}><label>{translate(label)}</label><strong>{data ? data[key] ?? 0 : <span className="skeleton" style={{ display: "inline-block", width: 55 }} />}</strong><small>{translate(sub)}</small></div>)}</div><div className="panel"><div className="panel-head"><h3>{translate("محطات العمل")}</h3><span className="eyebrow">{translate("اختصارات سريعة")}</span></div><div style={{ padding: 20, display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 12 }}>{shortcuts.map(([href, label, Icon]) => <Link className="btn btn-muted" href={href} key={href}><Icon size={17} />{translate(label)}</Link>)}</div></div>{isAdmin && <DeferredContent><AdminEventLogPanel refreshTrigger={eventRefresh} /></DeferredContent>}</>;
 }
 
 function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: string; user: Row; refreshToken?: number; showHero?: boolean }) {
@@ -517,6 +542,32 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
       setParams(next, { replace: true });
     }
   };
+  const canForceCloseProduction = hasProductionPermission({ id: Number(user?.id ?? 0), permissions: Array.isArray(user?.permissions) ? user.permissions : [] }, "manage_production");
+  const forceCompleteCustomerOrder = async (row: WorkspaceOrder) => {
+    if (!canForceCloseProduction) return;
+    setWorkspaceBusy(true); setWorkspaceError("");
+    try {
+      const requestId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      await productionApi.forceCompleteCustomerOrder(row.id, requestId);
+      await load();
+    } catch (e: any) {
+      setWorkspaceError(translateError(e?.message || "تعذر إقفال الطلب قسرياً."));
+    } finally { setWorkspaceBusy(false); }
+  };
+  const forceCompleteProductionOrderRow = async (row: Row) => {
+    if (!canForceCloseProduction) return;
+    const label = String(row.production_order_number || row.id);
+    const msg = translate(`تأكيد الإقفال القسري لأمر الإنتاج ${label} وجعله مكتملاً؟ سيتم إغلاق الفيلم وإقفال جميع الرولات المفتوحة التابعة له دون تلفيق أي أوزان غير مسجلة.`);
+    if (!window.confirm(msg)) return;
+    setError("");
+    try {
+      const requestId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      await productionApi.forceCompleteProductionOrder(Number(row.id), requestId);
+      await load();
+    } catch (e: any) {
+      setError(translateError(e?.message || "تعذر إقفال أمر الإنتاج قسرياً."));
+    }
+  };
   const orderStatusCell = (row: Row, mobile = false) => {
     const orderStatus = String(row.status ?? "");
     const statusClass = orderStatus === "waiting" ? "order-status--new"
@@ -526,7 +577,7 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
     const statusLabel = orderStatus === "waiting" ? translate("جديد") : orderStatus ? translate(dictionaries[orderStatus] || orderStatus) : "—";
     return <div className={`order-status-stack${mobile ? " order-status-stack--mobile" : ""}`}>
       <span className={`order-status ${statusClass}`} aria-label={`${translate("الحالة")}: ${statusLabel}`} title={`${translate("الحالة")}: ${statusLabel}`}>{statusLabel}</span>
-      {writable && <OrderRowActionMenu row={row as WorkspaceOrder} enabled={!workspaceBusy} onAction={performWorkspaceAction} />}
+      {writable && <OrderRowActionMenu row={row as WorkspaceOrder} enabled={!workspaceBusy} onAction={performWorkspaceAction} onForceComplete={canForceCloseProduction ? forceCompleteCustomerOrder : undefined} />}
     </div>;
   };
   const orderActionCell = (row: Row, mobile = false) => <div className={`order-actions${mobile ? " order-actions--mobile" : ""}`}>
@@ -549,6 +600,9 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
   </div>;
   const rowActions = (row: Row, mobile = false) => <div className="actions">
     {viewable && <button aria-label={kind === "orders" ? translate("عرض الطلب") : translate("عرض أمر الإنتاج")} title={translate("عرض")} className={mobile ? "btn btn-muted" : "btn btn-plain"} onClick={() => kind === "orders" ? setViewingOrder(Number(row.id)) : setViewingProduction(row)}><Eye size={16} />{mobile && translate(" عرض")}</button>}
+    {kind === "production" && canForceCloseProduction && !["completed", "cancelled", "archived"].includes(String(row.status ?? "")) && (
+      <button aria-label={translate("إقفال قسري (مكتمل)")} title={translate("إقفال قسري (مكتمل)")} className={mobile ? "btn btn-muted" : "btn btn-plain"} onClick={() => void forceCompleteProductionOrderRow(row)}><CheckCircle2 size={16} />{mobile && ` ${translate("إقفال قسري")}`}</button>
+    )}
     {writable && <button aria-label={`${translate("تعديل")} ${translate(cfg.singular)}`} title={translate("تعديل")} className={mobile ? "btn btn-muted" : "btn btn-plain"} onClick={() => setEdit(row)}><Pencil size={16} />{mobile && ` ${translate("تعديل")}`}</button>}
     {clonable && <button aria-label={`${translate("استنساخ")} ${translate(cfg.singular)}`} title={translate("استنساخ")} className={mobile ? "btn btn-muted" : "btn btn-plain"} onClick={() => clone(row)}><Copy size={16} />{mobile && ` ${translate("استنساخ")}`}</button>}
     {deletable && <button aria-label={`${translate("حذف")} ${translate(cfg.singular)}`} title={translate("حذف")} className={mobile ? "btn btn-danger" : "btn btn-plain"} onClick={() => remove(row.id)}><Trash2 size={16} />{mobile && ` ${translate("حذف")}`}</button>}
@@ -564,7 +618,12 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
   const renderCell = (row: Row, field: Column) => {
     if (kind === "orders" && field.key === "order_number") return <span className="order-number-stack">{canViewOrderWorkflow(user) ? <Link className="order-number-code workflow-order-link" href={`/orders/${encodeURIComponent(String(row.id))}/workflow`}>{displayValue(row, field)}</Link> : <span className="order-number-code">{displayValue(row, field)}</span>}<small className="order-number-date">{fmtOrderDate(row.created_at)}</small></span>;
     if (field.key === "production_orders_summary") return <OrderProductionCell entries={Array.isArray(row.production_orders_summary) ? row.production_orders_summary : []} />;
-    const content = field.colorKey ? <span className="color-stack"><MasterBatchSwatch color={{ color_hex: row[field.colorKey], name_ar: row[`${field.key}_name_ar`], name: row[`${field.key}_name`], id: row[`${field.key}_id`] }} size={22} /><span>{displayValue(row, field)}</span></span> : field.kind === "color" ? <span className="color-cell"><MasterBatchSwatch color={{ ...row, color_hex: row[field.key] }} size={20} />{row[field.key] || "—"}</span> : field.kind === "status" ? <span className={`tag ${!dictionaries[row[field.key]] ? "neutral" : ""}`}>{displayValue(row, field)}</span> : field.secondaryKey || field.secondaryRelation ? <><strong>{displayValue(row, field)}</strong><small className="cell-sub">{secondaryValue(row, field)}</small></> : displayValue(row, field);
+    const colorRel = field.colorRelation || field.key;
+    const content = field.colorKey && field.colorRelation
+      ? <span className="color-stack" title={relationLabel(row, colorRel) || undefined}><span>{displayValue(row, field)}</span><MasterBatchSwatch color={{ color_hex: row[field.colorKey], name_ar: row[`${colorRel}_name_ar`], name: row[`${colorRel}_name`], id: row[`${colorRel}_id`] }} size={20} /></span>
+      : field.colorKey
+        ? <span className="color-stack"><MasterBatchSwatch color={{ color_hex: row[field.colorKey], name_ar: row[`${field.key}_name_ar`], name: row[`${field.key}_name`], id: row[`${field.key}_id`] }} size={22} /><span>{displayValue(row, field)}</span></span>
+        : field.kind === "punching" ? <PunchingIcon type={row[field.key]} /> : field.kind === "color" ? <span className="color-cell"><MasterBatchSwatch color={{ ...row, color_hex: row[field.key] }} size={20} />{row[field.key] || "—"}</span> : field.kind === "status" ? <span className={`tag ${!dictionaries[row[field.key]] ? "neutral" : ""}`}>{displayValue(row, field)}</span> : field.secondaryKey || field.secondaryRelation ? <><strong>{displayValue(row, field)}</strong><small className="cell-sub">{secondaryValue(row, field)}</small></> : displayValue(row, field);
     return field.customerLink ? <Link className="customer-link" href={`/customers/${encodeURIComponent(String(row.id))}`}>{content}</Link> : content;
   };
   const selectPageOrders = (checked: boolean) => setSelectedOrderIds((selected) =>
@@ -751,6 +810,12 @@ function EntityFormModal({ cfg, row, onClose, onSaved }: { cfg: Config; row: Row
           if (row.id && !field.required) body[field.key] = null;
           continue;
         }
+        if (field.type === "multiselect") {
+          const selected = Array.isArray(value) ? value.map((item) => String(item)) : [];
+          if (field.required && !selected.length) throw new Error(`${field.label} مطلوب`);
+          body[field.key] = selected;
+          continue;
+        }
         if (field.key === "enabled" || field.type === "boolean") body[field.key] = value === true || value === "true";
         else if (field.type === "integer" || field.type === "percentage") body[field.key] = Number(value);
         else body[field.key] = field.type === "decimal" ? String(value) : value;
@@ -784,10 +849,12 @@ function EntityFormModal({ cfg, row, onClose, onSaved }: { cfg: Config; row: Row
           {field.relation ? <select id={`field-${field.key}`} required={field.required} value={form[field.key] ?? ""} onChange={(e) => setForm({ ...form, [field.key]: e.target.value })}>
             <option value="">{translate("غير محدد")}</option>{choices.map((option) => <option key={option.id} value={option.id}>{labelFor(option)}</option>)}
             {currentMissing && <option value={form[field.key]}>{translate("القيمة الحالية المحفوظة:")}{" "}{String(form[field.key])}</option>}
-          </select> : field.type === "select" || field.type === "percentage" ? <select id={`field-${field.key}`} required={field.required} value={form[field.key] ?? ""} onChange={(e) => setForm({ ...form, [field.key]: e.target.value })}>{field.type !== "percentage" && <option value="">{translate("اختر")}</option>}{field.options?.map((option) => <option key={option} value={option}>{field.type === "percentage" ? `${option}%` : dictionaries[option] || option}</option>)}{form[field.key] && !field.options?.includes(String(form[field.key])) && <option value={form[field.key]}>{translate("القيمة الحالية المحفوظة:")}{" "}{dictionaries[String(form[field.key])] || dictionaries[canonicalMachineType(form[field.key])] || String(form[field.key])}</option>}</select>
+          </select> : field.type === "select" || field.type === "percentage" ? <select id={`field-${field.key}`} aria-describedby={field.hint ? `field-${field.key}-hint` : undefined} required={field.required} value={form[field.key] ?? ""} onChange={(e) => setForm({ ...form, [field.key]: e.target.value })}>{field.type !== "percentage" && <option value="">{translate("اختر")}</option>}{field.options?.map((option) => <option key={option} value={option}>{field.type === "percentage" ? `${option}%` : field.optionLabels?.[option] || dictionaries[option] || option}</option>)}{form[field.key] && !field.options?.includes(String(form[field.key])) && <option value={form[field.key]}>{translate("القيمة الحالية المحفوظة:")}{" "}{field.optionLabels?.[String(form[field.key])] || dictionaries[String(form[field.key])] || dictionaries[canonicalMachineType(form[field.key])] || String(form[field.key])}</option>}</select>
+            : field.type === "multiselect" ? <div id={`field-${field.key}`} role="group" aria-label={field.label} style={{ display: "flex", flexWrap: "wrap", gap: 8, paddingTop: 4 }}>{field.options?.map((option) => { const selectedList: string[] = Array.isArray(form[field.key]) ? form[field.key] : []; const checked = selectedList.includes(option); return <label key={option} className="check-row" style={{ padding: "6px 11px", border: `1px solid ${checked ? "var(--accent, #28594d)" : "var(--line)"}`, borderRadius: 6, background: checked ? "#eaf4ee" : "var(--panel)", cursor: "pointer", fontWeight: checked ? 700 : 500 }}><input type="checkbox" checked={checked} onChange={(e) => { const next = e.target.checked ? [...selectedList, option] : selectedList.filter((item) => item !== option); setForm({ ...form, [field.key]: next }); }} />{field.optionLabels?.[option] || dictionaries[option] || option}</label>; })}</div>
             : field.type === "textarea" ? <textarea id={`field-${field.key}`} required={field.required} value={form[field.key] ?? ""} onChange={(e) => setForm({ ...form, [field.key]: e.target.value })} />
             : field.type === "boolean" ? <label className="check-row"><input id={`field-${field.key}`} type="checkbox" checked={Boolean(form[field.key] ?? true)} onChange={(e) => setForm({ ...form, [field.key]: e.target.checked })} />{form[field.key] === false ? translate("غير مفعّل") : translate("مفعّل")}</label>
             : <div className="input-with-preview"><input id={`field-${field.key}`} required={field.required} type={field.type === "date" ? "date" : field.type === "integer" || field.type === "decimal" ? "number" : "text"} min={cfg.path === "/customer-products" && (field.key === "width" || field.key === "thickness") ? "1" : undefined} max={cfg.path === "/customer-products" && field.key === "width" ? "999999" : cfg.path === "/customer-products" && field.key === "thickness" ? "99999" : undefined} step={cfg.path === "/customer-products" && (field.key === "width" || field.key === "thickness") ? "1" : field.type === "decimal" ? (cfg.path === "/machines" && field.key.endsWith("_thickness") ? "0.001" : "0.01") : undefined} value={form[field.key] ?? ""} onChange={(e) => setForm({ ...form, [field.key]: e.target.value })} />{(field.key === "color_hex" || field.key === "text_color") && <MasterBatchSwatch className="color-preview" size={20} label={translate("معاينة اللون")} color={{ color_hex: form[field.key], name_ar: field.key === "color_hex" ? form.name_ar : undefined, name: field.key === "color_hex" ? form.name : undefined }} />}</div>}
+          {field.hint && <small className="muted-text" id={`field-${field.key}-hint`}>{field.hint}</small>}
         </div>;
       })}
     </div>
@@ -796,15 +863,43 @@ function EntityFormModal({ cfg, row, onClose, onSaved }: { cfg: Config; row: Row
 }
 
 function Admin({ user }: { user: Row }) {
-  const tabs = [["users", "المستخدمون", Users, ["manage_users", "admin"]], ["roles", "الأدوار والصلاحيات", KeyRound, ["manage_roles", "admin"]], ["sections", "الأقسام", Boxes, ["manage_sections", "admin"]], ["machines", "الماكينات", Cog, ["manage_machines", "admin"]], ["components", "مكونات الصيانة", Wrench, ["manage_maintenance", "admin"]], ["categories", "التصنيفات", Boxes, configs.categories.read], ["items", "الأصناف", Package, configs.items.read], ["colors", "ألوان الماستر باتش", Cog, configs.colors.read], ["settings", "إعدادات المصنع", Settings2, ["manage_settings", "admin"]], ["api-integrations", "مفاتيح الربط API", KeyRound, ["admin"]], ["data-transfer", "إدارة بيانات القاعدة", Boxes, ["admin"]]] as const;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabs = [["users", "المستخدمون", Users, ["manage_users", "admin"]], ["salaries", "الرواتب", Users, ["view_payroll", "manage_payroll", "admin"]], ["roles", "الأدوار والصلاحيات", KeyRound, ["manage_roles", "admin"]], ["sections", "الأقسام", Boxes, ["manage_sections", "admin"]], ["machines", "الماكينات", Cog, ["manage_machines", "admin"]], ["components", "مكونات الصيانة", Wrench, ["manage_maintenance", "admin"]], ["categories", "التصنيفات", Boxes, ["manage_categories", "manage_definitions", "admin"]], ["items", "الأصناف", Package, ["manage_items", "manage_definitions", "admin"]], ["colors", "ألوان الماستر باتش", Cog, ["manage_master_batch", "manage_definitions", "admin"]], ["settings", "إعدادات المصنع", Settings2, ["manage_settings", "approve_official_holidays", "admin"]], ["notifications-admin", "إدارة الإشعارات والاتصالات", BellRing, ["manage_whatsapp", "manage_alerts", "admin"]], ["api-integrations", "مفاتيح الربط API", KeyRound, ["manage_api_integrations", "admin"]], ["monitoring", "المراقبة", Activity, ["view_system_monitoring", "admin"]], ["data-transfer", "إدارة بيانات القاعدة", Boxes, ["admin"]]] as const;
   const visibleTabs = tabs.filter(([key, , , permissions]) => key === "data-transfer" ? user.permissions?.includes("admin") : can(user, permissions));
-  const [requestedTab, setTab] = useState(visibleTabs[0]?.[0] || "users");
+  const queryTab = searchParams.get("tab");
+  const querySection = searchParams.get("section");
+  const [requestedTab, setTab] = useState(() => (queryTab && visibleTabs.some(([key]) => key === queryTab) ? queryTab : visibleTabs[0]?.[0] || "users"));
+  useEffect(() => {
+    if (queryTab && visibleTabs.some(([key]) => key === queryTab)) setTab(queryTab);
+  }, [queryTab, visibleTabs]);
   const tab = visibleTabs.some(([key])=>key===requestedTab) ? requestedTab : visibleTabs[0]?.[0] || "users";
   const [refreshToken, setRefreshToken] = useState(0);
+  const [salaryDirty, setSalaryDirty] = useState(false);
+  const [dataTransferDirty, setDataTransferDirty] = useState(false);
+  const [dataTransferBusy, setDataTransferBusy] = useState(false);
+  const selectTab = (next: typeof requestedTab) => {
+    if (next === tab) return;
+    if (tab === "data-transfer" && dataTransferBusy) return;
+    if (tab === "data-transfer" && dataTransferDirty && !window.confirm(i18n.language === "en" ? "Leave data administration and discard its unfinished work?" : "مغادرة إدارة البيانات والتخلي عن العمل غير المكتمل؟")) return;
+    if (salaryDirty && !window.confirm(i18n.language === "en" ? "Discard unsaved salary changes?" : "تجاهل تغييرات الرواتب غير المحفوظة؟")) return;
+    setTab(next);
+    if (searchParams.get("tab") || searchParams.get("section")) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete("tab");
+      nextParams.delete("section");
+      setSearchParams(nextParams, { replace: true });
+    }
+  };
+  const refreshAdmin = () => {
+    if (tab === "data-transfer" && dataTransferBusy) return;
+    if (tab === "data-transfer" && dataTransferDirty && !window.confirm(i18n.language === "en" ? "Refresh and discard unfinished data-administration work?" : "تحديث الصفحة والتخلي عن العمل غير المكتمل في إدارة البيانات؟")) return;
+    setRefreshToken((token) => token + 1);
+  };
+  if (!visibleTabs.length) return <div role="alert">{translate("لا تملك صلاحية تنفيذ هذا الإجراء")}</div>;
   // Each tab starts with page 0 and an empty search; EntityPage clears categoryId outside items.
-  return <><PageHero kicker="مركز الإدارة · صلاحياتك مفعلة" title={translate("الإدارة")} description="إدارة الهوية والأصول والتعريفات من مساحة واحدة منظمة." onRefresh={() => setRefreshToken((token) => token + 1)} actions={<span className="tag"><Shield size={16} /> ADMIN / CORE</span>} /><div className="admin-tabs" role="tablist">{visibleTabs.map(([key, label, Icon]) => <button id={`admin-tab-${key}`} aria-controls={`admin-panel-${key}`} role="tab" aria-selected={tab === key} key={key} className={tab === key ? "active" : ""} onClick={() => setTab(key)}><Icon size={17} />{translate(label)}</button>)}</div><div id={`admin-panel-${tab}`} role="tabpanel" aria-labelledby={`admin-tab-${tab}`} style={{ marginTop: 24 }}>
+  return <><PageHero kicker="مركز الإدارة · صلاحياتك مفعلة" title={translate("الإدارة")} description="إدارة الهوية والأصول والتعريفات من مساحة واحدة منظمة." onRefresh={refreshAdmin} actions={<span className="tag"><Shield size={16} /> ADMIN / CORE</span>} /><div className="admin-tabs" role="tablist">{visibleTabs.map(([key, label, Icon]) => <button id={`admin-tab-${key}`} aria-controls={`admin-panel-${key}`} role="tab" aria-selected={tab === key} key={key} className={tab === key ? "active" : ""} onClick={() => selectTab(key)}><Icon size={17} />{key === "salaries" ? i18n.language === "en" ? "Employee salaries" : "الرواتب" : key === "notifications-admin" ? (i18n.language === "en" ? "Notifications & Comms" : "إدارة الإشعارات والاتصالات") : translate(label)}</button>)}</div><div id={`admin-panel-${tab}`} role="tabpanel" aria-labelledby={`admin-tab-${tab}`} style={{ marginTop: 24 }}>
     <DeferredContent key={tab}>
-      {tab === "users" ? <UsersAdmin user={user} refreshToken={refreshToken} /> : tab === "roles" ? <RolesAdmin user={user} refreshToken={refreshToken} writable={can(user, configs.roles.write)} deletable={can(user, configs.roles.del || ["admin"])} /> : tab === "settings" ? <SettingsAdmin refreshToken={refreshToken} /> : tab === "api-integrations" ? <ApiIntegrationsAdmin user={user} refreshToken={refreshToken} /> : tab === "data-transfer" ? <DataTransferAdmin refreshToken={refreshToken} /> : <EntityPage key={tab} kind={tab} user={user} refreshToken={refreshToken} showHero={false} />}
+      {tab === "users" ? <UsersAdmin user={user} refreshToken={refreshToken} /> : tab === "salaries" ? <UserSalaries canManage={can(user, ["manage_payroll", "admin"])} refreshToken={refreshToken} onDirtyChange={setSalaryDirty} /> : tab === "roles" ? <RolesAdmin user={user} refreshToken={refreshToken} writable={can(user, configs.roles.write)} deletable={can(user, configs.roles.del || ["admin"])} /> : tab === "settings" ? <SettingsAdmin user={user} refreshToken={refreshToken} /> : tab === "notifications-admin" ? <NotificationsAdmin user={user} refreshToken={refreshToken} initialSection={querySection} /> : tab === "api-integrations" ? <ApiIntegrationsAdmin user={user} refreshToken={refreshToken} /> : tab === "monitoring" ? <SystemMonitoringAdmin refreshToken={refreshToken} /> : tab === "data-transfer" ? <DataTransferAdmin refreshToken={refreshToken} onDirtyChange={setDataTransferDirty} onBusyChange={setDataTransferBusy} /> : <EntityPage key={tab} kind={tab} user={user} refreshToken={refreshToken} showHero={false} />}
     </DeferredContent>
   </div></>;
 }
@@ -840,11 +935,25 @@ function OrdersPage({ user }: { user: Row }) {
 function CustomersPage({ user }: { user: Row }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [refreshToken, setRefreshToken] = useState(0);
-  const tab = searchParams.get("tab") === "products" ? "products" : "customers";
-  const selectTab = (next: "customers" | "products") => {
+  const [mappedLegacyProduct, setMappedLegacyProduct] = useState<Row | null>(null);
+  const canViewLegacy = can(user, legacyDatabaseRead);
+  const canWriteProducts = can(user, configs.products.write);
+  const canViewCustomers = can(user, configs.customers.read);
+  const requestedTab = searchParams.get("tab");
+  const tab: "customers" | "products" | "legacy" =
+    requestedTab === "legacy" && canViewLegacy
+      ? "legacy"
+      : requestedTab === "products" && canViewCustomers
+        ? "products"
+        : canViewCustomers
+          ? "customers"
+          : canViewLegacy
+            ? "legacy"
+            : "customers";
+  const selectTab = (next: "customers" | "products" | "legacy") => {
     setSearchParams((previous) => {
       const updated = new URLSearchParams(previous);
-      if (next === "products") updated.set("tab", "products");
+      if (next === "products" || next === "legacy") updated.set("tab", next);
       else updated.delete("tab");
       return updated;
     });
@@ -853,12 +962,38 @@ function CustomersPage({ user }: { user: Row }) {
   return <>
     <PageHero kicker="سجل العملاء" title={translate("العملاء")} description="إدارة العملاء ومنتجاتهم من صفحة واحدة." onRefresh={() => setRefreshToken((token) => token + 1)} />
     <div className="customer-tabs" role="tablist" aria-label={translate("أقسام العملاء")}>
-      <button id="customer-tab-customers" type="button" role="tab" aria-controls="customer-panel-customers" aria-selected={tab === "customers"} className={tab === "customers" ? "active" : ""} onClick={() => selectTab("customers")}><Users size={17} />{" "}{translate("العملاء")}</button>
-      <button id="customer-tab-products" type="button" role="tab" aria-controls="customer-panel-products" aria-selected={tab === "products"} className={tab === "products" ? "active" : ""} onClick={() => selectTab("products")}><Boxes size={17} />{" "}{translate("منتجات العملاء")}</button>
+      {canViewCustomers && <button id="customer-tab-customers" type="button" role="tab" aria-controls="customer-panel-customers" aria-selected={tab === "customers"} className={tab === "customers" ? "active" : ""} onClick={() => selectTab("customers")}><Users size={17} />{" "}{translate("العملاء")}</button>}
+      {canViewCustomers && <button id="customer-tab-products" type="button" role="tab" aria-controls="customer-panel-products" aria-selected={tab === "products"} className={tab === "products" ? "active" : ""} onClick={() => selectTab("products")}><Boxes size={17} />{" "}{translate("منتجات العملاء")}</button>}
+      {canViewLegacy && <button id="customer-tab-legacy" type="button" role="tab" aria-controls="customer-panel-legacy" aria-selected={tab === "legacy"} className={tab === "legacy" ? "active" : ""} onClick={() => selectTab("legacy")}><Database size={17} />{" "}{translate("القاعدة القديمة")}</button>}
     </div>
     <div id={`customer-panel-${tab}`} role="tabpanel" aria-labelledby={`customer-tab-${tab}`}>
-      <EntityPage key={tab} kind={tab} user={user} refreshToken={refreshToken} showHero={false} />
+      {tab === "legacy" ? (
+        <DeferredContent>
+          <LegacyCustomerProductsTab
+            refreshToken={refreshToken}
+            onMapProduct={canWriteProducts ? async (legacyRow) => {
+              const { mapLegacyRowToCustomerProduct } = await import("./components/LegacyCustomerProductsTab");
+              setMappedLegacyProduct(mapLegacyRowToCustomerProduct(legacyRow));
+            } : undefined}
+          />
+        </DeferredContent>
+      ) : (
+        <EntityPage key={tab} kind={tab} user={user} refreshToken={refreshToken} showHero={false} />
+      )}
     </div>
+    {mappedLegacyProduct && (
+      <DeferredContent>
+        <CustomerProductModal
+          row={mappedLegacyProduct}
+          onClose={() => setMappedLegacyProduct(null)}
+          onSaved={() => {
+            setMappedLegacyProduct(null);
+            setRefreshToken((token) => token + 1);
+            if (canViewCustomers) selectTab("products");
+          }}
+        />
+      </DeferredContent>
+    )}
   </>;
 }
 
@@ -923,9 +1058,13 @@ function CustomerDetail({ user }: { user: Row }) {
   }, [load]);
   const back = () => window.history.length > 1 ? window.history.back() : setLocation("/customers");
   const writable = can(user, configs.products.write);
-  const productColumns = (configs.products.columns || []).filter((column) => column.key !== "customer_name_ar").map((column) => ({ ...column, label: translate(column.label) }));
+  const productColumns = (configs.products.columns || []).filter((column) => column.key !== "customer_name_ar" && column.key !== "customer_id").map((column) => ({ ...column, label: translate(column.label) }));
   const productColumnClass = (field: Column) => [field.priority ? "priority-column" : "", field.compact ? `compact-${field.compact}` : "", field.centered ? "centered-column" : "", field.width ? `column-${field.width}` : ""].filter(Boolean).join(" ");
-  const renderProductCell = (row: Row, field: Column) => field.colorKey ? <span className="color-stack"><MasterBatchSwatch color={{ color_hex: row[field.colorKey], name_ar: row[`${field.key}_name_ar`], name: row[`${field.key}_name`], id: row[`${field.key}_id`] }} size={22} /><span>{displayValue(row, field)}</span></span> : field.kind === "color" ? <span className="color-cell"><MasterBatchSwatch color={{ ...row, color_hex: row[field.key] }} size={20} />{row[field.key] || "—"}</span> : field.kind === "status" ? <span className={`tag ${!dictionaries[row[field.key]] ? "neutral" : ""}`}>{displayValue(row, field)}</span> : field.secondaryKey || field.secondaryRelation ? <><strong>{displayValue(row, field)}</strong><small className="cell-sub">{secondaryValue(row, field)}</small></> : displayValue(row, field);
+  const renderProductCell = (row: Row, field: Column) => {
+    const colorRel = field.colorRelation || field.key;
+    if (field.colorKey && field.colorRelation) return <span className="color-stack" title={relationLabel(row, colorRel) || undefined}><span>{displayValue(row, field)}</span><MasterBatchSwatch color={{ color_hex: row[field.colorKey], name_ar: row[`${colorRel}_name_ar`], name: row[`${colorRel}_name`], id: row[`${colorRel}_id`] }} size={20} /></span>;
+    return field.colorKey ? <span className="color-stack"><MasterBatchSwatch color={{ color_hex: row[field.colorKey], name_ar: row[`${field.key}_name_ar`], name: row[`${field.key}_name`], id: row[`${field.key}_id`] }} size={22} /><span>{displayValue(row, field)}</span></span> : field.kind === "punching" ? <PunchingIcon type={row[field.key]} /> : field.kind === "color" ? <span className="color-cell"><MasterBatchSwatch color={{ ...row, color_hex: row[field.key] }} size={20} />{row[field.key] || "—"}</span> : field.kind === "status" ? <span className={`tag ${!dictionaries[row[field.key]] ? "neutral" : ""}`}>{displayValue(row, field)}</span> : field.secondaryKey || field.secondaryRelation ? <><strong>{displayValue(row, field)}</strong><small className="cell-sub">{secondaryValue(row, field)}</small></> : displayValue(row, field);
+  };
   const cloneProduct = (product: Row) => { const { id: _id, created_at: _createdAt, updated_at: _updatedAt, ...copy } = product; if (customer) setEditingProduct({ ...copy, customer_id: customer.id, __clone_source_id: product.id }); };
    return <><PageHero kicker="ملف العميل" title={customer ? customer.name_ar || customer.name || customer.id : translate("تفاصيل العميل")} description={customer?.name || (loading ? "جارٍ تحميل بيانات العميل…" : "بيانات العميل ومنتجاته المسجلة.")} onRefresh={load} refreshing={loading} actions={<button className="btn btn-muted" onClick={back}><ArrowRight size={17} />{" "}{translate("رجوع إلى العملاء")}</button>} />{error && <div className="error" role="alert">{error}</div>}{loading ? <div style={{ padding: 20 }} aria-busy="true"><div className="skeleton" /></div> : !customer ? null : <><div className="page-heading customer-detail-heading">{writable && <button className="btn btn-primary" onClick={() => setEditingProduct({ customer_id: customer.id, status: "active" })}><Plus size={17} />{" "}{translate("إضافة منتج")}</button>}</div><section className="panel customer-summary"><div><span>{translate("رمز العميل")}</span><strong>{customer.id || "—"}</strong></div><div><span>{translate("رقم الدرج")}</span><strong>{customer.plate_drawer_code || "—"}</strong></div><div><span>{translate("المندوب")}</span><strong>{customer.sales_rep_name_ar || customer.sales_rep_name || "—"}</strong></div><div><span>{translate("الهاتف")}</span><strong>{customer.phone || "—"}</strong></div><div><span>{translate("المدينة")}</span><strong>{customer.city || "—"}</strong></div><div><span>{translate("الرقم الضريبي")}</span><strong>{customer.tax_number || "—"}</strong></div></section><section className="panel"><div className="panel-head"><div><h3>{translate("منتجات العميل")}</h3><small className="muted-text">{products.length}{" "}{translate("منتج مسجل")}</small></div></div>{products.length === 0 ? <div className="empty"><strong>{translate("لا توجد منتجات لهذا العميل")}</strong>{translate("أضف أول منتج من الزر أعلاه.")}</div> : <div className="table-wrap"><table><thead><tr>{productColumns.map((field) => <th className={productColumnClass(field)} key={field.key}>{field.label}</th>)}{writable && <th>{translate("إجراء")}</th>}</tr></thead><tbody>{products.map((product) => <tr key={product.id}>{productColumns.map((field) => <td className={productColumnClass(field)} title={displayValue(product, field)} key={field.key}>{renderProductCell(product, field)}</td>)}{writable && <td><div className="actions"><button aria-label={translate("تعديل المنتج")} title={translate("تعديل المنتج")} className="btn btn-plain" onClick={() => setEditingProduct(product)}><Pencil size={16} /></button><button aria-label={translate("استنساخ المنتج")} title={translate("استنساخ المنتج")} className="btn btn-plain" onClick={() => cloneProduct(product)}><Copy size={16} /></button></div></td>}</tr>)}</tbody></table><div className="mobile-cards">{products.map((product) => { const primary = productColumns.find((column) => column.priority) || productColumns[0]; const subtitle = primary.secondaryKey || primary.secondaryRelation ? null : productColumns.find((column) => column !== primary && column.kind === "relation"); return <article className="entity-card" key={product.id}><strong>{renderProductCell(product, primary)}</strong><small>{primary.secondaryKey || primary.secondaryRelation ? secondaryValue(product, primary) : displayValue(product, subtitle || productColumns.find((column) => column !== primary) || primary)}</small>{productColumns.filter((column) => column !== primary && column !== subtitle).slice(0, configs.products.mobileColumnLimit ?? 4).map((field) => <div className="card-line" key={field.key}><span>{field.label}</span><b>{renderProductCell(product, field)}</b></div>)}{writable && <div className="actions"><button className="btn btn-muted" onClick={() => setEditingProduct(product)}><Pencil size={15} />{" "}{translate("تعديل")}</button><button className="btn btn-muted" onClick={() => cloneProduct(product)}><Copy size={15} />{" "}{translate("استنساخ")}</button></div>}</article>; })}</div></div>}</section><CustomerOrderHistory customerId={customerId} canViewWorkflow={canViewOrderWorkflow(user)} />{editingProduct && <EntityModal cfg={productConfig} row={editingProduct} onClose={() => setEditingProduct(null)} onSaved={() => { setEditingProduct(null); load(); }} />}</>}</>;
 }
@@ -974,13 +1113,14 @@ function App() {
   return <Layout user={auth.user} setUser={auth.setUser} branding={branding}><DeferredContent><Switch>
     <Route path="/">{isAdmin ? <Dashboard user={auth.user} /> : <UserDashboard user={auth.user} />}</Route>
     <Route path="/my-dashboard"><UserDashboard user={auth.user} /></Route>
-    <Route path="/hr"><HumanResources canReviewRequests={can(auth.user, ["admin"])} /></Route>
+    <Route path="/hr">{can(auth.user, ["manage_hr", "manage_attendance", "view_payroll", "manage_payroll", "admin"]) ? <HumanResources key={`${auth.user.id}:${JSON.stringify(auth.user.permissions)}`} canReviewRequests={can(auth.user, ["admin"])} canManageHr={can(auth.user, ["manage_hr", "manage_attendance", "admin"])} canCorrectAttendance={can(auth.user, ["manage_attendance", "admin"])} canViewPayroll={can(auth.user, ["view_payroll", "manage_payroll", "admin"])} canManagePayroll={can(auth.user, ["manage_payroll", "admin"])} /> : <div role="alert">{translate("لا تملك صلاحية تنفيذ هذا الإجراء")}</div>}</Route>
     <Route path="/notifications">{can(auth.user, NOTIFICATION_PERMISSIONS) ? <NotificationsPage key={`${auth.user.id}:${JSON.stringify(auth.user.permissions)}`} user={auth.user} /> : <div className="empty" role="alert"><strong>{translate("لا تملك صلاحية تنفيذ هذا الإجراء")}</strong><Link className="btn btn-muted" href="/">{translate("العودة للرئيسية")}</Link></div>}</Route>
     <Route path="/customers/:id"><CustomerDetail user={auth.user} /></Route>
     <Route path="/customers"><CustomersPage user={auth.user} /></Route>
     <Route path="/products"><Redirect to="/customers?tab=products" replace /></Route>
     <Route path="/orders/:id/workflow">{params => <OrderWorkflowPage id={params.id} user={auth.user!} />}</Route>
     <Route path="/orders"><OrdersPage user={auth.user} /></Route>
+    <Route path="/my-orders">{can(auth.user, ["view_my_orders", "admin"]) && !isWarehouseOnlyAccount(auth.user) ? <MyOrdersPage /> : <Redirect to="/my-dashboard" replace />}</Route>
     <Route path="/production/rolls/:id">{params => !productionHome && warehouseHome ? <Redirect to={`/warehouse/rolls/${params.id}`} replace /> : <ProductionPage user={productionUser} view="roll" rollId={params.id} />}</Route>
     <Route path="/production/film"><ProductionPage user={productionUser} view="film" /></Route>
     <Route path="/production/printing"><ProductionPage user={productionUser} view="printing" /></Route>
@@ -988,6 +1128,7 @@ function App() {
     <Route path="/production/mixing"><RawMixingPage user={productionUser} /></Route>
     <Route path="/production/monitoring"><Redirect to="/planning/monitoring" replace /></Route>
     <Route path="/planning/monitoring"><ProductionMonitoringPage user={productionUser} /></Route>
+    <Route path="/planning/plan"><ProductionPage user={productionUser} view="planning" moduleContext="planning" /></Route>
     <Route path="/warehouse/raw-materials"><RawInventoryPage user={productionUser} /></Route>
     <Route path="/warehouse/customer-deliveries"><CustomerDeliveriesPage user={productionUser} /></Route>
     <Route path="/production/hall"><Redirect to="/warehouse/hall" replace /></Route>
@@ -998,6 +1139,7 @@ function App() {
     <Route path="/warehouse">{warehouseHome ? <Redirect to={warehouseHome} replace /> : <WarehousePage user={productionUser} view="hall" />}</Route>
     <Route path="/planning"><ProductionPage user={productionUser} view="management" moduleContext="planning" /></Route>
     <Route path="/production">{productionHome ? <Redirect to={productionHome} replace /> : warehouseHome ? <Redirect to={warehouseHome} replace /> : <ProductionPage user={productionUser} view="film" />}</Route>
+    <Route path="/tools">{can(auth.user, ["view_tools", "admin"]) ? <ToolsPage user={auth.user} /> : <div role="alert">{translate("لا تملك صلاحية تنفيذ هذا الإجراء")}</div>}</Route>
     <Route path="/admin"><Admin user={auth.user} /></Route>
     <Route>{isAdmin ? <Dashboard user={auth.user} /> : <UserDashboard user={auth.user} />}</Route>
   </Switch></DeferredContent></Layout>;

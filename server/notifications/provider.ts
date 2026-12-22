@@ -1,7 +1,34 @@
 import { httpError } from "../integrations/common";
 export type GraphCall = (path: string, options?: { method?: string; body?: unknown }) => Promise<any>;
+
+const SAFE_PROVIDER_ERROR_CODES = new Set([
+  "INVALID_PROVIDER_PATH",
+  "NETWORK_OUTCOME_UNKNOWN",
+  "PROVIDER_RESPONSE_UNKNOWN",
+  "PROVIDER_OUTCOME_UNKNOWN",
+  "DELIVERY_FAILED",
+  "INTERRUPTED_OUTCOME_UNKNOWN",
+  "RECIPIENT_OR_PERMISSION_CHANGED",
+]);
+
+export function safeProviderErrorCode(value: unknown, fallback = "PROVIDER_OUTCOME_UNKNOWN"): string {
+  const raw = typeof value === "number" && Number.isInteger(value) && value >= 0
+    ? String(value)
+    : typeof value === "string"
+      ? value.trim()
+      : "";
+  if (/^\d{1,10}$/.test(raw) || /^HTTP_[1-5]\d{2}$/.test(raw) || SAFE_PROVIDER_ERROR_CODES.has(raw)) {
+    return raw;
+  }
+  return fallback;
+}
+
 export class GraphError extends Error {
-  constructor(public code: string, public definitive: boolean) { super("WhatsApp provider request failed"); }
+  public code: string;
+  constructor(code: unknown, public definitive: boolean) {
+    super("WhatsApp provider request failed");
+    this.code = safeProviderErrorCode(code);
+  }
 }
 export const graphCall: GraphCall = async (path, options = {}) => {
   // Keep credentials confined to Meta, including when a future caller supplies
@@ -34,8 +61,12 @@ export const graphCall: GraphCall = async (path, options = {}) => {
   if (!response.ok || data.error) {
     // Definitive rejection by Meta can be retried explicitly. Proxy/server
     // errors do not prove that Meta failed to accept a send.
-    throw new GraphError(String(data?.error?.code ?? `HTTP_${response.status}`).slice(0, 80),
-      response.status >= 400 && response.status < 500 && !!data?.error?.code);
+    const httpFallback = Number.isInteger(response.status) && response.status >= 100 && response.status <= 599
+      ? `HTTP_${response.status}`
+      : "PROVIDER_OUTCOME_UNKNOWN";
+    const safeCode = safeProviderErrorCode(data?.error?.code, httpFallback);
+    const hasMetaErrorCode = safeCode !== httpFallback && /^\d{1,10}$/.test(safeCode);
+    throw new GraphError(safeCode, response.status >= 400 && response.status < 500 && hasMetaErrorCode);
   }
   return data;
 };

@@ -36,10 +36,6 @@ export default function WhatsAppArchive({ manager }: { manager: boolean }) {
   const [syncMessage, setSyncMessage] = useState("");
   const [syncError, setSyncError] = useState("");
   const [reload, setReload] = useState(0);
-  useEffect(() => {
-    const timer = window.setInterval(() => setReload(value => value + 1),15000);
-    return () => window.clearInterval(timer);
-  },[]);
 
   useEffect(() => {
     let active = true;
@@ -137,7 +133,7 @@ export default function WhatsAppArchive({ manager }: { manager: boolean }) {
       {policy?.primary && policy.schema_ready && <span>{tx("المساحة المستخدمة والمحجوزة","Used and reserved space")}: {(policy.allocated_bytes/(1024**3)).toFixed(2)} / 10 GiB</span>}
     </div>
     {error && <div className="notify-inline-error" role="alert">{error}<button type="button" className="btn btn-muted" onClick={() => setReload((n) => n + 1)}>{tx("إعادة المحاولة", "Retry")}</button></div>}
-    {loading ? <div className="notify-archive-skeleton" aria-label={tx("جارٍ تحميل الأرشيف", "Loading archive")}><span /><span /><span /></div>
+    {loading && !result ? <div className="notify-archive-skeleton" aria-label={tx("جارٍ تحميل الأرشيف", "Loading archive")}><span /><span /><span /></div>
       : !error && !rows.length ? <div className="notify-empty archive-empty"><strong>{tx("لا توجد رسائل مطابقة", "No matching messages")}</strong>{tx("ستظهر هنا الرسائل الواردة والصادرة بعد حفظها في الأرشيف.", "Inbound and outbound messages will appear here when archived.")}</div>
         : <div className="notify-archive-list" aria-live="polite">{rows.map((message) => <ArchiveRow key={message.id} message={message} />)}</div>}
     <nav className="notify-pagination" aria-label={tx("صفحات الأرشيف", "Archive pages")}>

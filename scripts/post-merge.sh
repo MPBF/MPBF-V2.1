@@ -15,8 +15,11 @@ if [ ! -x node_modules/.bin/tsx ] ||
   sha256sum package.json package-lock.json > "$lock_stamp"
 fi
 
+npm run check:replit-userenv
 npm run check
 npm run build
 
-# Migrations are deliberately not automatic: some require manual review and
-# can remove existing production data.
+# Apply only these reviewed, additive development migrations. Never run a broad
+# schema push or production migration here.
+npx tsx scripts/apply-payroll-approval-migration.ts
+npx tsx scripts/apply-daily-attendance-migration.ts
