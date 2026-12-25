@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Activity, CheckCircle2, ChevronRight, Factory, FilterX, LayoutGrid, ListOrdered, Lock, Plus, Printer, RefreshCw, Search, Settings2, Table2, X } from "lucide-react";
+import { Activity, CheckCircle2, ChevronRight, Factory, FilterX, LayoutGrid, ListOrdered, Lock, Printer, RefreshCw, Search, Settings2, Table2, } from "lucide-react";
 import { Link } from "wouter";
 import FilmOperatorOrders from "./FilmOperatorOrders";
 import RollOperatorOrders from "./RollOperatorOrders";

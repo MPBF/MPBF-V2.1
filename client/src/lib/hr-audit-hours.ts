@@ -69,13 +69,3 @@ export function auditConflictingDays<T extends HoursEvent>(groups: AttendanceAud
   }
   return conflicts;
 }
-
-/** Unfinished or conflicting attendance earns no final hours. */
-export function auditWorkMinutes<T extends HoursEvent>(
-  group: AttendanceAuditGroup<T>, incomplete: boolean,
-): AuditWorkMinutes {
-  const unknown: AuditWorkMinutes = { workedMinutes: null, overtimeMinutes: null };
-  if (incomplete || auditSessionState(group) !== "completed") return unknown;
-  const result = calculateAuditGroup(group, new Date());
-  return { workedMinutes: Math.round(result.payableMinutes!), overtimeMinutes: Math.round(result.overtimeMinutes!) };
-}

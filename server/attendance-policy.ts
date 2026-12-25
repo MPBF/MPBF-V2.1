@@ -1,7 +1,7 @@
 import { eq, inArray } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { shift_definitions, system_settings } from "../shared/schema";
+import { system_settings } from "../shared/schema";
 import {
   ATTENDANCE_LOCATION_MAX_ACCURACY,
   DEFAULT_ATTENDANCE_POLICY,
@@ -190,25 +190,6 @@ export async function readAttendancePolicy(reader: Pick<typeof db, "select"> = d
     scheduledAttendance: false,
     sites: [] as FactorySite[],
   };
-}
-
-export async function readShiftAttendanceLocation(reader: Pick<typeof db, "select">, shiftId: string) {
-  const [shift] = await reader.select({
-    enabled: shift_definitions.geofence_enabled,
-    latitude: shift_definitions.geofence_center_lat,
-    longitude: shift_definitions.geofence_center_lng,
-    radiusMeters: shift_definitions.geofence_radius_meters,
-  }).from(shift_definitions).where(eq(shift_definitions.id, shiftId));
-  if (!shift?.enabled) return undefined;
-  const location = shiftLocationInput.safeParse({
-    latitude: shift.latitude === null ? null : Number(shift.latitude),
-    longitude: shift.longitude === null ? null : Number(shift.longitude),
-    radiusMeters: shift.radiusMeters,
-  });
-  if (!location.success) throw Object.assign(new Error("حدد موقعًا صالحًا لهذه الوردية من الموارد البشرية"), {
-    status: 409, code: "INVALID_GEOFENCE",
-  });
-  return location.data;
 }
 
 export async function resolveShiftAllowedSites(

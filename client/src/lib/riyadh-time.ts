@@ -1,5 +1,4 @@
 const RIYADH_TIME_ZONE = "Asia/Riyadh";
-const RIYADH_UTC_OFFSET = "+03:00";
 
 export function riyadhDateTimeInput(value = new Date()) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
@@ -13,8 +12,4 @@ export function riyadhDateTimeInput(value = new Date()) {
   }).formatToParts(value).map(({ type, value: part }) => [type, part]));
 
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
-}
-
-export function riyadhDateTimeToIso(value: string) {
-  return new Date(`${value}:00${RIYADH_UTC_OFFSET}`).toISOString();
 }
