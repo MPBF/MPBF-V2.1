@@ -1,6 +1,6 @@
 import { kgHundredths, kgString, type ProductionUser } from "../../shared/production";
 import { canManageMixing, type MixingInput, type MixingUpdateInput } from "../../shared/raw-mixing";
-import { mutate, one, rows, ProductionError, type Connection, type ConnectionPool } from "./core";
+import { mutate, one, ProductionError, type Connection, type ConnectionPool } from "./core";
 import { lockMixMachine } from "./mix-consumption";
 
 type StoredMix = {

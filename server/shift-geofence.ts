@@ -51,42 +51,10 @@ type ValidGeofence = {
 
 const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
-function optionalNumber(value: unknown): number | undefined {
-  if (value === null || value === undefined || value === "") return undefined;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : undefined;
-}
-
-function toBoolean(value: unknown): boolean {
-  return value === true || String(value).toLowerCase() === "true";
-}
-
-function nonNegativeMinutes(value: unknown): number {
-  const number = optionalNumber(value);
-  return number === undefined ? 0 : Math.max(0, number);
-}
-
 export function parseTimeMinutes(value: string): number | null {
   const match = String(value || "").trim().match(TIME_PATTERN);
   if (!match) return null;
   return Number(match[1]) * 60 + Number(match[2]);
-}
-
-export function riyadhNowMinutes(now = new Date()): number {
-  const parts = new Intl.DateTimeFormat("en", {
-    timeZone: "Asia/Riyadh",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(now);
-  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? "0");
-  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? "0");
-  return hour * 60 + minute;
-}
-
-export function currentShiftWindow(shift: ShiftDefinition, now = new Date()): ShiftWindow | null {
-  const occurrence = currentShiftOccurrence(shift, now);
-  return occurrence ? { start: occurrence.start, end: occurrence.end } : null;
 }
 
 export function currentShiftOccurrence(shift: ShiftDefinition, now = new Date()): ShiftOccurrence | null {
@@ -121,65 +89,12 @@ export function currentShiftOccurrence(shift: ShiftDefinition, now = new Date())
   return null;
 }
 
-export function parseWorkShifts(raw: unknown): ShiftDefinition[] {
-  try {
-    const data = typeof raw === "string" ? JSON.parse(raw) : raw;
-    if (!Array.isArray(data)) return [];
-    return data.map((item) => ({
-      id: String(item?.id ?? ""),
-      nameAr: typeof item?.name_ar === "string" ? item.name_ar.trim() || undefined : undefined,
-      nameEn: typeof item?.name_en === "string" ? item.name_en.trim() || undefined : undefined,
-      startTime: String(item?.start_time ?? "").trim(),
-      endTime: String(item?.end_time ?? "").trim(),
-      earlyCheckinMinutes: nonNegativeMinutes(item?.early_checkin_minutes),
-      lateCheckinMinutes: item?.late_checkin_minutes === undefined ? 120 : nonNegativeMinutes(item?.late_checkin_minutes),
-      lateCheckoutMinutes: nonNegativeMinutes(item?.late_checkout_minutes),
-      geofenceEnabled: toBoolean(item?.geofence_enabled),
-      geofenceCenterLat: optionalNumber(item?.geofence_center_lat),
-      geofenceCenterLng: optionalNumber(item?.geofence_center_lng),
-      geofenceRadiusMeters: optionalNumber(item?.geofence_radius_meters),
-    }));
-  } catch {
-    return [];
-  }
-}
-
-function isMinutesInWindow(nowMinutes: number, startMinutes: number, endMinutes: number): boolean {
-  if (startMinutes <= endMinutes) return nowMinutes >= startMinutes && nowMinutes <= endMinutes;
-  return nowMinutes >= startMinutes || nowMinutes <= endMinutes;
-}
-
-export function resolveActiveShift(shifts: ShiftDefinition[], nowMinutes: number): ShiftDefinition | null {
-  for (const shift of shifts) {
-    const start = parseTimeMinutes(shift.startTime);
-    const end = parseTimeMinutes(shift.endTime);
-    if (start === null || end === null) continue;
-    const windowStart = (start - shift.earlyCheckinMinutes + 1440) % 1440;
-    const windowEnd = (end + shift.lateCheckoutMinutes) % 1440;
-    if (isMinutesInWindow(nowMinutes, windowStart, windowEnd)) return shift;
-  }
-  return null;
-}
-
 export function validGeofence(shift: ShiftDefinition): ValidGeofence | null {
   const { geofenceCenterLat: lat, geofenceCenterLng: lng, geofenceRadiusMeters: radius } = shift;
   if (lat === undefined || lat < -90 || lat > 90) return null;
   if (lng === undefined || lng < -180 || lng > 180) return null;
   if (radius === undefined || radius < 20 || radius > 5000) return null;
   return { centerLat: lat, centerLng: lng, radiusMeters: radius };
-}
-
-export function toActiveShift(shift: ShiftDefinition | null): ActiveShift | null {
-  if (!shift) return null;
-  const geofence = shift.geofenceEnabled ? validGeofence(shift) : null;
-  return {
-    id: shift.id,
-    name: shift.nameAr || shift.nameEn || "الوردية الحالية",
-    startTime: shift.startTime,
-    endTime: shift.endTime,
-    geofenceStatus: !shift.geofenceEnabled ? "disabled" : geofence ? "enabled" : "invalid",
-    radiusMeters: geofence ? Math.round(geofence.radiusMeters) : null,
-  };
 }
 
 export function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {

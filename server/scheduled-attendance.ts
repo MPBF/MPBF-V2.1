@@ -29,26 +29,6 @@ export const factoryDayShift: ShiftDefinition = {
   geofenceEnabled: false,
 };
 
-export const factoryNightShift: ShiftDefinition = {
-  id: "factory-night",
-  nameAr: "الوردية الليلية",
-  nameEn: "Night shift",
-  startTime: "19:00",
-  endTime: "03:00",
-  expectedCheckoutTime: "03:00",
-  cutoffTime: "07:00",
-  earlyCheckinMinutes: 60,
-  lateCheckinMinutes: 120,
-  lateCheckoutMinutes: 240,
-  breakMinutes: 60,
-  breakWindowStart: "21:00",
-  breakWindowEnd: "02:00",
-  breakMode: "paid_within_limit",
-  overtimeEnabled: true,
-  overtimeMaxMinutes: 240,
-  geofenceEnabled: false,
-};
-
 export type FactoryShiftDefaults = {
   dailyBasicHours?: number;
   overtimeMultiplier?: number;

@@ -4,63 +4,6 @@ export interface ExtractedColor {
   label?: string;
 }
 
-export function removeBackground(
-  imageUrl: string,
-  threshold: number = 30,
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const img = new window.Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      try {
-        const canvas = document.createElement("canvas");
-        canvas.width = img.width;
-        canvas.height = img.height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return reject(new Error("Canvas not supported"));
-
-        ctx.drawImage(img, 0, 0);
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const data = imageData.data;
-
-        const corners = [
-          getPixel(data, 0, 0, canvas.width),
-          getPixel(data, canvas.width - 1, 0, canvas.width),
-          getPixel(data, 0, canvas.height - 1, canvas.width),
-          getPixel(data, canvas.width - 1, canvas.height - 1, canvas.width),
-        ];
-
-        const bgColor = averageColor(corners);
-
-        for (let i = 0; i < data.length; i += 4) {
-          const r = data[i],
-            g = data[i + 1],
-            b = data[i + 2];
-          const dist = Math.sqrt(
-            (r - bgColor.r) ** 2 + (g - bgColor.g) ** 2 + (b - bgColor.b) ** 2,
-          );
-          if (dist < threshold) {
-            data[i + 3] = 0;
-          } else if (dist < threshold * 1.5) {
-            data[i + 3] = Math.round(
-              ((dist - threshold) / (threshold * 0.5)) * 255,
-            );
-          }
-        }
-
-        ctx.putImageData(imageData, 0, 0);
-        resolve(canvas.toDataURL("image/png"));
-      } catch (err) {
-        reject(
-          err instanceof Error ? err : new Error("Failed to process image"),
-        );
-      }
-    };
-    img.onerror = () => reject(new Error("Failed to load image"));
-    img.src = imageUrl;
-  });
-}
-
 /**
  * Options that control how dominant colors are extracted from an image.
  * - `mergeDistance`: perceptual (CIELAB ΔE) threshold below which two colors are
@@ -395,40 +338,6 @@ function rgbToLab(r: number, g: number, b: number): [number, number, number] {
   return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
 }
 
-function getPixel(
-  data: Uint8ClampedArray,
-  x: number,
-  y: number,
-  width: number,
-) {
-  const i = (y * width + x) * 4;
-  return { r: data[i], g: data[i + 1], b: data[i + 2] };
-}
-
-function averageColor(colors: Array<{ r: number; g: number; b: number }>) {
-  const sum = colors.reduce(
-    (acc, c) => ({ r: acc.r + c.r, g: acc.g + c.g, b: acc.b + c.b }),
-    { r: 0, g: 0, b: 0 },
-  );
-  const n = colors.length;
-  return {
-    r: Math.round(sum.r / n),
-    g: Math.round(sum.g / n),
-    b: Math.round(sum.b / n),
-  };
-}
-
 function rgbToHex(r: number, g: number, b: number): string {
   return "#" + [r, g, b].map((c) => c.toString(16).padStart(2, "0")).join("");
-}
-
-function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
-  const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-  return result
-    ? {
-        r: parseInt(result[1], 16),
-        g: parseInt(result[2], 16),
-        b: parseInt(result[3], 16),
-      }
-    : null;
 }

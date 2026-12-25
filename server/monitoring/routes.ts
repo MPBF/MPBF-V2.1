@@ -133,9 +133,9 @@ export function createMonitoringRouter(db: Database = pool as unknown as Databas
       db.query(`SELECT enabled, (waba_id IS NOT NULL AND waba_id <> '') AS has_waba, (phone_number_id IS NOT NULL AND phone_number_id <> '') AS has_phone FROM notification_settings WHERE id=1`).catch(() => ({ rows: [] })),
       db.query(`
         SELECT
-          (SELECT count(*)::int FROM integration_api_keys WHERE is_active = true) AS active_keys,
-          (SELECT count(*)::int FROM integration_webhooks WHERE is_active = true) AS active_webhooks,
-          (SELECT count(*)::int FROM integration_mcp_servers WHERE is_active = true) AS active_mcp
+          (SELECT count(*)::int FROM integration_api_keys WHERE revoked_at IS NULL AND expires_at > now()) AS active_keys,
+          (SELECT count(*)::int FROM integration_webhooks WHERE enabled = true) AS active_webhooks,
+          (SELECT count(*)::int FROM integration_mcp_servers WHERE enabled = true) AS active_mcp
       `).catch(() => ({ rows: [] })),
       db.query(`SELECT count(*)::int AS total, count(*) FILTER (WHERE status = 'active')::int AS active FROM users`).catch(() => ({ rows: [] })),
       db.query(`SELECT count(*)::int AS total FROM orders`).catch(() => ({ rows: [] })),

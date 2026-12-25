@@ -161,11 +161,6 @@ export function officialHolidaysForMonth(
     .map((entry) => ({ ...entry }));
 }
 
-export function officialHolidayTypeLabel(type: OfficialHolidayType, english = false): string {
-  const meta = OFFICIAL_HOLIDAY_TYPE_META[type];
-  return english ? meta.en : meta.ar;
-}
-
 export function overtimeSourceLabel(
   source: OvertimeSource | null | undefined,
   english = false,
