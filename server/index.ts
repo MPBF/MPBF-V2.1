@@ -15,6 +15,7 @@ import { createSmsWebhook } from "./notifications/sms";
 import { createWhatsAppBridge, startWhatsAppArchiveWorker } from "./notifications/bridge";
 import { createMcpServerRouter } from "./integrations/mcp-server";
 import type { Database } from "./integrations/common";
+import { setWebhookDatabase } from "./integrations/events";
 import { apiErrorHandler } from "./middleware/api-error-handler";
 import { createLegacyDomainRedirect } from "./middleware/legacy-domain-redirect";
 import { monitoringMiddleware } from "./monitoring/tracker";
@@ -143,6 +144,7 @@ async function start() {
     });
   });
 
+  setWebhookDatabase(pool as unknown as Database);
   stopAttendanceExpiry = startAttendanceSessionExpiry();
   stopNotifications = startNotificationWorker(pool as unknown as Database);
   stopWhatsAppArchive = startWhatsAppArchiveWorker(pool as unknown as Database);

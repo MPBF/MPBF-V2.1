@@ -1,6 +1,6 @@
 import type { CustomerDeliveryRecord, DeliveryInput, DeliveryStock, FinishedDelivery, ProductionUser } from "../../shared/production";
 import { kgHundredths, kgString } from "../../shared/production";
-import { execution, lockOrders, mutate, one, permission, ProductionError, rows, type Connection, type ConnectionPool } from "./core";
+import { execution, lockOrders, mutate, queueEvent, one, permission, ProductionError, rows, type Connection, type ConnectionPool } from "./core";
 
 export class FinishedDeliveryService {
   constructor(readonly pool: ConnectionPool) {}
@@ -57,6 +57,8 @@ export class FinishedDeliveryService {
         await tx.query("INSERT INTO factory_delivery_movements(delivery_item_id,inventory_id,quantity_kg) VALUES($1,$2,$3)", [line.id, balance.id, quantity]);
         savedItems.push(line);
       }
+      queueEvent(tx, "warehouse.delivery_created", { delivery_id: saved.id, voucher_number: saved.voucher_number,
+        customer_id: saved.customer_id, items: savedItems.map(line => ({ production_order_id: line.production_order_id, quantity_kg: line.quantity_kg })) });
       return { ...saved, items: savedItems };
     });
   }

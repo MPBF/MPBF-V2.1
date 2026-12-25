@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { hasProductionPermission, type ProductSnapshot, type ProductionUser } from "../../shared/production";
 import { masterBatchJSON } from "./read-queries";
+import type { WebhookEventType } from "../../shared/notifications";
+import { emitWebhookEvent } from "../integrations/events";
 
 export interface Connection {
   query(text: string, values?: any[]): Promise<{ rows: any[] }>;
@@ -38,6 +40,11 @@ function canonical(value: unknown): string {
     .sort(([a], [b]) => a.localeCompare(b)).map(([key, val]) => `${JSON.stringify(key)}:${canonical(val)}`).join(",")}}`;
   return JSON.stringify(value) ?? "null";
 }
+const pendingEvents = new WeakMap<Connection, [WebhookEventType, Record<string, unknown>][]>();
+/** Sent by mutate only after a fresh commit: never on rollback or request replay. */
+export function queueEvent(tx: Connection, type: WebhookEventType, data: Record<string, unknown>) {
+  pendingEvents.get(tx)?.push([type, data]);
+}
 export async function mutate<T>(pool: ConnectionPool, actor: ProductionUser, operation: string,
   input: { request_id: string }, action: (tx: Connection) => Promise<T>): Promise<T> {
   const tx = await pool.connect();
@@ -56,15 +63,18 @@ export async function mutate<T>(pool: ConnectionPool, actor: ProductionUser, ope
       await tx.query("COMMIT");
       return previous.result;
     }
+    const events: [WebhookEventType, Record<string, unknown>][] = [];
+    pendingEvents.set(tx, events);
     const result = await action(tx);
     await tx.query("INSERT INTO factory_operations(actor_id,request_id,operation,fingerprint,result) VALUES($1,$2,$3,$4,$5::jsonb)",
       [actor.id, input.request_id, operation, fingerprint, JSON.stringify(result)]);
     await tx.query("COMMIT");
+    for (const [type, data] of events) emitWebhookEvent(type, data);
     return result;
   } catch (error) {
     await tx.query("ROLLBACK").catch(() => {});
     throw error;
-  } finally { tx.release(); }
+  } finally { pendingEvents.delete(tx); tx.release(); }
 }
 export async function lockOrders(tx: Connection, ids: number[], running = true) {
   const sorted = [...new Set(ids)].sort((a, b) => a - b);

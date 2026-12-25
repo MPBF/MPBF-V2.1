@@ -1,6 +1,6 @@
 import { kgHundredths, kgString, type ProductionUser, type ReceiptInput } from "../../shared/production";
 import { normalizeReceiptQuantity, ReceiptQuantityError } from "../../shared/receipt-draft";
-import { available, execution, lockOrders, mutate, one, permission, ProductionError, rows, type ConnectionPool } from "./core";
+import { available, execution, lockOrders, mutate, queueEvent, one, permission, ProductionError, rows, type ConnectionPool } from "./core";
 import { receiptSelect } from "./read-queries";
 
 export class ProductionWarehouseService {
@@ -60,6 +60,8 @@ export class ProductionWarehouseService {
       const receipt = await one<{ id: number; voucher_number: string }>(tx,
         "INSERT INTO factory_receipts(id,voucher_number,created_by,notes) VALUES($1,$2,$3,$4) RETURNING *",
         [id, `FP-Rec${receipt_sequence.padStart(4, "0")}`, actor.id, input.notes ?? null]);
+      queueEvent(tx, "warehouse.receipt_created", { receipt_id: receipt.id, voucher_number: receipt.voucher_number,
+        items: items.map(({ production_order_id, quantity_kg }) => ({ production_order_id, quantity_kg })) });
       for (const [index, item] of items.entries()) {
         const exec = await execution(tx, item.production_order_id);
         const weight = kgString(kgHundredths(item.quantity_kg));

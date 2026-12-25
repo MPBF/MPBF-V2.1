@@ -1,3 +1,4 @@
+import { emitWebhookEvent } from "./integrations/events";
 import {
   administrative_requests,
   attendance_events,
@@ -416,6 +417,7 @@ router.post("/attendance", handle(async (req, res) => {
   const storedLongitude = String(input.longitude ?? 0);
   const storedAccuracy = String(Math.min(Math.round((input.accuracy ?? 0) * 100) / 100, MAX_STORED_ACCURACY));
   const userId = req.user!.id;
+  let recorded: { session_id: number; occurred_at: Date } | undefined;
   await db.transaction(async (tx) => {
     // Serialize actions per employee so simultaneous requests cannot skip a state.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${18497}, ${userId})`);
@@ -507,6 +509,7 @@ router.post("/attendance", handle(async (req, res) => {
         site_name: matchedSite?.name ?? null,
         site_distance_meters: matchedSite?.distanceMeters ?? null,
       });
+      recorded = { session_id: created.id, occurred_at: created.check_in_at };
       return;
     }
 
@@ -579,6 +582,7 @@ router.post("/attendance", handle(async (req, res) => {
         site_name: matchedSite?.name ?? null,
         site_distance_meters: matchedSite?.distanceMeters ?? null,
       });
+      recorded = { session_id: session.id, occurred_at: closed.check_out_at! };
       return;
     }
     await tx.insert(attendance_events).values({
@@ -595,6 +599,8 @@ router.post("/attendance", handle(async (req, res) => {
       site_distance_meters: matchedSite?.distanceMeters ?? null,
     });
   });
+  if (recorded) emitWebhookEvent(input.action === "check_in" ? "attendance.checked_in" : "attendance.checked_out",
+    { user_id: userId, ...recorded, source: "self" });
   res.json({ success: true });
 }));
 

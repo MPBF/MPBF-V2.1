@@ -1,3 +1,4 @@
+import { emitWebhookEvent } from "./integrations/events";
 import { administrative_requests, attendance_correction_logs, attendance_day_exceptions, attendance_events, attendance_sessions, sections, shift_definitions, system_settings, user_shift_assignments, user_violations, users } from "@shared/schema";
 import { and, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import { Router, type NextFunction, type Request, type Response } from "express";
@@ -768,6 +769,9 @@ router.post("/attendance-sessions/:id/checkout", handle(async (req, res) => {
     return { event };
   });
   if (created.error) return res.status(created.error.status).json({ message: created.error.message });
+  const { event } = created;
+  emitWebhookEvent("attendance.checked_out",
+    { user_id: event!.user_id, session_id: event!.session_id, occurred_at: event!.occurred_at, source: "manual" });
   res.status(201).json(created.event);
 }));
 

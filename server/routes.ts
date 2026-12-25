@@ -2,6 +2,7 @@ import { productionRoleBindingSchema } from "../shared/production-role";
 import { ensureProductionRoleBinding, resolveProductionRoleBinding, saveProductionRoleBinding, productionRoleSettingPrefix } from "./production-role";
 import { Router, type Request, type Response } from "express";
 import { releaseOrderToProduction } from "./order-production-release";
+import { emitWebhookEvent } from "./integrations/events";
 import { deleteOrderProduction, lockOrderProductionDeletion } from "./order-production-delete";
 import { deleteOrdersAtomically } from "./order-bulk-delete";
 import { ORDER_PRODUCTION_RELEASE_STATUSES } from "../shared/order-production-release";
@@ -1164,6 +1165,7 @@ router.post("/orders/with-items", ordersWrite, async (req, res, next) => {
       }
       return { order, production_orders: createdLines };
     });
+    emitWebhookEvent("order.created", { order_id: result.order.id, order_number: result.order.order_number, customer_id: result.order.customer_id });
     res.status(201).json(result);
   } catch (error) {
     if ((error as { code?: string }).code === "23505") {
@@ -1797,6 +1799,7 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
           const body = parsed(schemas[path].strict(), input);
           return tx.insert(orders).values(body).returning();
         });
+        emitWebhookEvent("order.created", { order_id: row[0].id, order_number: row[0].order_number, customer_id: row[0].customer_id });
         return res.status(201).json(row[0]);
       }
       if (path === "system-settings") {
@@ -2082,8 +2085,13 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
         return res.status(400).json({ message: "رقم الطلب والعميل ثابتان بعد الإنشاء؛ استخدم تعديل الطلب لتغيير بنوده" });
       }
       const body = parsed(schemas[path].strict().partial(), input);
+      const [before] = path === "orders" && body.status
+        ? await db.select({ status: orders.status }).from(orders).where(eq(orders.id, key as number)).limit(1)
+        : [];
       const row: any[] = (await db.update(table).set(body).where(eq(table.id, key)).returning()) as any;
       if (!row[0]) return res.status(404).json({ message: "العنصر غير موجود" });
+      if (before && before.status !== row[0].status)
+        emitWebhookEvent("order.status_changed", { order_id: row[0].id, previous_status: before.status, status: row[0].status });
       res.json(row[0]);
     } catch (error) { next(error); }
   });
