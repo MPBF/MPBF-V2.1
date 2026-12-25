@@ -1,3 +1,4 @@
+import { emitWebhookEvent } from "./integrations/events";
 import { pool } from "./db";
 import type { Connection, ConnectionPool } from "./production/core";
 import { validateOrderRelease } from "./order-production-release";
@@ -38,10 +39,11 @@ export async function applyOrderActions(action: OrderWorkspaceAction, items: Ord
   if (!ORDER_WORKSPACE_ACTIONS.includes(action)) throw new WorkspaceError("إجراء غير صالح.", "Invalid action.", 400);
   const ids = idsFor(items);
   const expected = new Map(items.map(item => [item.id, item.expected_status]));
-  return transaction(source, async client => {
+  const changed: LockedOrder[] = [];
+  const target = action === "release" ? "for_production" : action === "pause" ? "paused" : "cancelled";
+  const result = await transaction(source, async client => {
+    changed.length = 0;
     const records = await lockOrders(client, ids);
-    const changed: LockedOrder[] = [];
-    const target = action === "release" ? "for_production" : action === "pause" ? "paused" : "cancelled";
     // Validate every selected row before any mutation. Other clients see only the complete commit.
     for (const order of records) {
       try {
@@ -66,6 +68,8 @@ export async function applyOrderActions(action: OrderWorkspaceAction, items: Ord
     return { orders: records.map(order => changedIds.has(order.id)
       ? { ...order, previous_status: order.status, status: target } : order) };
   });
+  for (const order of changed) emitWebhookEvent("order.status_changed", { order_id: order.id, previous_status: order.status, status: target });
+  return result;
 }
 
 export async function moveOrderFolders(folder: OrderDisplayFolder, items: OrderFolderItem[], actorId: number, source: ConnectionPool = pool) {

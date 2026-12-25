@@ -1,4 +1,5 @@
 import { pool } from "./db";
+import { emitWebhookEvent } from "./integrations/events";
 import type { Connection, ConnectionPool } from "./production/core";
 import { canReleaseOrderToProduction, type OrderProductionReleaseStatus } from "../shared/order-production-release";
 
@@ -22,6 +23,7 @@ export async function releaseOrderToProduction(
       "UPDATE orders SET previous_status=status,status='for_production' WHERE id=$1 RETURNING id,status,previous_status", [id],
     );
     await client.query("COMMIT");
+    emitWebhookEvent("order.status_changed", { order_id: id, previous_status: order.status, status: "for_production" });
     return { order: updated };
   } catch (error) {
     await client.query("ROLLBACK");

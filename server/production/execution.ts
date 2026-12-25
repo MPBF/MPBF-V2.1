@@ -2,7 +2,7 @@ import {
   eligibleForCutting, filmRollReachesTarget, isPlasticRoll, kgHundredths, kgString, stageAfterFilm, stageAfterPrinting,
   type FilmInput, type ProductionRollRecord, type ProductionUser, type ProductionStage,
 } from "../../shared/production";
-import { available, execution, lockOrders, mutate, one, permission, productSnapshot, ProductionError, rows, type Connection, type ConnectionPool, type LockedOrder } from "./core";
+import { available, execution, lockOrders, mutate, one, permission, queueEvent, productSnapshot, ProductionError, rows, type Connection, type ConnectionPool, type LockedOrder } from "./core";
 import { machine } from "./machines";
 import { productionRollNumber } from "../order-number";
 import { consumeMixes, lockMixMachine } from "./mix-consumption";
@@ -23,6 +23,8 @@ export class ProductionExecutionService {
         VALUES($1,$2,$3,$4::jsonb,$5,$6,$7)`, [id, product.id, product.item_id, JSON.stringify(product), is_printed, rollProduct, actor.id]);
       await tx.query("UPDATE production_orders SET status='active' WHERE id=$1", [id]);
       await tx.query("UPDATE orders SET status='in_production' WHERE id=$1", [order.order_id]);
+      if (order.order_status !== "in_production")
+        queueEvent(tx, "order.status_changed", { order_id: order.order_id, previous_status: order.order_status, status: "in_production" });
       return { production_order_id: id, started: true };
     });
   }
@@ -59,6 +61,8 @@ export class ProductionExecutionService {
       const mix_tracking = await consumeMixes(tx, roll.id, filmMachine.id, kgString(amount));
       if (isLastRoll) await this.close(tx, id, actor.id);
       await recompute(tx, order);
+      queueEvent(tx, "production.roll_recorded", { roll_id: roll.id, roll_number: roll.roll_number,
+        production_order_id: id, weight_kg: roll.weight_kg, stage: roll.stage });
       return { ...roll, mix_tracking };
     });
   }
@@ -103,6 +107,8 @@ export class ProductionExecutionService {
         WHERE id=$1 AND status IN ('for_production','in_production','waiting','on_hold','paused')
           AND NOT EXISTS(SELECT 1 FROM production_orders WHERE order_id=$1 AND status NOT IN ('completed','cancelled','archived'))
         RETURNING id`, [order.order_id]);
+      if (parentDone.length)
+        queueEvent(tx, "order.status_changed", { order_id: order.order_id, previous_status: order.order_status, status: "completed" });
       return { production_order_id: id, completed: true, closed_rolls, parent_order_completed: parentDone.length > 0 };
     });
   }
@@ -123,6 +129,7 @@ export class ProductionExecutionService {
         closed_production_orders += 1;
       }
       await tx.query("UPDATE orders SET status='completed' WHERE id=$1", [id]);
+      queueEvent(tx, "order.status_changed", { order_id: id, previous_status: parent.status, status: "completed" });
       return { order_id: id, completed: true, closed_production_orders, closed_rolls };
     });
   }
@@ -285,7 +292,10 @@ async function recompute(tx: Connection, order: LockedOrder) {
     await tx.query("DELETE FROM factory_queues WHERE production_order_id=$1 AND stage='printing'", [order.id]);
   if (completed) {
     await tx.query("DELETE FROM factory_queues WHERE production_order_id=$1", [order.id]);
-    await tx.query(`UPDATE orders SET status='completed' WHERE id=$1 AND status='in_production' AND
-      NOT EXISTS(SELECT 1 FROM production_orders WHERE order_id=$1 AND status NOT IN ('completed','cancelled','archived'))`, [order.order_id]);
+    const finished = await rows(tx, `UPDATE orders SET status='completed' WHERE id=$1 AND status='in_production' AND
+      NOT EXISTS(SELECT 1 FROM production_orders WHERE order_id=$1 AND status NOT IN ('completed','cancelled','archived'))
+      RETURNING id`, [order.order_id]);
+    if (finished.length)
+      queueEvent(tx, "order.status_changed", { order_id: order.order_id, previous_status: "in_production", status: "completed" });
   }
 }
