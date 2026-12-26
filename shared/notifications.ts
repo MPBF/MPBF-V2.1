@@ -7,6 +7,8 @@ export const INTEGRATION_SCOPES = [
   "warehouse:read",
   "machines:read",
   "attendance:read",
+  "products:read",
+  "erp:read",
   "mcp:access",
 ] as const;
 export const WEBHOOK_EVENT_TYPES = [

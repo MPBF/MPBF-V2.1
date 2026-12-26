@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import type { IntegrationScope, McpToolSummary } from "../../shared/notifications";
 import { endpoint, httpError, type Database } from "./common";
 import { hashKey } from "./security";
+import { MCP_DATA_TOOLS, registerDataTools } from "./mcp-data-tools";
 
 export const MCP_TOOL_CATALOG: McpToolSummary[] = [
   { name: "mpbf_system_overview", scope: "mcp:access", description: "Factory summary counts for active orders, production orders, customers, machines, and employees." },
@@ -13,8 +14,8 @@ export const MCP_TOOL_CATALOG: McpToolSummary[] = [
   { name: "mpbf_list_customers", scope: "customers:read", description: "List active customers with optional search query." },
   { name: "mpbf_list_inventory", scope: "warehouse:read", description: "Inspect finished goods inventory and active raw material balances (kg)." },
   { name: "mpbf_list_machines", scope: "machines:read", description: "List factory machines, types, sections, and operating status." },
-  { name: "mpbf_list_users", scope: "users:read", description: "List active employee directory names and usernames (no credentials)." },
   { name: "mpbf_attendance_summary", scope: "attendance:read", description: "Read recent daily attendance sessions by date." },
+  ...MCP_DATA_TOOLS,
 ];
 
 type AuthenticatedKey = {
@@ -80,7 +81,7 @@ export async function authenticateIntegrationBearer(
 function buildScopedMcpServer(db: Database, key: AuthenticatedKey) {
   const server = new McpServer({
     name: "mpbf-factory-erp",
-    version: "2.0.0",
+    version: "2.1.0",
   });
 
   const hasScope = (scope: IntegrationScope) => key.scopes.includes(scope);
@@ -274,30 +275,6 @@ function buildScopedMcpServer(db: Database, key: AuthenticatedKey) {
     );
   }
 
-  if (hasScope("users:read")) {
-    server.registerTool(
-      "mpbf_list_users",
-      {
-        title: "List Active Employees",
-        description: "List active employee IDs, usernames, and display names (no credentials or personal data).",
-        inputSchema: {
-          limit: z.number().int().min(1).max(100).default(50),
-          offset: z.number().int().min(0).default(0),
-        },
-        annotations: readOnlyAnnotations,
-      },
-      async ({ limit, offset }) => {
-        const { rows } = await db.query(
-          `SELECT id, username, display_name, display_name_ar
-           FROM users WHERE status = 'active'
-           ORDER BY id LIMIT $1 OFFSET $2`,
-          [limit, offset],
-        );
-        return jsonText({ rows, limit, offset });
-      },
-    );
-  }
-
   if (hasScope("attendance:read")) {
     server.registerTool(
       "mpbf_attendance_summary",
@@ -332,6 +309,8 @@ function buildScopedMcpServer(db: Database, key: AuthenticatedKey) {
     );
   }
 
+  registerDataTools(server, db, hasScope);
+
   return server;
 }
 
@@ -349,7 +328,7 @@ export function createMcpServerRouter(db: Database) {
       protocol: "mcp",
       transport: "streamable-http",
       server: "mpbf-factory-erp",
-      version: "2.0.0",
+      version: "2.1.0",
       auth: "Bearer mpbf_<key> (requires scope mcp:access)",
       tools_count: MCP_TOOL_CATALOG.length,
     });
