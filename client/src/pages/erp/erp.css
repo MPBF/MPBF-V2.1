@@ -18,3 +18,5 @@
 .erp-totals dd { margin: 0; font-weight: 800; }
 .erp-pager { display: flex; justify-content: center; align-items: center; gap: 12px; }
 .erp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.erp-pick { display: grid; gap: 4px; min-width: 260px; }
+.erp-pick input, .erp-pick select { width: 100%; min-width: 0; }
