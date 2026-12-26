@@ -8,6 +8,8 @@ const GENERIC = new Set(("شركه موسسه محل محلات مصنع مرك�
   "حلويات صيدليه صيدليات اسواق سوق تموينات مغسله كافيه مقهي مجموعه company co est establishment trading factory restaurant " +
   "shop store market center centre group ltd llc branch cafe bakery sweets pharmacy the and").split(" "));
 const GENERIC_WEIGHT = 0.15;
+/** Below this, two names have too little in common to be worth offering. */
+const WEAKEST = 0.35;
 
 export function normalizeName(value: string) {
   return value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f\u064b-\u065f\u0670\u0640]/g, "")
@@ -70,7 +72,7 @@ export function buildMatcher(customers: MatchCustomer[], ownTaxNumber: string | 
       if (found.has(customer.id)) continue;
       let score = 0;
       for (const candidate of customer.names) score = Math.max(score, similarity(name, candidate));
-      if (score >= 0.6) found.set(customer.id, { customer_id: customer.id, score: Math.round(score * 100) / 100, by: "name" });
+      if (score >= WEAKEST) found.set(customer.id, { customer_id: customer.id, score: Math.round(score * 100) / 100, by: "name" });
     }
     return [...found.values()].sort((a, b) => b.score - a.score || a.customer_id.localeCompare(b.customer_id)).slice(0, 3);
   };

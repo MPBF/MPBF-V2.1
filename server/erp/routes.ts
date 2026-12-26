@@ -49,12 +49,17 @@ router.get("/links", handle(async (_req, res) => {
     pool.query("SELECT tax_number FROM company_profile ORDER BY id LIMIT 1"),
   ]);
   const suggest = buildMatcher(customers.rows, profile.rows[0]?.tax_number?.trim() || null);
+  const byId = new Map(customers.rows.map(c => [c.id, c]));
+  /** How well a saved pair matches, so doubtful links can be audited. */
+  const linkedScore = (name: string, customerId: string) =>
+    buildMatcher([byId.get(customerId)])({ name, tax_numbers: [] })[0]?.score ?? 0;
   res.json({
     customers: customers.rows.map(c => ({ id: c.id, name: c.name, name_ar: c.name_ar })),
     accounts: accounts.rows.map(a => ({
       account_key: a.account_key, name: a.name, movements: a.movements,
       customer_id: a.customer_id ?? null,
       renamed: Boolean(a.customer_id) && a.linked_name !== a.name,
+      linked_score: a.customer_id ? linkedScore(a.name, a.customer_id) : null,
       suggestions: a.customer_id ? [] : suggest({ name: a.name, tax_numbers: a.tax_numbers ?? [] }),
     })),
   });
@@ -79,6 +84,12 @@ router.post("/links", handle(async (req, res) => {
   if (result.saved !== items.length)
     return res.status(409).json({ message: "تغيرت البيانات؛ حدّث الصفحة ثم أعد المحاولة", message_en: "Data changed; refresh and retry" });
   res.json(result);
+}));
+
+router.post("/links/unlink", handle(async (req, res) => {
+  const { keys } = z.object({ keys: z.array(accountKey).min(1).max(2000) }).strict().parse(req.body);
+  const { rowCount } = await pool.query("DELETE FROM erp_account_links WHERE account_key=ANY($1::int[])", [keys]);
+  res.json({ removed: rowCount });
 }));
 
 router.delete("/links/:key", handle(async (req, res) => {
