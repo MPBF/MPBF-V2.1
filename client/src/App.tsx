@@ -1,6 +1,6 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Activity, ArrowRight, BellRing, Boxes, CheckCircle2, ClipboardList, Copy, Database, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound } from "lucide-react";
+import { Activity, ArrowRight, BellRing, Boxes, CheckCircle2, ClipboardList, Copy, Database, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound , Building2 } from "lucide-react";
 import { NOTIFICATION_PERMISSIONS } from "../../shared/notifications";
 import { PUNCHING_TYPE_OPTIONS } from "../../shared/customer-product-fields";
 import { NotificationUnread, useNotificationUnread } from "./components/NotificationUnread";
@@ -47,6 +47,8 @@ const WarehousePage = lazy(() => import("./pages/warehouse/WarehousePage"));
 const OrderCreateModal = lazy(() => import("./components/OrderCreateModal"));
 const CustomerProductModal = lazy(() => import("./components/CustomerProductModal"));
 const LegacyCustomerProductsTab = lazy(() => import("./components/LegacyCustomerProductsTab"));
+const ErpCustomersTab = lazy(() => import("./pages/erp/ErpCustomersTab"));
+const ErpStatementTab = lazy(() => import("./pages/erp/ErpStatementTab"));
 const CustomerModal = lazy(() => import("./components/CustomerModal"));
 const LazyCustomerOrderHistory = lazy(() => import("./components/CustomerOrderHistory"));
 function CustomerOrderHistory(props: ComponentProps<typeof LazyCustomerOrderHistory>) {
@@ -939,22 +941,31 @@ function CustomersPage({ user }: { user: Row }) {
   const canViewLegacy = can(user, legacyDatabaseRead);
   const canWriteProducts = can(user, configs.products.write);
   const canViewCustomers = can(user, configs.customers.read);
+  const canViewErp = can(user, ["admin"]);
   const requestedTab = searchParams.get("tab");
-  const tab: "customers" | "products" | "legacy" =
-    requestedTab === "legacy" && canViewLegacy
-      ? "legacy"
-      : requestedTab === "products" && canViewCustomers
-        ? "products"
-        : canViewCustomers
-          ? "customers"
-          : canViewLegacy
-            ? "legacy"
-            : "customers";
-  const selectTab = (next: "customers" | "products" | "legacy") => {
+  type CustomerTab = "customers" | "products" | "legacy" | "erp-customers" | "erp-statement";
+  const tab: CustomerTab =
+    canViewErp && (requestedTab === "erp-customers" || requestedTab === "erp-statement")
+      ? requestedTab
+      : requestedTab === "legacy" && canViewLegacy
+        ? "legacy"
+        : requestedTab === "products" && canViewCustomers
+          ? "products"
+          : canViewCustomers
+            ? "customers"
+            : canViewLegacy
+              ? "legacy"
+              : "customers";
+  const erpAccount = Number(searchParams.get("account")) || null;
+  const selectTab = (next: CustomerTab, account?: number | null) => {
     setSearchParams((previous) => {
       const updated = new URLSearchParams(previous);
-      if (next === "products" || next === "legacy") updated.set("tab", next);
-      else updated.delete("tab");
+      if (next === "customers") updated.delete("tab");
+      else updated.set("tab", next);
+      if (account !== undefined) {
+        if (account) updated.set("account", String(account));
+        else updated.delete("account");
+      }
       return updated;
     });
   };
@@ -965,9 +976,15 @@ function CustomersPage({ user }: { user: Row }) {
       {canViewCustomers && <button id="customer-tab-customers" type="button" role="tab" aria-controls="customer-panel-customers" aria-selected={tab === "customers"} className={tab === "customers" ? "active" : ""} onClick={() => selectTab("customers")}><Users size={17} />{" "}{translate("العملاء")}</button>}
       {canViewCustomers && <button id="customer-tab-products" type="button" role="tab" aria-controls="customer-panel-products" aria-selected={tab === "products"} className={tab === "products" ? "active" : ""} onClick={() => selectTab("products")}><Boxes size={17} />{" "}{translate("منتجات العملاء")}</button>}
       {canViewLegacy && <button id="customer-tab-legacy" type="button" role="tab" aria-controls="customer-panel-legacy" aria-selected={tab === "legacy"} className={tab === "legacy" ? "active" : ""} onClick={() => selectTab("legacy")}><Database size={17} />{" "}{translate("القاعدة القديمة")}</button>}
+      {canViewErp && <button id="customer-tab-erp-customers" type="button" role="tab" aria-controls="customer-panel-erp-customers" aria-selected={tab === "erp-customers"} className={tab === "erp-customers" ? "active" : ""} onClick={() => selectTab("erp-customers")}><Building2 size={17} />{" "}{i18n.language === "en" ? "ERP customers" : "عملاء نظام ERP"}</button>}
+      {canViewErp && <button id="customer-tab-erp-statement" type="button" role="tab" aria-controls="customer-panel-erp-statement" aria-selected={tab === "erp-statement"} className={tab === "erp-statement" ? "active" : ""} onClick={() => selectTab("erp-statement")}><FileText size={17} />{" "}{i18n.language === "en" ? "ERP statement" : "كشف حساب ERP"}</button>}
     </div>
     <div id={`customer-panel-${tab}`} role="tabpanel" aria-labelledby={`customer-tab-${tab}`}>
-      {tab === "legacy" ? (
+      {tab === "erp-customers" ? (
+        <DeferredContent><ErpCustomersTab refreshToken={refreshToken} onStatement={(key) => selectTab("erp-statement", key)} /></DeferredContent>
+      ) : tab === "erp-statement" ? (
+        <DeferredContent><ErpStatementTab refreshToken={refreshToken} accountKey={erpAccount} onAccount={(key) => selectTab("erp-statement", key)} /></DeferredContent>
+      ) : tab === "legacy" ? (
         <DeferredContent>
           <LegacyCustomerProductsTab
             refreshToken={refreshToken}

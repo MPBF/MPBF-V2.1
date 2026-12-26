@@ -77,6 +77,7 @@ import { createMonitoringRouter } from "./monitoring/routes";
 import { createMyOrdersRouter } from "./my-orders/routes";
 import { createNotificationsRouter } from "./notifications/routes";
 import legacyRouter from "./legacy-routes";
+import erpRouter from "./erp/routes";
 
 const router = Router();
 router.use(createPublicOrderPrintRouter(getOrderDetails));
@@ -677,6 +678,7 @@ router.use("/monitoring", createMonitoringRouter());
 router.use("/my-orders", createMyOrdersRouter());
 router.use("/", createToolsRouter());
 router.use("/legacy", legacyRouter);
+router.use("/erp", erpRouter);
 type PublicBrandingPayload = {
   companyNameAr: string;
   companyNameEn: string;

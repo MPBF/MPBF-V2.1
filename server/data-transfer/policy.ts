@@ -36,7 +36,7 @@ export const policies: Record<string, {
   factory_mixes: { ar: "خلطات الخام", en: "Raw mixes", group: "warehouse", write: [] },
   factory_mix_items: { ar: "بنود الخلطات", en: "Mix lines", group: "warehouse", write: [] },
 };
-export const sensitiveName = /password|secret|token|session|credential|auth|permission|oauth|api.?key|connection|private.?key|salt|hash|^data_transfer_|^database_backup_|^pg_|^sql_|^drizzle|migration|operations|audit|^system_|^internal_|^ai_|^mcp_|^external_|^order_number_allocations$/i;
+export const sensitiveName = /password|secret|token|session|credential|auth|permission|oauth|api.?key|connection|private.?key|salt|hash|^data_transfer_|^database_backup_|^pg_|^sql_|^drizzle|migration|operations|audit|^system_|^internal_|^ai_|^mcp_|^external_|^order_number_allocations$|^erp_/i;
 export const protectedColumn = /password|secret|token|session|credential|auth|permission|api.?key|private.?key|replit_user_id|is_system_user/i;
 export const eligibleTable = (name: string) => ["users", "roles"].includes(name) || !sensitiveName.test(name);
 export const productDerived = new Set(["size_caption", "bag_weight_grams", "bags_per_kilo", "package_weight_kg", "is_printed"]);

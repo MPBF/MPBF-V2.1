@@ -1,0 +1,19 @@
+.erp-panel { padding: 14px; display: grid; gap: 12px; min-width: 0; }
+.erp-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.erp-toolbar label, .erp-import label { display: grid; gap: 4px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.erp-panel input:not([type="checkbox"]), .erp-panel select { min-height: 44px; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: var(--theme-app-field-input-surface); color: inherit; }
+.erp-toolbar > input[type="search"], .erp-grow { flex: 1 1 240px; }
+.erp-import summary { cursor: pointer; font-weight: 700; min-height: 32px; }
+.erp-import summary svg { display: inline; vertical-align: middle; }
+.erp-import form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding-top: 8px; }
+.erp-preview { padding: 8px 0; }
+.erp-error { color: var(--danger); }
+.erp-table { min-width: 860px; font-size: 13px; }
+.erp-table th, .erp-table td { padding: 8px; }
+.erp-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.erp-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 0; }
+.erp-totals div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.erp-totals dt { font-size: 12px; color: var(--muted); }
+.erp-totals dd { margin: 0; font-weight: 800; }
+.erp-pager { display: flex; justify-content: center; align-items: center; gap: 12px; }
+.erp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

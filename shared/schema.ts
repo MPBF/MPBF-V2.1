@@ -749,3 +749,4 @@ export type InsertCompanyProfile = z.infer<typeof insertCompanyProfileSchema>;
 export type InsertSystemSetting = z.infer<typeof insertSystemSettingSchema>;
 export * from "./integration-schema";
 export * from "./whatsapp-archive-schema";
+export * from "./erp-schema";
