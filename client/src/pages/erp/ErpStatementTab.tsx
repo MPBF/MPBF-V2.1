@@ -64,14 +64,14 @@ export default function ErpStatementTab({ refreshToken, accountKey, onAccount }:
   const filtered = useMemo(() => {
     const term = searchKey(search);
     return (statement?.rows ?? []).filter(r => (!type || r.type?.trim() === type) &&
-      (!term || searchKey([r.voucher, r.description, r.opposite, r.type, r.date].join(" ")).includes(term)));
+      (!term || searchKey([r.voucher, r.opposite, r.type, r.date].join(" ")).includes(term)));
   }, [statement, search, type]);
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE));
   const chosen = selected.size ? filtered.filter(r => selected.has(r.id)) : filtered;
   const partial = Boolean(statement) && chosen.length !== statement!.rows.length;
-  const headers = [tx("التاريخ", "Date"), tx("رقم السند", "Voucher"), tx("النوع", "Type"), tx("البيان", "Description"),
+  const headers = [tx("التاريخ", "Date"), tx("رقم السند", "Voucher"), tx("النوع", "Type"),
     tx("الحساب المقابل", "Opposite account"), tx("مدين", "Debit"), tx("دائن", "Credit"), tx("الرصيد", "Balance")];
-  const cells = (r: Move) => [r.date, r.voucher ?? "—", r.type ?? "—", r.description ?? "—", r.opposite ?? "—",
+  const cells = (r: Move) => [r.date, r.voucher ?? "—", r.type ?? "—", r.opposite ?? "—",
     amount(r.debit), amount(r.credit), balanceText(r.balance)];
 
   const print = () => statement && printReport({
@@ -79,7 +79,7 @@ export default function ErpStatementTab({ refreshToken, accountKey, onAccount }:
     meta: [[tx("الحساب", "Account"), label(statement.account)],
       [tx("من", "From"), from || tx("بداية السجل", "Beginning")], [tx("إلى", "To"), to || tx("آخر حركة", "Latest")],
       ...(partial ? [[tx("ملاحظة", "Note"), tx("حركات مختارة فقط", "Selected movements only")] as [string, string]] : [])],
-    columns: headers.map((h, i) => ({ label: h, width: ["10%", "10%", "10%", "18%", "15%", "11%", "11%", "15%"][i], numeric: i >= 5, nowrap: i === 0 })),
+    columns: headers.map((h, i) => ({ label: h, width: ["11%", "13%", "15%", "24%", "11%", "12%", "14%"][i], numeric: i >= 4, nowrap: i === 0, left: i === 1 })),
     rows: chosen.map(cells),
     totals: partial
       ? [[tx("مدين المحدد", "Selected debit"), amount(chosen.reduce((s, r) => s + r.debit, 0))],
@@ -128,12 +128,12 @@ export default function ErpStatementTab({ refreshToken, accountKey, onAccount }:
         <thead><tr>
           <th><input type="checkbox" aria-label={tx("تحديد كل النتائج", "Select all results")} checked={selected.size === filtered.length}
             onChange={() => setSelected(selected.size === filtered.length ? new Set() : new Set(filtered.map(r => r.id)))} /></th>
-          {headers.map(h => <th key={h}>{h}</th>)}
+          {headers.map((h, i) => <th key={h} className={i === 1 ? "erp-left" : ""}>{h}</th>)}
         </tr></thead>
         <tbody>{filtered.slice(page * PAGE, (page + 1) * PAGE).map(r => <tr key={r.id}>
           <td><input type="checkbox" aria-label={`${tx("تحديد", "Select")} ${r.date} ${r.voucher ?? ""}`} checked={selected.has(r.id)}
             onChange={() => setSelected(previous => { const next = new Set(previous); if (!next.delete(r.id)) next.add(r.id); return next; })} /></td>
-          {cells(r).map((value, i) => <td key={i} className={i === 0 || i >= 5 ? "erp-num" : ""}>{value}</td>)}
+          {cells(r).map((value, i) => <td key={i} className={i === 1 ? "erp-left" : i === 0 || i >= 4 ? "erp-num" : ""}>{value}</td>)}
         </tr>)}</tbody>
       </table></div>}
       {pages > 1 && <nav className="erp-pager" aria-label={tx("صفحات الجدول", "Table pages")}>
