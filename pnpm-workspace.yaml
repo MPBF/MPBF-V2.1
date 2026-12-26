@@ -35,7 +35,7 @@ overrides:
   follow-redirects@1: 1.16.2
   glob@>=9 <15: 14.0.7
   glob@7: file:packages/mpbf-glob-legacy-1.0.0.tgz
-  hono: 4.13.18
+  hono: 4.13.28
   ip-address: 10.7.4
   js-yaml@3: 3.15.2
   js-yaml@4: 4.3.2
@@ -46,7 +46,7 @@ overrides:
   minimatch@5: file:packages/mpbf-minimatch-legacy-1.0.3.tgz
   minimatch@9: 11.0.10
   picomatch: 4.0.5
-  postcss-selector-parser: 7.1.6
+  postcss-selector-parser: 7.1.8
   postcss>nanoid: 3.3.18
   proxy-addr: 2.0.8
   qs: 6.16.1
