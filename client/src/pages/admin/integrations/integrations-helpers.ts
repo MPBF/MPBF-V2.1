@@ -22,6 +22,8 @@ export const scopeLabel = (scope: string) =>
     "warehouse:read": tx("المستودع", "Warehouse"),
     "machines:read": tx("المكائن", "Machines"),
     "attendance:read": tx("الحضور", "Attendance"),
+    "products:read": tx("المنتجات", "Products"),
+    "erp:read": tx("حسابات ERP", "ERP accounts"),
     "mcp:access": tx("خادم MCP", "MCP Server"),
   }[scope] || scope);
 

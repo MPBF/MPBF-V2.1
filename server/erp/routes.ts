@@ -6,6 +6,7 @@ import { pool } from "../db";
 import { requirePermission } from "../auth";
 import { logSafeError } from "../utils/safe-error-log";
 import { buildMatcher } from "./match";
+import { readErpStatement } from "./statement";
 import { ErpFileError, parseErpAccounts, parseErpTransactions } from "./import";
 
 const router = Router();
@@ -116,30 +117,9 @@ router.get("/statement", handle(async (req, res) => {
   const { account, from, to } = z.object({
     account: z.coerce.number().int().min(-2147483647).max(2147483647), from: day.optional(), to: day.optional(),
   }).refine(q => !q.from || !q.to || q.from <= q.to).parse(req.query);
-  const found = (await pool.query("SELECT account_key, name FROM erp_accounts WHERE account_key=$1", [account])).rows[0];
-  if (!found) return res.status(404).json({ message: "الحساب غير موجود", message_en: "Account not found" });
-  const params = [account, from ?? null, to ?? null];
-  // One statement so opening balance, movements and totals share a snapshot.
-  const { rows: [result] } = await pool.query(`
-    WITH opening AS (
-      SELECT COALESCE(sum(debit-credit),0) balance FROM erp_transactions
-      WHERE account_key=$1 AND $2::date IS NOT NULL AND transaction_date < $2::date
-    ), moves AS (
-      SELECT id, transaction_date, transaction_type, voucher_no, description, opposite_account, debit, credit,
-        sum(debit-credit) OVER (ORDER BY transaction_date, id) running
-      FROM erp_transactions WHERE account_key=$1
-        AND ($2::date IS NULL OR transaction_date >= $2::date) AND ($3::date IS NULL OR transaction_date <= $3::date)
-    )
-    SELECT o.balance::float8 opening,
-      (SELECT COALESCE(sum(debit),0)::float8 FROM moves) debit,
-      (SELECT COALESCE(sum(credit),0)::float8 FROM moves) credit,
-      (o.balance + COALESCE((SELECT sum(debit-credit) FROM moves),0))::float8 closing,
-      COALESCE((SELECT json_agg(json_build_object('id',m.id,'date',m.transaction_date,'type',m.transaction_type,
-        'voucher',m.voucher_no,'description',m.description,'opposite',m.opposite_account,
-        'debit',m.debit::float8,'credit',m.credit::float8,'balance',(o.balance+m.running)::float8)
-        ORDER BY m.transaction_date, m.id) FROM moves m),'[]'::json) rows
-    FROM opening o`, params);
-  res.json({ account: found, ...result });
+  const result = await readErpStatement(pool, account, from, to);
+  if (!result) return res.status(404).json({ message: "الحساب غير موجود", message_en: "Account not found" });
+  res.json(result);
 }));
 
 // The browser gzips both files so large exports stay under the hosting request limit.
