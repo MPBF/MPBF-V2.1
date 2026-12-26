@@ -65,6 +65,17 @@ router.get("/links", handle(async (_req, res) => {
   });
 }));
 
+/** Accounts offered in the customer form: unlinked ones, plus those already linked to this customer. */
+router.get("/link-options", handle(async (req, res) => {
+  const { customer } = z.object({ customer: z.string().max(20).default("") }).parse(req.query);
+  const { rows } = await pool.query(`
+    SELECT a.account_key, a.name, l.customer_id IS NOT NULL linked
+    FROM erp_accounts a LEFT JOIN erp_account_links l USING (account_key)
+    WHERE a.account_key > 0 AND (l.customer_id IS NULL OR l.customer_id=$1)
+    ORDER BY a.name, a.account_key`, [customer]);
+  res.json(rows);
+}));
+
 router.post("/links", handle(async (req, res) => {
   const { items } = z.object({ items: z.array(z.object({ account_key: accountKey, customer_id: z.string().min(1).max(20) }).strict())
     .min(1).max(2000) }).strict().parse(req.body);

@@ -5,6 +5,8 @@ import { DRAWER_LETTERS, DRAWER_NUMBERS, joinDrawerCode, splitDrawerCode } from 
 
 import "../styles/form-primitives.css";
 import "./CustomerModal.css";
+import ErpAccountField from "./ErpAccountField";
+import { tx } from "../pages/erp/erp-shared";
 
 type Row = Record<string, any>;
 type SalesRepresentative = {
@@ -69,6 +71,7 @@ export default function CustomerModal({ row, onClose, onSaved }: { row: Row; onC
   const modalRef = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const saveLock = useRef(false);
+  const erpChanges = useRef<{ add: number[]; remove: number[] }>({ add: [], remove: [] });
   const live = useRef(true);
   const titleId = "customer-modal-title";
   const originalDrawer = toText(row.plate_drawer_code);
@@ -198,6 +201,23 @@ export default function CustomerModal({ row, onClose, onSaved }: { row: Row; onC
     }
   };
 
+  /** Runs after the customer is saved; a failure here never re-creates the customer. */
+  const saveErpLinks = async (customerId: string) => {
+    const { add, remove } = erpChanges.current;
+    const send = async (url: string, body: unknown) => {
+      const response = await fetch(url, { method: "POST", credentials: "include",
+        headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) });
+      if (!response.ok) throw new Error();
+    };
+    try {
+      if (remove.length) await send("/api/erp/links/unlink", { keys: remove });
+      if (add.length) await send("/api/erp/links", { items: add.map((account_key) => ({ account_key, customer_id: customerId })) });
+    } catch {
+      window.alert(tx("تم حفظ بيانات العميل، لكن تعذر تحديث ربط ERP. افتح تعديل العميل أو أداة الربط وأعد المحاولة.",
+        "The customer was saved, but the ERP link was not updated. Edit the customer or use the link tool to retry."));
+    }
+  };
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (saveLock.current || loadingReps || repsError) return;
@@ -253,6 +273,11 @@ export default function CustomerModal({ row, onClose, onSaved }: { row: Row; onC
     }
 
     if (editing && !Object.keys(payload).length) {
+      saveLock.current = true;
+      setSaving(true);
+      await saveErpLinks(String(row.id));
+      saveLock.current = false;
+      if (live.current) setSaving(false);
       onSaved(row);
       return;
     }
@@ -269,6 +294,7 @@ export default function CustomerModal({ row, onClose, onSaved }: { row: Row; onC
       if (!saved || typeof saved.id !== "string" || !saved.id) {
         throw new Error("لم يُرجع الخادم بيانات العميل المحفوظ. أعد تحميل صفحة العملاء للتحقق قبل المحاولة مجدداً.");
       }
+      await saveErpLinks(saved.id);
       onSaved(saved as Row);
     } catch (error) {
       setSaveError((error as Error).message || "تعذر حفظ بيانات العميل.");
@@ -390,6 +416,9 @@ export default function CustomerModal({ row, onClose, onSaved }: { row: Row; onC
               <bdi dir="ltr">{originalDrawer}</bdi>
             </p>}
           </div>
+
+          <ErpAccountField customerId={editing ? String(row.id) : ""} disabled={saving}
+            onChange={(add, remove) => { erpChanges.current = { add, remove }; }} />
         </div>
 
         <footer className="customer-modal-footer">
