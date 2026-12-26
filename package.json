@@ -56,7 +56,7 @@
     "minimatch": "file:packages/mpbf-minimatch-legacy-1.0.3.tgz",
     "multer": "^2.5.0",
     "nanoid": "^5.1.16",
-    "papaparse": "^5.5.3",
+    "papaparse": "^5.7.2",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -140,7 +140,7 @@
       ".": "4.14.0",
       "@azure/msal-node": "7.1.0"
     },
-    "hono": "4.13.18",
+    "hono": "4.13.28",
     "dompurify": "3.5.1",
     "@xmldom/xmldom@0.8": "0.8.15",
     "browserslist": "4.28.9",
@@ -156,10 +156,10 @@
       "fflate": "0.8.3"
     },
     "tailwindcss": {
-      "postcss-selector-parser": "7.1.6"
+      "postcss-selector-parser": "7.1.8"
     },
     "postcss-nested": {
-      "postcss-selector-parser": "7.1.6"
+      "postcss-selector-parser": "7.1.8"
     },
     "@eslint/eslintrc": {
       "js-yaml": "5.4.1"
@@ -171,7 +171,7 @@
       "nanoid": "3.3.18"
     },
     "brace-expansion@5": "5.0.12",
-    "postcss-selector-parser": "7.1.6",
+    "postcss-selector-parser": "7.1.8",
     "braces": "npm:@dieub/braces-depth-guard@3.0.3-pn.3",
     "argparse@1": "2.0.1",
     "axios@1": "1.20.0",
