@@ -10,6 +10,7 @@
 .erp-error { color: var(--danger); }
 .erp-table { min-width: 860px; font-size: 13px; }
 .erp-table th, .erp-table td { padding: 8px; }
+.erp-table th.erp-left, .erp-table td.erp-left { text-align: left; direction: ltr; }
 .erp-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .erp-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 0; }
 .erp-totals div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
