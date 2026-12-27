@@ -74,6 +74,7 @@ const ApiIntegrationsAdmin = lazy(() => import("./pages/admin/ApiIntegrationsAdm
 const SystemMonitoringAdmin = lazy(() => import("./pages/admin/SystemMonitoringAdmin"));
 const ToolsPage = lazy(() => import("./pages/tools/ToolsPage"));
 const StudioPage = lazy(() => import("./pages/studio/StudioPage"));
+const PublicDesignPage = lazy(() => import("./pages/studio/PublicDesignPage"));
 const OrderWorkflowPage = lazy(() => import("./pages/OrderWorkflowPage"));
 
 type OrderProductionSummary = {
@@ -1098,20 +1099,26 @@ function App() {
   const [publicPrintMatch, publicPrintParams] = useRoute("/shared/orders/:id/print");
   const [routeSearchParams] = useSearchParams();
   const publicPrintAccess = Boolean(publicPrintMatch && publicPrintParams);
-  const auth = useAuth(!publicPrintAccess);
+  const [designMatch] = useRoute("/design");
+  const publicAccess = publicPrintAccess || designMatch;
+  const auth = useAuth(!publicAccess);
   const { branding, ready: brandingReady } = useBranding();
   const [languageReady, setLanguageReady] = useState(false);
   const [printMatch, printParams] = useRoute("/orders/:id/print");
-  const effectiveLanguage = publicPrintAccess
+  const effectiveLanguage = publicAccess
     ? branding.defaultLanguage
     : normalizeLanguage(auth.user?.preferred_language, branding.defaultLanguage);
   useEffect(() => {
-    if (!brandingReady || (!publicPrintAccess && auth.loading)) return;
+    if (!brandingReady || (!publicAccess && auth.loading)) return;
     void i18n.changeLanguage(effectiveLanguage).then(() => {
       applyLanguage(effectiveLanguage);
       setLanguageReady(true);
     });
-  }, [auth.loading, auth.user?.preferred_language, brandingReady, branding.defaultLanguage, effectiveLanguage, publicPrintAccess]);
+  }, [auth.loading, auth.user?.preferred_language, brandingReady, branding.defaultLanguage, effectiveLanguage, publicAccess]);
+  if (designMatch) {
+    if (!brandingReady || !languageReady) return <div className="login-page"><div className="login-box"><div className="skeleton" style={{ width: 220, height: 28 }} /></div></div>;
+    return <DeferredContent><PublicDesignPage branding={branding} onLanguage={language => { void i18n.changeLanguage(language).then(() => applyLanguage(language)); }} /></DeferredContent>;
+  }
   if (publicPrintAccess && publicPrintParams) {
     if (!brandingReady || !languageReady) return <div className="login-page"><div className="login-box"><div className="skeleton" style={{ width: 220, height: 28 }} /></div></div>;
     return <DeferredContent><OrderPrintPage id={publicPrintParams.id} branding={branding} publicAccess publicKey={routeSearchParams.get("key") ?? ""} /></DeferredContent>;
