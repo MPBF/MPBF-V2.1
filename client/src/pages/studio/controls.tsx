@@ -1,14 +1,16 @@
-import { contentsFit, containContents, type Design } from "../../../../shared/studio";
+import { contentsFit, containContents, shapeRanges, type Design } from "../../../../shared/studio";
 import { num } from "./util";
 
 /** Applies a change, keeping dependent measures and contents inside the bag. */
 export function fitDesign(design: Design, change: Partial<Design>) {
   const next = { ...design, ...change };
-  const half = Math.floor(next.width) / 2;
-  next.gussetLeft = Math.min(next.gussetLeft, half);
-  next.gussetRight = Math.min(next.gussetRight, half);
-  next.cutWidth = Math.min(next.cutWidth, Math.floor((next.width - (next.type === "diecut" ? 6 : 5)) * 2) / 2);
-  next.cutDepth = Math.min(next.cutDepth, Math.floor(next.length * 0.9) / 2);
+  // Same limits the sliders use (geometry only, factory rules are not forced here).
+  const gusset = shapeRanges(next).gusset.max;
+  next.gussetLeft = Math.min(next.gussetLeft, gusset);
+  next.gussetRight = Math.min(next.gussetRight, gusset);
+  next.cutWidth = Math.min(next.cutWidth, shapeRanges(next).cutWidth.max);
+  if (next.type === "diecut") next.cutTop = Math.min(next.cutTop, Math.max(2, Math.floor((next.length / 2 - 2) * 2) / 2));
+  next.cutDepth = Math.min(next.cutDepth, shapeRanges(next).cutDepth.max);
   const contents = containContents(next);
   const shrunk = !contentsFit(next) && JSON.stringify(contents) !== JSON.stringify(next.contents);
   return { design: { ...next, contents }, shrunk };

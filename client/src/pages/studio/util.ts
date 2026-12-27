@@ -1,7 +1,9 @@
 import i18n from "../../i18n";
 import type { Design, PrintItem } from "../../../../shared/studio";
 
-export const tx = (ar: string, en: string) => (i18n.language === "en" ? en : ar);
+/** "en", "en-US" and "en-GB" all read as English. */
+export const isEnglish = () => (i18n.language ?? "").toLowerCase().startsWith("en");
+export const tx = (ar: string, en: string) => (isEnglish() ? en : ar);
 export const pick = (pair: readonly [string, string]) => tx(pair[0], pair[1]);
 export const num = (value: number, digits = 2) => (Number.isFinite(value) ? value.toLocaleString("en-US", { maximumFractionDigits: digits }) : "—");
 export const FONTS = ["IBM Plex Sans Arabic", "Arial", "Tahoma", "Times New Roman", "Courier New"];
@@ -13,7 +15,7 @@ export async function studioApi<T = any>(path: string, method = "GET", body?: un
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error((i18n.language === "en" ? data.message_en : data.message) || tx("تعذر تنفيذ العملية", "The operation failed"));
+  if (!response.ok) throw new Error((isEnglish() ? data.message_en : data.message) || tx("تعذر تنفيذ العملية", "The operation failed"));
   return data as T;
 }
 

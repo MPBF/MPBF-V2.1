@@ -1,13 +1,12 @@
 import { ArrowLeft, ArrowRight, Box, Download, Languages, MessageCircle, Package, Ruler, RotateCcw, Stamp } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import i18n from "../../i18n";
 import type { BrandingSnapshot } from "../../lib/branding";
 import { BAG_LABELS, BAG_TYPES, RESINS, RESIN_LABELS, contentsFit, defaultConfig, defaultDesign, fitContents, geometryProblems,
-  hasHandleCut, maxContent, presetFor, type BagType, type ContentField, type Contents, type Design, type Resin, type StudioConfig } from "../../../../shared/studio";
+  hasHandleCut, limitProblems, maxContent, presetFor, ruleRange, shapeRanges, type BagType, type ContentField, type Contents, type Design, type Resin, type StudioConfig } from "../../../../shared/studio";
 import BagScene, { PRESETS, type Snapshot } from "./BagScene";
 import PrintEditor from "./PrintEditor";
 import { Measure, fitDesign } from "./controls";
-import { num, pick, tx } from "./util";
+import { isEnglish, num, pick, tx } from "./util";
 import "./studio.css";
 import "./design.css";
 
@@ -25,11 +24,13 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
   const [step, setStep] = useState(0);
   const [resetKey, setResetKey] = useState(0);
   const [note, setNote] = useState("");
+  // Kept apart from `note`, which every edit clears, so a failed load stays visible.
+  const [loadError, setLoadError] = useState("");
   const capture = useRef<Snapshot | null>(null);
   const onReady = useCallback((fn: Snapshot) => { capture.current = fn; }, []);
   useEffect(() => {
     fetch("/api/public-studio").then(r => (r.ok ? r.json() : Promise.reject())).then(setBoot)
-      .catch(() => setNote(tx("تعذر تحميل ألوان المصنع وبيانات التواصل", "Factory colours and contact could not be loaded")));
+      .catch(() => setLoadError(tx("تعذر تحميل ألوان المصنع وبيانات التواصل", "Factory colours and contact could not be loaded")));
   }, []);
 
   const set = (change: Partial<Design>) => {
@@ -38,9 +39,10 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
     setNote(next.shrunk ? tx("عُدّل المحتوى ليناسب سعة الكيس", "Contents adjusted to the bag's space") : "");
   };
   const setContents = (change: Partial<Contents>) => set({ contents: { ...design.contents, ...change } });
-  const rule = boot.config.rules.find(r => r.type === design.type && r.resin === design.resin);
-  const bound = (key: "width" | "length" | "thickness" | "gusset", min: number, max: number) =>
-    ({ min: (rule?.enabled ? rule[key].min : null) ?? min, max: (rule?.enabled ? rule[key].max : null) ?? max });
+  // Shared with the staff studio, so sliders never reach a shape geometryProblems() rejects.
+  const ranges = shapeRanges(design, boot.config);
+  const bound = (key: "width" | "length" | "thickness", min: number, max: number) => ruleRange(design, boot.config, key, min, max);
+  const limits = boot.config.rules.length ? limitProblems(design, boot.config) : [];
   const geometry = geometryProblems(design), fit = fitContents(design);
   const company = tx(branding.companyNameAr, branding.companyNameEn);
   const colorName = () => {
@@ -75,7 +77,9 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
     { icon: Stamp, label: tx("الطباعة", "Print") }, { icon: Box, label: tx("المحتوى", "Contents") },
     { icon: MessageCircle, label: tx("الإرسال", "Send") },
   ];
-  const Next = i18n.language === "en" ? ArrowRight : ArrowLeft, Back = i18n.language === "en" ? ArrowLeft : ArrowRight;
+  const english = isEnglish();
+  const Next = english ? ArrowRight : ArrowLeft, Back = english ? ArrowLeft : ArrowRight;
+  const wa = waNumber(boot.phone);
   const content = (label: string, field: ContentField) => <Measure label={label} value={design.contents[field]} min={1}
     max={maxContent(design, field)} step={field === "count" ? 1 : 0.5} onChange={v => setContents({ [field]: v })} />;
   const chips = <T extends string>(label: string, value: T, options: [T, string][], change: (v: T) => void) =>
@@ -86,7 +90,7 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
     <header className="dz-head">
       {branding.logoSrc && <img src={branding.logoSrc} alt="" />}
       <div><strong>{company}</strong><h1>{tx("صمّم كيسك", "Design your bag")}</h1></div>
-      <button type="button" className="dz-lang" onClick={() => onLanguage(i18n.language === "en" ? "ar" : "en")}><Languages size={16} />{i18n.language === "en" ? "العربية" : "English"}</button>
+      <button type="button" className="dz-lang" onClick={() => onLanguage(english ? "ar" : "en")}><Languages size={16} />{english ? "العربية" : "English"}</button>
     </header>
 
     <main className="dz-main">
@@ -103,6 +107,7 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
       <section className="dz-panel">
         <nav className="dz-steps">{steps.map(({ icon: Icon, label }, index) =>
           <button key={index} type="button" aria-current={step === index ? "step" : undefined} onClick={() => setStep(index)}><Icon size={18} /><span>{label}</span></button>)}</nav>
+        {loadError && <p className="studio-warn" role="alert">{loadError}</p>}
         {note && <p className="studio-warn" role="status">{note}</p>}
 
         {step === 0 && <>
@@ -114,13 +119,11 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
         {step === 1 && <div className="studio-grid">
           <Measure label={tx("العرض سم", "Width cm")} value={design.width} {...bound("width", 8, 120)} onChange={width => set({ width })} />
           <Measure label={tx("الطول سم", "Length cm")} value={design.length} {...bound("length", 10, 150)} onChange={length => set({ length })} />
-          <Measure label={tx("الثنية الجانبية سم", "Side gusset cm")} value={design.gussetRight} {...bound("gusset", 0, Math.min(40, Math.floor(design.width) / 2))}
+          <Measure label={tx("الثنية الجانبية سم", "Side gusset cm")} value={design.gussetRight} {...ranges.gusset}
             onChange={gusset => set({ gussetRight: gusset, gussetLeft: gusset })} />
           <Measure label={tx("السماكة µm", "Thickness µm")} value={design.thickness} {...bound("thickness", 8, 120)} step={1} onChange={thickness => set({ thickness })} />
-          {hasHandleCut(design.type) && <Measure label={tx("عرض الفتحة سم", "Opening width cm")} value={design.cutWidth} min={design.type === "diecut" ? 5 : 3}
-            max={Math.floor((design.width - (design.type === "diecut" ? 6 : 5)) * 2) / 2} onChange={cutWidth => set({ cutWidth })} />}
-          {hasHandleCut(design.type) && <Measure label={tx("عمق الفتحة سم", "Opening depth cm")} value={design.cutDepth} min={design.type === "diecut" ? 2 : 3}
-            max={Math.floor(design.length * 0.9) / 2} onChange={cutDepth => set({ cutDepth })} />}
+          {hasHandleCut(design.type) && <Measure label={tx("عرض الفتحة سم", "Opening width cm")} value={design.cutWidth} {...ranges.cutWidth} onChange={cutWidth => set({ cutWidth })} />}
+          {hasHandleCut(design.type) && <Measure label={tx("عمق الفتحة سم", "Opening depth cm")} value={design.cutDepth} {...ranges.cutDepth} onChange={cutDepth => set({ cutDepth })} />}
           <div className="dz-swatches" role="group" aria-label={tx("لون الكيس", "Bag colour")}>
             {boot.colors.filter(c => /^#[0-9a-fA-F]{6}$/.test(c.color_hex)).map(c => {
               const label = tx(c.name_ar || c.name, c.name || c.name_ar || "");
@@ -149,10 +152,15 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
           <label className="dz-quantity"><span>{tx("الكمية (كيس)", "Quantity (bags)")}</span>
             <select value={design.quantity} onChange={e => set({ quantity: Number(e.target.value) })}>{QUANTITIES.map(q => <option key={q} value={q}>{num(q, 0)}</option>)}</select></label>
           <dl className="dz-summary">{summary.map(([label, value]) => <div key={label}><dt>{label}</dt><dd dir="auto">{value}</dd></div>)}</dl>
+          {geometry.length > 0 && <div className="studio-warn" role="alert">
+            <p>{tx("صحّح المقاس قبل الإرسال:", "Fix the size before sending:")}</p>{geometry.map(p => <p key={p[1]}>• {pick(p)}</p>)}</div>}
+          {limits.length > 0 && <div className="studio-warn" role="status">
+            <p>{tx("قد يحتاج التصميم مراجعة من المصنع:", "The factory may need to review this design:")}</p>{limits.map(p => <p key={p[1]}>• {pick(p)}</p>)}</div>}
           <p className="dz-hint">{tx("نزّل الصورة ثم أرفقها في محادثة واتساب", "Download the image, then attach it in the WhatsApp chat")}</p>
           <button type="button" className="dz-secondary" onClick={download} disabled={geometry.length > 0}><Download size={18} />{tx("تنزيل صورة التصميم", "Download design image")}</button>
-          {waNumber(boot.phone) && geometry.length === 0 && <a className="dz-whatsapp" target="_blank" rel="noopener noreferrer"
-            href={`https://wa.me/${waNumber(boot.phone)}?text=${encodeURIComponent(message)}`}><MessageCircle size={20} />{tx("إرسال للمصنع عبر واتساب", "Send to the factory on WhatsApp")}</a>}
+          {!wa && <p className="studio-warn">{tx("رقم تواصل المصنع غير متاح حالياً، حاول لاحقاً", "The factory contact number is not available right now; please try later")}</p>}
+          {wa && geometry.length === 0 && <a className="dz-whatsapp" target="_blank" rel="noopener noreferrer"
+            href={`https://wa.me/${wa}?text=${encodeURIComponent(message)}`}><MessageCircle size={20} />{tx("إرسال للمصنع عبر واتساب", "Send to the factory on WhatsApp")}</a>}
         </>}
 
         <footer className="dz-nav">

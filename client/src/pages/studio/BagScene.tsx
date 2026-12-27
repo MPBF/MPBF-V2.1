@@ -111,6 +111,9 @@ function ContentsMeshes({ d }: { d: Design }) {
   </mesh>)}</>;
 }
 
+/** The bag is fitted into 10 scene units on its longest side and centred vertically. */
+const bagScale = (d: Design) => 10 / Math.max(d.length, d.width);
+
 function Bag({ d, config }: { d: Design; config: StudioConfig }) {
   const bag = useMemo(() => buildBag(d), [d.type, d.resin, d.width, d.length, d.gussetLeft, d.gussetRight, d.cutWidth, d.cutDepth, d.cutTop, d.contents]);
   useEffect(() => () => [...bag.front, ...bag.back, ...bag.folds].forEach(g => g.dispose()), [bag]);
@@ -122,7 +125,7 @@ function Bag({ d, config }: { d: Design; config: StudioConfig }) {
     alphaTest={0.02} roughness={roughness} metalness={0} ior={1.5} clearcoat={d.gloss * 0.4} transparent opacity={opacity} depthWrite={opacity > 0.9} side={DoubleSide} />;
   const ink = (map: Texture) => <meshPhysicalMaterial key={map.uuid} map={map} transparent opacity={d.whiteBase ? 1 : 0.88} alphaTest={0.02}
     roughness={roughness} metalness={0} side={DoubleSide} depthWrite={false} polygonOffset polygonOffsetFactor={-4} />;
-  const scale = 10 / Math.max(d.length, d.width);
+  const scale = bagScale(d);
   return <group scale={scale} position={[0, -(d.length * scale) / 2, 0]}>
     <ContentsMeshes d={d} />
     {[{ parts: bag.front, print: front }, { parts: bag.back, print: back }].map((face, side) => face.parts.map((geometry, i) =>
@@ -136,7 +139,7 @@ function Bag({ d, config }: { d: Design; config: StudioConfig }) {
 
 export type Snapshot = (transparent: boolean) => string;
 
-function Capture({ onReady }: { onReady: (capture: Snapshot) => void }) {
+function Capture({ onReady, background }: { onReady: (capture: Snapshot) => void; background: string }) {
   const { gl, scene, camera } = useThree();
   useEffect(() => onReady(transparent => {
     gl.render(scene, camera);
@@ -145,11 +148,12 @@ function Capture({ onReady }: { onReady: (capture: Snapshot) => void }) {
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(source.width * scale); canvas.height = Math.round(source.height * scale);
     const context = canvas.getContext("2d")!;
-    context.fillStyle = "#e9ecea";
+    // Same backdrop the customer sees, so the downloaded image matches the preview.
+    context.fillStyle = background;
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(source, 0, 0, canvas.width, canvas.height);
     return canvas.toDataURL("image/jpeg", 0.85);
-  }), [gl, scene, camera, onReady]);
+  }), [gl, scene, camera, onReady, background]);
   return null;
 }
 
@@ -157,6 +161,8 @@ export default function BagScene({ design, config, lighting, background, resetKe
   design: Design; config: StudioConfig; lighting: Lighting; background: string; resetKey: number; onReady: (capture: Snapshot) => void;
 }) {
   const color = kelvinColor(lighting.kelvin), angle = (lighting.angle * Math.PI) / 180;
+  // The shadow follows the bag's bottom edge; a wide, short bag would otherwise float above it.
+  const floor = -(design.length * bagScale(design)) / 2 - 0.4;
   return <div className="studio-stage" style={{ background }}>
     <Canvas key={resetKey} frameloop="demand" dpr={[1, 2]} camera={{ position: [3, 1.5, 17], fov: 40 }}
       gl={{ preserveDrawingBuffer: true, alpha: true, antialias: true }}>
@@ -170,9 +176,9 @@ export default function BagScene({ design, config, lighting, background, resetKe
         <Lightformer intensity={lighting.back * 0.5} position={[0, 2, -7]} scale={[8, 6, 1]} color={color} />
       </Environment>
       <Bag d={design} config={config} />
-      <ContactShadows position={[0, -5.4, 0]} opacity={0.3} scale={16} blur={2.4} far={6} />
+      <ContactShadows position={[0, floor, 0]} opacity={0.3} scale={16} blur={2.4} far={6} />
       <OrbitControls makeDefault enableDamping={false} minDistance={5} maxDistance={40} />
-      <Capture onReady={onReady} />
+      <Capture onReady={onReady} background={background} />
     </Canvas>
   </div>;
 }

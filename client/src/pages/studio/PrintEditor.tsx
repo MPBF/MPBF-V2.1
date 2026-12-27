@@ -8,7 +8,41 @@ import { FONTS, cutPath, loadImage, num, safeRaster, tx } from "./util";
 
 type Side = "front" | "back";
 type Faces = { front: PrintItem[]; back: PrintItem[] };
+type TextItem = Extract<PrintItem, { kind: "text" }>;
 const uid = () => Math.random().toString(36).slice(2, 10);
+
+/** Width ÷ height of a text as fabric lays it out, so a box can follow the words instead of squashing them. */
+function textRatio(text: string, font: string, bold: boolean) {
+  const probe = new FabricText(text, { fontSize: 100, fontFamily: font, fontWeight: bold ? "bold" : "normal" });
+  return probe.height > 0 ? probe.width / probe.height : 1;
+}
+const tenth = (v: number) => Math.max(1, Math.round(v * 10) / 10);
+
+/** Keeps what the user types until it is a valid number, so "0.5", "-" or an empty field can be typed through. */
+function NumberField({ label, value, valid, onCommit }: { label: string; value: number; valid: (v: number) => boolean; onCommit: (v: number) => void }) {
+  const [draft, setDraft] = useState(String(value));
+  const editing = useRef(false);
+  useEffect(() => { if (!editing.current) setDraft(String(value)); }, [value]);
+  return <label><span>{label}</span><input type="number" inputMode="decimal" value={draft}
+    onFocus={() => { editing.current = true; }}
+    onChange={event => {
+      setDraft(event.target.value);
+      const v = event.target.value.trim() === "" ? NaN : Number(event.target.value);
+      if (Number.isFinite(v) && valid(v)) onCommit(v);
+    }}
+    onBlur={() => { editing.current = false; setDraft(String(value)); }} /></label>;
+}
+
+/** The text may be emptied while retyping; an empty value is never saved and is restored on leaving the field. */
+function TextField({ label, value, onCommit }: { label: string; value: string; onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  const editing = useRef(false);
+  useEffect(() => { if (!editing.current) setDraft(value); }, [value]);
+  return <label><span>{label}</span><textarea rows={2} maxLength={500} value={draft}
+    onFocus={() => { editing.current = true; }}
+    onChange={event => { setDraft(event.target.value); if (event.target.value.trim()) onCommit(event.target.value); }}
+    onBlur={() => { editing.current = false; setDraft(value); }} /></label>;
+}
 
 export default function PrintEditor({ design, onChange }: { design: Design; onChange: (faces: Faces) => void }) {
   const [side, setSide] = useState<Side>("front");
@@ -30,18 +64,31 @@ export default function PrintEditor({ design, onChange }: { design: Design; onCh
   const live = useRef({ design, side, scale });
   live.current = { design, side, scale };
 
-  const commit = (next: PrintItem[]) => {
+  // Typing, colour dragging and number edits on the same field merge into one undo step.
+  const lastEdit = useRef({ key: "", at: 0 });
+  const commit = (next: PrintItem[], key = "") => {
+    const now = Date.now(), merge = key !== "" && key === lastEdit.current.key && now - lastEdit.current.at < 1500;
+    lastEdit.current = { key, at: now };
     const current = { front: live.current.design.front, back: live.current.design.back };
-    setPast(list => [...list.slice(-30), current]);
+    if (!merge) setPast(list => [...list.slice(-30), current]);
     setFuture([]);
     onChange({ ...current, [live.current.side]: next });
   };
   const commitRef = useRef(commit);
   commitRef.current = commit;
-  const patch = (change: Partial<PrintItem>) => commit(items.map(entry => (entry.id === selected ? { ...entry, ...change } as PrintItem : entry)));
+  const patch = (change: Partial<PrintItem>, key = "") =>
+    commit(items.map(entry => (entry.id === selected ? { ...entry, ...change } as PrintItem : entry)), key && `${selected}:${key}`);
+  /** Text, font or weight changes keep the height and any deliberate stretch, and re-fit the width to the new words. */
+  const patchText = (entry: TextItem, change: Partial<Pick<TextItem, "text" | "font" | "bold">>, key = "") => {
+    const before = textRatio(entry.text, entry.font, entry.bold);
+    const next = { ...entry, ...change };
+    const stretch = entry.width / (entry.height * before);
+    patch({ ...change, width: tenth(entry.height * textRatio(next.text, next.font, next.bold) * (Number.isFinite(stretch) && stretch > 0 ? stretch : 1)) }, key);
+  };
   const step = (from: Faces[], setFrom: (list: Faces[]) => void, setTo: (update: (list: Faces[]) => Faces[]) => void) => {
     const next = from[from.length - 1];
     if (!next) return;
+    lastEdit.current = { key: "", at: 0 };
     setFrom(from.slice(0, -1));
     setTo(list => [...list, { front: design.front, back: design.back }]);
     onChange(next);
@@ -157,8 +204,14 @@ export default function PrintEditor({ design, onChange }: { design: Design; onCh
       </select>
       <label className="btn btn-muted" title={tx("رفع صورة PNG / JPEG / SVG", "Upload PNG / JPEG / SVG")}><ImagePlus size={15} />
         <input type="file" hidden accept="image/png,image/jpeg,image/svg+xml" onChange={event => { void upload(event.target.files?.[0]); event.target.value = ""; }} /></label>
-      {icon(tx("إضافة نص", "Add text"), Type, () => add({ id: uid(), kind: "text", text: tx("اسم المتجر", "Shop name"), color: "#c1121f", font: FONTS[0], bold: true,
-        x: widthMm / 2, y: heightMm / 2, width: Math.round(Math.min(200, widthMm * 0.7)), height: Math.round(Math.min(50, heightMm * 0.15)), angle: 0 }))}
+      {icon(tx("إضافة نص", "Add text"), Type, () => {
+        // Start with the text's own proportions, no wider than 70% of the face.
+        const text = tx("اسم المتجر", "Shop name"), ratio = textRatio(text, FONTS[0], true);
+        let height = Math.min(50, heightMm * 0.15), width = height * ratio;
+        if (width > widthMm * 0.7) { width = widthMm * 0.7; height = width / ratio; }
+        add({ id: uid(), kind: "text", text, color: "#c1121f", font: FONTS[0], bold: true,
+          x: widthMm / 2, y: heightMm / 2, width: tenth(width), height: tenth(height), angle: 0 });
+      })}
       {icon(tx("تراجع", "Undo"), Undo2, () => step(past, setPast, setFuture), !past.length)}
       {icon(tx("إعادة", "Redo"), Redo2, () => step(future, setFuture, setPast), !future.length)}
     </div>
@@ -182,15 +235,14 @@ export default function PrintEditor({ design, onChange }: { design: Design; onCh
       </div>
       <div className="studio-grid">
         {([["width", "العرض مم", "Width mm"], ["height", "الارتفاع مم", "Height mm"], ["x", "الموضع أفقياً", "X mm"], ["y", "الموضع رأسياً", "Y mm"], ["angle", "الدوران°", "Angle°"]] as const).map(([key, ar, en]) =>
-          <label key={key}><span>{tx(ar, en)}</span><input type="number" value={item[key]} onChange={event => {
-            const value = Number(event.target.value);
-            if (Number.isFinite(value) && (key === "x" || key === "y" || (key === "angle" ? Math.abs(value) <= 360 : value > 0))) patch({ [key]: value });
-          }} /></label>)}
+          <NumberField key={`${item.id}-${key}`} label={tx(ar, en)} value={item[key]}
+            valid={value => key === "x" || key === "y" || (key === "angle" ? Math.abs(value) <= 360 : value > 0)}
+            onCommit={value => patch({ [key]: value }, key)} />)}
         {item.kind === "text" && <>
-          <label><span>{tx("النص", "Text")}</span><textarea rows={2} maxLength={500} value={item.text} onChange={event => event.target.value && patch({ text: event.target.value })} /></label>
-          <label><span>{tx("الخط", "Font")}</span><select value={item.font} onChange={event => patch({ font: event.target.value })}>{FONTS.map(font => <option key={font}>{font}</option>)}</select></label>
-          <label><span>{tx("لون الحبر", "Ink colour")}</span><input type="color" value={item.color} onChange={event => patch({ color: event.target.value })} /></label>
-          <label><span>{tx("عريض", "Bold")}</span><input type="checkbox" checked={item.bold} onChange={event => patch({ bold: event.target.checked })} /></label>
+          <TextField key={`${item.id}-text`} label={tx("النص", "Text")} value={item.text} onCommit={text => patchText(item, { text }, "text")} />
+          <label><span>{tx("الخط", "Font")}</span><select value={item.font} onChange={event => patchText(item, { font: event.target.value })}>{FONTS.map(font => <option key={font}>{font}</option>)}</select></label>
+          <label><span>{tx("لون الحبر", "Ink colour")}</span><input type="color" value={item.color} onChange={event => patch({ color: event.target.value }, "color")} /></label>
+          <label><span>{tx("عريض", "Bold")}</span><input type="checkbox" checked={item.bold} onChange={event => patchText(item, { bold: event.target.checked })} /></label>
         </>}
       </div>
     </>}
