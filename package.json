@@ -46,7 +46,7 @@
     "exceljs": "^4.4.0",
     "express": "^4.22.3",
     "express-session": "^1.18.1",
-    "fabric": "^6.9.1",
+    "fabric": "^7.4.0",
     "file-saver": "^2.0.5",
     "glob": "file:packages/mpbf-glob-legacy-1.0.0.tgz",
     "html2canvas": "^1.4.1",
@@ -198,6 +198,7 @@
     "semver@7": "7.8.6",
     "source-map-js": "1.2.2",
     "tedious@20": "20.4.2",
-    "unzipper": "0.12.5"
+    "unzipper": "0.12.5",
+    "parse5": "8.1.1"
   }
 }
