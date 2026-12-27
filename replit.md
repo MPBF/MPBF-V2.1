@@ -143,3 +143,8 @@ Signed webhook reception is independent of the outbound enabled switch.
 ## MCP data tools
 
 - Extra read-only MCP tools live in `server/integrations/mcp-data-tools.ts`. Product tools need `products:read`, ERP tools need `erp:read`; keys keep the scopes they were created with. Scopes are also enforced by a DB check (`migrations/0046_integration_key_scopes.sql`, applied to development only).
+## Modern Studio
+
+- Staff-only `/studio` (bag preview, print editor, contents, weight, versions, PDF proof, quote requests). Permissions: `view_studio`, `handle_studio_quotes`, `manage_studio`. Rules shared by browser and server live in `shared/studio.ts`; API in `server/studio/`.
+- Manufacturing limits are never invented: until a manager sets them per bag type and resin, approval and quoting are blocked. Studio weight subtracts cut-outs and uses the entered single-layer thickness, independent of the customer-product formula. It never creates orders.
+- `migrations/0047_modern_studio.sql` is applied to development only. `npx tsx scripts/test-studio.ts` runs inside a rolled-back transaction on the development database.

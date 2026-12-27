@@ -72,6 +72,7 @@ import factoryProduction from "./production/routes";
 import dataTransfer from "./data-transfer/routes";
 import databaseBackups from "./database-backups/routes";
 import { createIntegrationRouter, createScopedApiRouter } from "./integrations/routes";
+import { createStudioRouter } from "./studio/routes";
 import { createToolsRouter } from "./tools/routes";
 import { createMonitoringRouter } from "./monitoring/routes";
 import { createMyOrdersRouter } from "./my-orders/routes";
@@ -677,6 +678,7 @@ router.use("/integration/v1", createScopedApiRouter());
 router.use("/monitoring", createMonitoringRouter());
 router.use("/my-orders", createMyOrdersRouter());
 router.use("/", createToolsRouter());
+router.use("/", createStudioRouter());
 router.use("/legacy", legacyRouter);
 router.use("/erp", erpRouter);
 type PublicBrandingPayload = {

@@ -73,6 +73,7 @@ const NotificationsAdmin = lazy(() => import("./pages/admin/NotificationsAdmin")
 const ApiIntegrationsAdmin = lazy(() => import("./pages/admin/ApiIntegrationsAdmin"));
 const SystemMonitoringAdmin = lazy(() => import("./pages/admin/SystemMonitoringAdmin"));
 const ToolsPage = lazy(() => import("./pages/tools/ToolsPage"));
+const StudioPage = lazy(() => import("./pages/studio/StudioPage"));
 const OrderWorkflowPage = lazy(() => import("./pages/OrderWorkflowPage"));
 
 type OrderProductionSummary = {
@@ -211,6 +212,7 @@ const nav = [
   ["/warehouse", "المستودع", Boxes, ["view_production_hall", "view_finished_inventory", "receive_production", "manage_finished_warehouse", "view_raw_inventory", "manage_raw_materials"]],
   ["/hr", "الموارد البشرية", UsersRound, ["manage_hr", "manage_attendance", "view_payroll", "manage_payroll", "admin"]],
   ["/notifications", "مركز الإشعارات", FileText, NOTIFICATION_PERMISSIONS],
+  ["/studio", "استوديو مودرن", Package, ["view_studio", "manage_studio", "handle_studio_quotes", "admin"]],
   ["/tools", "الأدوات", Wrench, ["view_tools", "admin"]],
   ["/admin", "الإدارة", Shield, ["manage_users", "manage_roles", "manage_sections", "manage_settings", "approve_official_holidays", "manage_machines", "manage_maintenance", "manage_categories", "manage_items", "manage_master_batch", "manage_definitions", "view_payroll", "manage_payroll", "manage_whatsapp", "manage_alerts", "manage_api_integrations", "view_system_monitoring", "admin"]],
 ] as const;
@@ -1160,6 +1162,7 @@ function App() {
     <Route path="/warehouse">{warehouseHome ? <Redirect to={warehouseHome} replace /> : <WarehousePage user={productionUser} view="hall" />}</Route>
     <Route path="/planning"><ProductionPage user={productionUser} view="management" moduleContext="planning" /></Route>
     <Route path="/production">{productionHome ? <Redirect to={productionHome} replace /> : warehouseHome ? <Redirect to={warehouseHome} replace /> : <ProductionPage user={productionUser} view="film" />}</Route>
+    <Route path="/studio">{can(auth.user, ["view_studio", "manage_studio", "handle_studio_quotes", "admin"]) ? <StudioPage user={auth.user} /> : <div role="alert">{translate("لا تملك صلاحية تنفيذ هذا الإجراء")}</div>}</Route>
     <Route path="/tools">{can(auth.user, ["view_tools", "admin"]) ? <ToolsPage user={auth.user} /> : <div role="alert">{translate("لا تملك صلاحية تنفيذ هذا الإجراء")}</div>}</Route>
     <Route path="/admin"><Admin user={auth.user} /></Route>
     <Route>{isAdmin ? <Dashboard user={auth.user} /> : <UserDashboard user={auth.user} />}</Route>

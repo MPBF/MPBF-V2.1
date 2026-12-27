@@ -43,6 +43,7 @@ app.use((req, res, next) => {
 });
 app.use("/api/notifications/bridge", express.json({ limit: "2mb" }), createWhatsAppBridge(pool as unknown as Database));
 app.use("/api/customer-products", express.json({ limit: "16mb" }));
+app.use("/api/studio", express.json({ limit: "16mb" }));
 app.use("/api/orders", express.json({ limit: "16mb" }));
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: false, limit: "10mb" }));
