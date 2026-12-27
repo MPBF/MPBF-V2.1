@@ -147,4 +147,5 @@ Signed webhook reception is independent of the outbound enabled switch.
 
 - Staff-only `/studio` (bag preview, print editor, contents, weight, versions, PDF proof, quote requests). Permissions: `view_studio`, `handle_studio_quotes`, `manage_studio`. Rules shared by browser and server live in `shared/studio.ts`; API in `server/studio/`.
 - Manufacturing limits are never invented: until a manager sets them per bag type and resin, approval and quoting are blocked. Studio weight subtracts cut-outs and uses the entered single-layer thickness, independent of the customer-product formula. It never creates orders.
+- `/design` is the anonymous customer page. It only reads `/api/public-studio` (preview rules, film colours, factory phone), writes nothing, and sends the design summary through a WhatsApp link to the factory-settings phone (user's choice over a public submission form).
 - `migrations/0047_modern_studio.sql` is applied to development only. `npx tsx scripts/test-studio.ts` runs inside a rolled-back transaction on the development database.

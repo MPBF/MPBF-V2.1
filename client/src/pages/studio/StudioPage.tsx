@@ -1,7 +1,8 @@
-import { BadgeCheck, Download, FilePlus2, FileText, RotateCcw, Save, Send } from "lucide-react";
+import { BadgeCheck, Download, ExternalLink, FilePlus2, FileText, RotateCcw, Save, Send } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BAG_LABELS, BAG_TYPES, RESINS, RESIN_LABELS, STUDIO_MANAGE, STUDIO_QUOTES, containContents, contentsFit, defaultDesign, fitContents, geometryProblems,
+import { BAG_LABELS, BAG_TYPES, RESINS, RESIN_LABELS, STUDIO_MANAGE, STUDIO_QUOTES, contentsFit, defaultDesign, fitContents, geometryProblems,
   hasHandleCut, limitProblems, maxContent, presetFor, weigh, type BagType, type ContentField, type Contents, type Design, type Feature, type Resin, type StudioConfig } from "../../../../shared/studio";
+import { Measure, fitDesign } from "./controls";
 import BagScene, { PRESETS, type Lighting, type Snapshot } from "./BagScene";
 import PrintEditor from "./PrintEditor";
 import { printProof } from "./proof";
@@ -53,17 +54,9 @@ export default function StudioPage({ user }: { user: { permissions?: string[] } 
   if (!boot) return <div>{error ? <div className="error" role="alert">{error}</div> : <div className="skeleton" />}</div>;
   const { config } = boot;
   const set = (change: Partial<Design>) => {
-    const next = { ...design, ...change };
-    // Keep dependent measures inside the new bag size, matching the slider ends.
-    const half = Math.floor(next.width) / 2;
-    next.gussetLeft = Math.min(next.gussetLeft, half);
-    next.gussetRight = Math.min(next.gussetRight, half);
-    next.cutWidth = Math.min(next.cutWidth, Math.floor((next.width - (next.type === "diecut" ? 6 : 5)) * 2) / 2);
-    next.cutDepth = Math.min(next.cutDepth, Math.floor(next.length * 0.9) / 2);
-    const contents = containContents(next);
-    const shrunk = JSON.stringify(contents) !== JSON.stringify(next.contents);
-    setDesign({ ...next, contents });
-    setMessage(shrunk ? tx("عُدّل المحتوى ليناسب سعة الكيس", "Contents adjusted to the bag's space") : "");
+    const next = fitDesign(design, change);
+    setDesign(next.design);
+    setMessage(next.shrunk ? tx("عُدّل المحتوى ليناسب سعة الكيس", "Contents adjusted to the bag's space") : "");
   };
   const setContents = (change: Partial<Contents>) => set({ contents: { ...design.contents, ...change } });
   const enabled = (feature: Feature) => !boot.disabled.includes(feature);
@@ -120,19 +113,8 @@ export default function StudioPage({ user }: { user: { permissions?: string[] } 
     link.click();
   };
 
-  /** Bounded slider with fine-step buttons; no typed values. */
-  const measure = (label: string, value: number, min: number, max: number, change: (v: number) => void, step = 0.5) => {
-    const low = Math.min(min, value), high = Math.max(max, low);
-    const move = (v: number) => change(Math.min(high, Math.max(low, Math.round(v / step) * step)));
-    return <div className="studio-measure">
-      <span>{label}<b>{num(value, 1)}</b></span>
-      <div>
-        <button type="button" aria-label={`${label} -`} onClick={() => move(value - step)} disabled={value <= low}>−</button>
-        <input type="range" aria-label={label} min={low} max={high} step={step} value={value} onChange={e => move(Number(e.target.value))} />
-        <button type="button" aria-label={`${label} +`} onClick={() => move(value + step)} disabled={value >= high}>+</button>
-      </div>
-    </div>;
-  };
+  const measure = (label: string, value: number, min: number, max: number, onChange: (v: number) => void, step?: number) =>
+    <Measure label={label} value={value} min={min} max={max} step={step} onChange={onChange} />;
   /** Factory limits set the slider ends when configured. */
   const rule = config.rules.find(r => r.type === design.type && r.resin === design.resin && r.enabled);
   const bound = (key: "width" | "length" | "thickness" | "gusset", min: number, max: number): [number, number] =>
@@ -150,7 +132,8 @@ export default function StudioPage({ user }: { user: { permissions?: string[] } 
 
   return <div className="studio">
     <header className="studio-head">
-      <nav>{tabs.map(([key, label]) => <button key={key} type="button" className={`btn ${tab === key ? "btn-primary" : "btn-muted"}`} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>)}</nav>
+      <nav>{tabs.map(([key, label]) => <button key={key} type="button" className={`btn ${tab === key ? "btn-primary" : "btn-muted"}`} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>)}
+        <a className="btn btn-muted" href="/design" target="_blank" rel="noopener noreferrer" title={tx("صفحة العملاء العامة", "Public customer page")} aria-label={tx("صفحة العملاء العامة", "Public customer page")}><ExternalLink size={16} /></a></nav>
     </header>
     {error && <div className="error" role="alert">{error}</div>}
     {message && <div className="studio-ok" role="status">{message}</div>}

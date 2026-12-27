@@ -73,7 +73,7 @@ const sessionMiddleware = session({
   },
 });
 
-const PUBLIC_STATELESS_API_PATHS = new Set(["/health", "/public-branding"]);
+const PUBLIC_STATELESS_API_PATHS = new Set(["/health", "/public-branding", "/public-studio"]);
 
 if (!isProduction) {
   app.use("/api", (req, res, next) => {
