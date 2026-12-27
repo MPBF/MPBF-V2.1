@@ -91,7 +91,7 @@ function ContentsMeshes({ d }: { d: Design }) {
   }, [c]);
   useEffect(() => () => wedge?.dispose(), [wedge]);
   if (c.kind === "none") return null;
-  const base = d.gussetBottom + 0.6;
+  const base = 0.6;
   if (c.kind === "trash") {
     const height = Math.min(c.height || d.length * 0.6, d.length * 0.8);
     return <>{Array.from({ length: Math.min(40, c.count * 4) }, (_, i) => {
@@ -112,7 +112,7 @@ function ContentsMeshes({ d }: { d: Design }) {
 }
 
 function Bag({ d, config }: { d: Design; config: StudioConfig }) {
-  const bag = useMemo(() => buildBag(d), [d.type, d.resin, d.width, d.length, d.gussetLeft, d.gussetRight, d.gussetBottom, d.cutWidth, d.cutDepth, d.contents]);
+  const bag = useMemo(() => buildBag(d), [d.type, d.resin, d.width, d.length, d.gussetLeft, d.gussetRight, d.cutWidth, d.cutDepth, d.contents]);
   useEffect(() => () => [...bag.front, ...bag.back, ...bag.folds].forEach(g => g.dispose()), [bag]);
   const front = usePrint(d, "front"), back = usePrint(d, "back");
   const { mask, speckle } = useSurfaceMaps(d);

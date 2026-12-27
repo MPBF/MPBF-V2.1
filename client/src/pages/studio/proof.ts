@@ -33,7 +33,7 @@ export async function printProof(proof: {
       [tx("العميل", "Customer"), proof.customer || "—"],
       [tx("النوع", "Type"), pick(BAG_LABELS[d.type])], [tx("الخامة", "Material"), pick(RESIN_LABELS[d.resin])],
       [tx("العرض × الطول (سم)", "Width × length (cm)"), `${d.width} × ${d.length}`],
-      [tx("الثنيات: يمين / يسار / أسفل (سم)", "Gussets: right / left / bottom (cm)"), `${d.gussetRight} / ${d.gussetLeft} / ${d.gussetBottom}`],
+      [tx("الثنيات: يمين / يسار (سم)", "Gussets: right / left (cm)"), `${d.gussetRight} / ${d.gussetLeft}`],
       [tx("سماكة الطبقة (ميكرون)", "Layer thickness (µm)"), String(d.thickness)],
       ...(hasHandleCut(d.type) ? [[tx("الفتحة: عرض × عمق (سم)", "Cut-out: width × depth (cm)"), `${d.cutWidth} × ${d.cutDepth}`] as [string, string]] : []),
       [tx("لون الخامة", "Film colour"), d.color],
