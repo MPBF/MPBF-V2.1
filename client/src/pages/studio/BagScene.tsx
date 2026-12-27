@@ -2,7 +2,7 @@ import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-
 import { Canvas, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useState } from "react";
 import { CanvasTexture, DoubleSide, ExtrudeGeometry, Shape, SRGBColorSpace, type Texture } from "three";
-import { filmOpacity, itemSize, type Design, type StudioConfig } from "../../../../shared/studio";
+import { contentBase, contentsFit, filmOpacity, itemSize, type Design, type StudioConfig } from "../../../../shared/studio";
 import { buildBag } from "./bag-geometry";
 import { cutPath, renderPrint } from "./util";
 
@@ -90,14 +90,14 @@ function ContentsMeshes({ d }: { d: Design }) {
     return geometry;
   }, [c]);
   useEffect(() => () => wedge?.dispose(), [wedge]);
-  if (c.kind === "none") return null;
-  const base = 0.6;
+  if (c.kind === "none" || !contentsFit(d)) return null;
+  const base = contentBase(d);
   if (c.kind === "trash") {
-    const height = Math.min(c.height || d.length * 0.6, d.length * 0.8);
+    const size = itemSize(c);
     return <>{Array.from({ length: Math.min(40, c.count * 4) }, (_, i) => {
-      const r = Math.max(1, Math.min(c.width || d.width * 0.25, d.width * 0.4) / 3) * (0.6 + ((i * 7) % 5) / 10);
-      const spread = Math.max(0, (c.depth || d.width * 0.3) / 2 - r);
-      return <mesh key={i} position={[Math.sin(i * 2.4) * Math.max(0, d.width / 2 - r - 1), base + r + ((i * 0.618) % 1) * height, Math.cos(i * 1.7) * spread]} rotation={[i, i * 2, i * 3]}>
+      const r = (Math.min(size.w, size.d, size.h) / 2) * (0.5 + ((i * 7) % 5) / 12);
+      const place = (half: number, t: number) => t * Math.max(0, half - r);
+      return <mesh key={i} position={[place(size.w / 2, Math.sin(i * 2.4)), base + r + ((i * 0.618) % 1) * Math.max(0, size.h - 2 * r), place(size.d / 2, Math.cos(i * 1.7))]} rotation={[i, i * 2, i * 3]}>
         <dodecahedronGeometry args={[r, 0]} /><meshStandardMaterial color={i % 3 ? c.color : "#8c8f86"} roughness={0.9} flatShading />
       </mesh>;
     })}</>;
@@ -112,7 +112,7 @@ function ContentsMeshes({ d }: { d: Design }) {
 }
 
 function Bag({ d, config }: { d: Design; config: StudioConfig }) {
-  const bag = useMemo(() => buildBag(d), [d.type, d.resin, d.width, d.length, d.gussetLeft, d.gussetRight, d.cutWidth, d.cutDepth, d.contents]);
+  const bag = useMemo(() => buildBag(d), [d.type, d.resin, d.width, d.length, d.gussetLeft, d.gussetRight, d.cutWidth, d.cutDepth, d.cutTop, d.contents]);
   useEffect(() => () => [...bag.front, ...bag.back, ...bag.folds].forEach(g => g.dispose()), [bag]);
   const front = usePrint(d, "front"), back = usePrint(d, "back");
   const { mask, speckle } = useSurfaceMaps(d);

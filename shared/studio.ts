@@ -193,25 +193,67 @@ export function filmOpacity(d: Design, config: StudioConfig) {
 }
 
 export function itemSize(c: Contents) {
+  if (c.kind === "cylinder") return c.lying ? { w: c.height, d: c.width, h: c.width } : { w: c.width, d: c.width, h: c.height };
   // Lying items swap height with depth.
-  return c.lying ? { w: c.width, d: c.height, h: c.depth } : { w: c.width, d: c.depth, h: c.height };
+  return c.lying && c.kind !== "trash" ? { w: c.width, d: c.height, h: c.depth } : { w: c.width, d: c.depth, h: c.height };
 }
 
-/** Space check only; it never changes item sizes and is not a load test. */
-export function fitContents(d: Design): { status: "none" | "fits" | "no" | "unknown"; reason: Problem } {
-  const c = d.contents;
-  if (c.kind === "none") return { status: "none", reason: ["", ""] };
-  if (c.kind === "trash") return { status: "unknown", reason: ["محتويات النفايات تقريبية ولا يمكن التحقق من ملاءمتها", "Waste contents are approximate and cannot be verified"] };
-  const size = itemSize(c);
-  const round = c.kind === "cylinder" && !c.lying;
-  const half = d.width + d.gussetLeft + d.gussetRight; // half of the tube circumference
-  const needed = round ? (Math.PI * size.w) / 2 : size.w + size.d;
-  if (needed > half) return { status: "no", reason: ["محيط المحتوى أكبر من محيط الكيس والفتحة", "The item is wider than the bag opening"] };
+/** Waste is a single heap; its count only changes how many lumps are drawn. */
+export const stackHeight = (c: Contents) => itemSize(c).h * (c.kind === "trash" ? 1 : c.count);
+
+/** Contents rest above the bottom seal, where the film curves under them. */
+export const contentBase = (d: Design) => Math.min(d.length * 0.2, Math.max(3, d.length * 0.08 + itemSize(d.contents).d * 0.25));
+
+/** Geometric room inside the bag; not a load test. */
+function room(d: Design) {
   const top = d.type === "tshirt" ? d.cutDepth : d.type === "diecut" ? d.cutTop + d.cutDepth : 3;
-  const usable = d.length - top - size.d / 2;
-  if (size.h * c.count > usable) return { status: "no", reason: [`ارتفاع المحتويات ${+(size.h * c.count).toFixed(1)} سم أكبر من المتاح ${+Math.max(0, usable).toFixed(1)} سم`,
-    `Stack height ${+(size.h * c.count).toFixed(1)} cm exceeds the ${+Math.max(0, usable).toFixed(1)} cm available`] };
-  return { status: "fits", reason: ["المحتويات ضمن الحيز المتاح هندسياً", "Contents fit the available space"] };
+  return {
+    face: d.width - 0.6, half: d.width + d.gussetLeft + d.gussetRight - 0.5,
+    depth: Math.max(d.gussetLeft + d.gussetRight, d.width / 2),
+    height: Math.max(0, d.length - top - contentBase(d) - itemSize(d.contents).d / 2),
+  };
+}
+
+function overflow(d: Design): Problem | null {
+  const c = d.contents, size = itemSize(c), space = room(d);
+  if (size.w > space.face) return ["المحتوى أعرض من وجه الكيس", "The item is wider than the bag face"];
+  if (size.d > space.depth) return ["عمق المحتوى أكبر مما تفتحه الثنية", "The item is deeper than the bag can open"];
+  const needed = c.kind === "cylinder" && !c.lying ? (Math.PI * size.w) / 2 : size.w + size.d;
+  if (needed > space.half) return ["محيط المحتوى أكبر من محيط الكيس والفتحة", "The item is larger than the bag opening"];
+  if (stackHeight(c) > space.height) return ["ارتفاع المحتويات أكبر من المساحة المتاحة", "The contents are taller than the space available"];
+  return null;
+}
+
+export const contentsFit = (d: Design) => d.contents.kind === "none" || !overflow(d);
+
+export function fitContents(d: Design): { status: "none" | "fits" | "no" | "unknown"; reason: Problem } {
+  if (d.contents.kind === "none") return { status: "none", reason: ["", ""] };
+  const problem = overflow(d);
+  if (problem) return { status: "no", reason: problem };
+  if (d.contents.kind === "trash") return { status: "unknown", reason: ["محتويات النفايات تقريبية", "Waste contents are approximate"] };
+  return { status: "fits", reason: ["المحتويات ضمن سعة الكيس هندسياً", "Contents fit the bag's space"] };
+}
+
+export type ContentField = "width" | "depth" | "height" | "count";
+/** Largest value of one field that still fits with the others unchanged; drives the slider ends. */
+export function maxContent(d: Design, field: ContentField) {
+  const step = field === "count" ? 1 : 0.5;
+  let low = 1 / step, high = (field === "count" ? 40 : 300) / step;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (contentsFit({ ...d, contents: { ...d.contents, [field]: middle * step } })) low = middle; else high = middle - 1;
+  }
+  return low * step;
+}
+
+/** Brings contents within the bag: fewer items first, then the same shape scaled down. */
+export function containContents(d: Design): Contents {
+  let c = d.contents;
+  const fits = () => contentsFit({ ...d, contents: c });
+  while (!fits() && c.kind !== "trash" && c.count > 1) c = { ...c, count: c.count - 1 };
+  const shrink = (v: number) => Math.max(1, Math.floor(v * 0.95 * 2) / 2);
+  for (let i = 0; i < 120 && !fits(); i++) c = { ...c, width: shrink(c.width), depth: shrink(c.depth), height: shrink(c.height) };
+  return c;
 }
 
 export const STUDIO_VIEW = ["view_studio", "manage_studio", "handle_studio_quotes", "admin"];

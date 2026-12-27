@@ -1,7 +1,7 @@
 import { BadgeCheck, Download, FilePlus2, FileText, RotateCcw, Save, Send } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BAG_LABELS, BAG_TYPES, RESINS, RESIN_LABELS, STUDIO_MANAGE, STUDIO_QUOTES, defaultDesign, fitContents, geometryProblems,
-  hasHandleCut, limitProblems, presetFor, weigh, type BagType, type Contents, type Design, type Feature, type Resin, type StudioConfig } from "../../../../shared/studio";
+import { BAG_LABELS, BAG_TYPES, RESINS, RESIN_LABELS, STUDIO_MANAGE, STUDIO_QUOTES, containContents, contentsFit, defaultDesign, fitContents, geometryProblems,
+  hasHandleCut, limitProblems, maxContent, presetFor, weigh, type BagType, type ContentField, type Contents, type Design, type Feature, type Resin, type StudioConfig } from "../../../../shared/studio";
 import BagScene, { PRESETS, type Lighting, type Snapshot } from "./BagScene";
 import PrintEditor from "./PrintEditor";
 import { printProof } from "./proof";
@@ -52,7 +52,19 @@ export default function StudioPage({ user }: { user: { permissions?: string[] } 
 
   if (!boot) return <div>{error ? <div className="error" role="alert">{error}</div> : <div className="skeleton" />}</div>;
   const { config } = boot;
-  const set = (change: Partial<Design>) => { setDesign(current => ({ ...current, ...change })); setMessage(""); };
+  const set = (change: Partial<Design>) => {
+    const next = { ...design, ...change };
+    // Keep dependent measures inside the new bag size, matching the slider ends.
+    const half = Math.floor(next.width) / 2;
+    next.gussetLeft = Math.min(next.gussetLeft, half);
+    next.gussetRight = Math.min(next.gussetRight, half);
+    next.cutWidth = Math.min(next.cutWidth, Math.floor((next.width - (next.type === "diecut" ? 6 : 5)) * 2) / 2);
+    next.cutDepth = Math.min(next.cutDepth, Math.floor(next.length * 0.9) / 2);
+    const contents = containContents(next);
+    const shrunk = JSON.stringify(contents) !== JSON.stringify(next.contents);
+    setDesign({ ...next, contents });
+    setMessage(shrunk ? tx("عُدّل المحتوى ليناسب سعة الكيس", "Contents adjusted to the bag's space") : "");
+  };
   const setContents = (change: Partial<Contents>) => set({ contents: { ...design.contents, ...change } });
   const enabled = (feature: Feature) => !boot.disabled.includes(feature);
   const geometry = geometryProblems(design), limits = limitProblems(design, config);
@@ -108,8 +120,26 @@ export default function StudioPage({ user }: { user: { permissions?: string[] } 
     link.click();
   };
 
-  const number = (label: string, value: number, change: (v: number) => void, step = 0.5) =>
-    <label><span>{label}</span><input type="number" min={0} step={step} value={value} onChange={e => { const v = Number(e.target.value); if (Number.isFinite(v) && v >= 0) change(v); }} /></label>;
+  /** Bounded slider with fine-step buttons; no typed values. */
+  const measure = (label: string, value: number, min: number, max: number, change: (v: number) => void, step = 0.5) => {
+    const low = Math.min(min, value), high = Math.max(max, low);
+    const move = (v: number) => change(Math.min(high, Math.max(low, Math.round(v / step) * step)));
+    return <div className="studio-measure">
+      <span>{label}<b>{num(value, 1)}</b></span>
+      <div>
+        <button type="button" aria-label={`${label} -`} onClick={() => move(value - step)} disabled={value <= low}>−</button>
+        <input type="range" aria-label={label} min={low} max={high} step={step} value={value} onChange={e => move(Number(e.target.value))} />
+        <button type="button" aria-label={`${label} +`} onClick={() => move(value + step)} disabled={value >= high}>+</button>
+      </div>
+    </div>;
+  };
+  /** Factory limits set the slider ends when configured. */
+  const rule = config.rules.find(r => r.type === design.type && r.resin === design.resin && r.enabled);
+  const bound = (key: "width" | "length" | "thickness" | "gusset", min: number, max: number): [number, number] =>
+    [rule?.[key].min ?? min, rule?.[key].max ?? max];
+  const content = (label: string, field: ContentField) => measure(label, design.contents[field], 1, maxContent(design, field),
+    v => setContents({ [field]: v }), field === "count" ? 1 : 0.5);
+  const quantities = [...new Set([design.quantity, 100, 500, 1000, 5000, 10000, 25000, 50000, 100000, 500000, 1000000])].sort((a, b) => a - b);
   const slider = (label: string, value: number, min: number, max: number, step: number, change: (v: number) => void) =>
     <label><span>{label}</span><input type="range" min={min} max={max} step={step} value={value} onChange={e => change(Number(e.target.value))} /></label>;
   const button = (label: string, Icon: typeof Save, action: () => void, disabled = false, primary = false) =>
@@ -152,14 +182,16 @@ export default function StudioPage({ user }: { user: { permissions?: string[] } 
           {panel === "shape" && <div className="studio-grid">
             <label><span>{tx("النوع", "Type")}</span><select value={design.type} onChange={e => set(presetFor(e.target.value as BagType))}>{BAG_TYPES.map(t => <option key={t} value={t}>{pick(BAG_LABELS[t])}</option>)}</select></label>
             <label><span>{tx("الخامة وأصلها", "Material")}</span><select value={design.resin} onChange={e => set({ resin: e.target.value as Resin })}>{RESINS.map(r => <option key={r} value={r}>{pick(RESIN_LABELS[r])}</option>)}</select></label>
-            {number(tx("العرض سم", "Width cm"), design.width, width => set({ width }))}
-            {number(tx("الطول سم", "Length cm"), design.length, length => set({ length }))}
-            {number(tx("سماكة الطبقة µm", "Layer µm"), design.thickness, thickness => set({ thickness }), 1)}
-            {number(tx("ثنية يمين سم", "Right gusset cm"), design.gussetRight, gussetRight => set({ gussetRight }))}
-            {number(tx("ثنية يسار سم", "Left gusset cm"), design.gussetLeft, gussetLeft => set({ gussetLeft }))}
-            {hasHandleCut(design.type) && number(tx("عرض الفتحة سم", "Opening width cm"), design.cutWidth, cutWidth => set({ cutWidth }))}
-            {hasHandleCut(design.type) && number(tx("عمق الفتحة سم", "Opening depth cm"), design.cutDepth, cutDepth => set({ cutDepth }))}
-            {design.type === "diecut" && number(tx("بعد الفتحة عن الأعلى سم", "Hole from top cm"), design.cutTop, cutTop => set({ cutTop }))}
+            {measure(tx("العرض سم", "Width cm"), design.width, ...bound("width", 10, 150), width => set({ width }))}
+            {measure(tx("الطول سم", "Length cm"), design.length, ...bound("length", 15, 200), length => set({ length }))}
+            {measure(tx("سماكة الطبقة µm", "Layer µm"), design.thickness, ...bound("thickness", 5, 150), thickness => set({ thickness }), 1)}
+            {measure(tx("الثنية الجانبية سم (لكل جانب)", "Side gusset cm (each)"), design.gussetRight, ...bound("gusset", 0, Math.min(40, Math.floor(design.width) / 2)),
+              gusset => set({ gussetRight: gusset, gussetLeft: gusset }))}
+            {hasHandleCut(design.type) && measure(tx("عرض الفتحة سم", "Opening width cm"), design.cutWidth, design.type === "diecut" ? 5 : 3,
+              Math.floor((design.width - (design.type === "diecut" ? 6 : 5)) * 2) / 2, cutWidth => set({ cutWidth }))}
+            {hasHandleCut(design.type) && measure(tx("عمق الفتحة سم", "Opening depth cm"), design.cutDepth, design.type === "diecut" ? 2 : 3,
+              Math.floor(design.length * 0.9) / 2, cutDepth => set({ cutDepth }))}
+            {design.type === "diecut" && measure(tx("بعد الفتحة عن الأعلى سم", "Hole from top cm"), design.cutTop, 2, Math.floor(design.length / 2), cutTop => set({ cutTop }))}
             <label><span>{tx("لون الخامة", "Film colour")}</span><select value={boot.colors.some(c => c.color_hex === design.color) ? design.color : ""} onChange={e => e.target.value && set({ color: e.target.value })}>
               <option value="">{tx("لون آخر", "Other")}</option>
               {boot.colors.filter(c => /^#[0-9a-fA-F]{6}$/.test(c.color_hex)).map(c => <option key={c.id} value={c.color_hex}>{tx(c.name_ar || c.name, c.name || c.name_ar)}</option>)}
@@ -169,16 +201,17 @@ export default function StudioPage({ user }: { user: { permissions?: string[] } 
             {slider(tx("اللمعان", "Gloss"), design.gloss, 0, 1, 0.05, gloss => set({ gloss }))}
             {design.resin.startsWith("R_") && <label><span>{tx("شوائب دقيقة", "Specks")}</span><input type="checkbox" checked={design.speckles} onChange={e => set({ speckles: e.target.checked })} /></label>}
             <label><span>{tx("طبقة بيضاء تأسيسية", "White base")}</span><input type="checkbox" checked={design.whiteBase} onChange={e => set({ whiteBase: e.target.checked })} /></label>
-            {number(tx("كمية الطلب (كيس)", "Order quantity (bags)"), design.quantity, q => set({ quantity: Math.min(1_000_000_000, Math.round(q)) }), 100)}
+            <label><span>{tx("كمية الطلب (كيس)", "Order quantity (bags)")}</span><select value={design.quantity} onChange={e => set({ quantity: Number(e.target.value) })}>
+              {quantities.map(q => <option key={q} value={q}>{num(q, 0)}</option>)}</select></label>
           </div>}
           {panel === "print" && enabled("print") && <PrintEditor design={design} onChange={faces => set(faces)} />}
           {panel === "contents" && enabled("contents") && <div className="studio-grid">
             <label><span>{tx("القالب", "Template")}</span><select value={design.contents.kind} onChange={e => setContents({ kind: e.target.value as Contents["kind"] })}>{Object.entries(KINDS).map(([key, label]) => <option key={key} value={key}>{pick(label)}</option>)}</select></label>
             {design.contents.kind !== "none" && <>
-              {number(design.contents.kind === "cylinder" ? tx("القطر سم", "Diameter cm") : tx("العرض سم", "Width cm"), design.contents.width, width => setContents({ width }))}
-              {design.contents.kind !== "cylinder" && number(tx("العمق سم", "Depth cm"), design.contents.depth, depth => setContents({ depth }))}
-              {number(tx("الارتفاع سم", "Height cm"), design.contents.height, height => setContents({ height }))}
-              {number(tx("العدد", "Count"), design.contents.count, v => setContents({ count: Math.min(40, Math.max(1, Math.round(v))) }), 1)}
+              {content(design.contents.kind === "cylinder" ? tx("القطر سم", "Diameter cm") : tx("العرض سم", "Width cm"), "width")}
+              {design.contents.kind !== "cylinder" && content(tx("العمق سم", "Depth cm"), "depth")}
+              {content(tx("الارتفاع سم", "Height cm"), "height")}
+              {content(tx("العدد", "Count"), "count")}
               <label><span>{tx("اللون", "Colour")}</span><input type="color" value={design.contents.color} onChange={e => setContents({ color: e.target.value })} /></label>
               {design.contents.kind !== "trash" && <label><span>{tx("الاتجاه", "Orientation")}</span><select value={design.contents.lying ? "1" : "0"} onChange={e => setContents({ lying: e.target.value === "1" })}>
                 <option value="0">{tx("قائم", "Upright")}</option><option value="1">{tx("مستلقٍ", "Lying")}</option></select></label>}
@@ -206,7 +239,7 @@ export default function StudioPage({ user }: { user: { permissions?: string[] } 
             <small className="cell-sub">{tx("معاينة تقريبية؛ اللون والملمس غير مضمونين.", "Approximate preview; colour and texture are not guaranteed.")}</small>
           </div>
           {limits.length > 0 && <ul className="studio-warn" title={tx("يمنع الاعتماد وطلب السعر", "Blocks approval and quoting")}>{limits.map(p => <li key={p[1]}>⚠ {pick(p)}</li>)}</ul>}
-          {fit.status !== "none" && <p className={fit.status === "fits" ? "studio-ok" : "studio-warn"}>{pick(fit.reason)}</p>}
+          {fit.status !== "none" && <p className={contentsFit(design) ? "studio-ok" : "studio-warn"}>{pick(fit.reason)}</p>}
           <div className="studio-weight panel">
             <div><small>{tx("وزن الكيس الصافي", "Net bag weight")}</small><b>{num(weight.grams)} {tx("جم", "g")}</b></div>
             <div><small>{tx("عدد/كجم", "Bags/kg")}</small><b>{num(weight.perKg, 1)}</b></div>
