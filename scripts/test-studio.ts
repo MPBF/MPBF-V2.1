@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import express from "express";
 import pg from "pg";
 import { createStudioRouter } from "../server/studio/routes";
-import { cutAreaCm2, defaultConfig, defaultDesign, fitContents, geometryProblems, limitProblems, presetFor, weigh, BAG_TYPES, type Design } from "../shared/studio";
+import { containContents, contentsFit, maxContent, cutAreaCm2, defaultConfig, defaultDesign, fitContents, geometryProblems, limitProblems, presetFor, weigh, BAG_TYPES, type Design } from "../shared/studio";
 
 const make = (change: Partial<Design>): Design => ({ ...defaultDesign(), ...change });
 const config = defaultConfig();
@@ -26,6 +26,14 @@ const box = { kind: "box" as const, width: 16, depth: 10, height: 8, count: 1, c
 assert.equal(fitContents({ ...tshirt, contents: box }).status, "fits");
 assert.equal(fitContents({ ...tshirt, contents: { ...box, width: 60 } }).status, "no");
 assert.equal(fitContents({ ...tshirt, contents: { ...box, count: 20 } }).status, "no");
+
+const big = { ...tshirt, contents: { ...box, width: 60, depth: 40, height: 30, count: 6 } };
+for (const type of BAG_TYPES) for (const kind of ["box", "sandwich", "cylinder", "trash"] as const) {
+  const design = make({ ...presetFor(type), contents: { ...big.contents, kind } });
+  assert.ok(contentsFit({ ...design, contents: containContents(design) }), `${type} ${kind} contained`);
+}
+const limit = maxContent({ ...tshirt, contents: box }, "width");
+assert.ok(contentsFit({ ...tshirt, contents: { ...box, width: limit } }) && !contentsFit({ ...tshirt, contents: { ...box, width: limit + 0.5 } }));
 
 async function api() {
   const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
