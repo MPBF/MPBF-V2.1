@@ -42,7 +42,7 @@ export type Contents = z.infer<typeof contentSchema>;
 
 export const designSchema = z.object({
   type: z.enum(BAG_TYPES), resin: z.enum(RESINS),
-  width: cm, length: cm, gussetLeft: cm, gussetRight: cm, gussetBottom: cm,
+  width: cm, length: cm, gussetLeft: cm, gussetRight: cm,
   /** Microns of one film layer. */
   thickness: z.number().finite().min(0).max(1000),
   color, opacity: z.number().min(0.2).max(3), gloss: z.number().min(0).max(1), speckles: z.boolean(),
@@ -56,7 +56,7 @@ export const designSchema = z.object({
 export type Design = z.infer<typeof designSchema>;
 
 export const defaultDesign = (): Design => ({
-  type: "tshirt", resin: "HDPE", width: 30, length: 55, gussetLeft: 9, gussetRight: 9, gussetBottom: 0, thickness: 20,
+  type: "tshirt", resin: "HDPE", width: 30, length: 55, gussetLeft: 9, gussetRight: 9, thickness: 20,
   color: "#f4f4f0", opacity: 1, gloss: 0.5, speckles: false, cutWidth: 16, cutDepth: 14, cutTop: 4, whiteBase: false,
   front: [], back: [], quantity: 1000,
   contents: { kind: "none", width: 16, depth: 10, height: 8, count: 1, color: "#c99b62", lying: false },
@@ -64,10 +64,10 @@ export const defaultDesign = (): Design => ({
 
 /** Sensible starting shape when the product type changes; dimensions stay editable. */
 export function presetFor(type: BagType): Partial<Design> {
-  if (type === "tshirt") return { type, width: 30, length: 55, gussetLeft: 9, gussetRight: 9, gussetBottom: 0, cutWidth: 16, cutDepth: 14, color: "#f4f4f0" };
-  if (type === "diecut") return { type, width: 35, length: 45, gussetLeft: 0, gussetRight: 0, gussetBottom: 4, cutWidth: 10, cutDepth: 3.5, cutTop: 4, color: "#f4f4f0" };
-  if (type === "trash") return { type, width: 60, length: 90, gussetLeft: 10, gussetRight: 10, gussetBottom: 0, color: "#23262b" };
-  return { type, width: 30, length: 45, gussetLeft: 0, gussetRight: 0, gussetBottom: 0, color: "#f4f4f0" };
+  if (type === "tshirt") return { type, width: 30, length: 55, gussetLeft: 9, gussetRight: 9, cutWidth: 16, cutDepth: 14, color: "#f4f4f0" };
+  if (type === "diecut") return { type, width: 35, length: 45, gussetLeft: 4, gussetRight: 4, cutWidth: 10, cutDepth: 3.5, cutTop: 4, color: "#f4f4f0" };
+  if (type === "trash") return { type, width: 60, length: 90, gussetLeft: 10, gussetRight: 10, color: "#23262b" };
+  return { type, width: 30, length: 45, gussetLeft: 0, gussetRight: 0, color: "#f4f4f0" };
 }
 
 const limit = z.number().finite().min(0).max(5000).nullable();
@@ -105,7 +105,6 @@ export function defaultConfig(): StudioConfig {
 }
 
 export type Problem = [ar: string, en: string];
-export const hasSideGusset = (type: BagType) => type !== "diecut";
 export const hasHandleCut = (type: BagType) => type === "tshirt" || type === "diecut";
 
 /** Geometry that cannot exist, whatever the machines allow. */
@@ -115,7 +114,6 @@ export function geometryProblems(d: Design): Problem[] {
   add(d.width < 5 || d.length < 5, "العرض والطول يجب ألا يقلا عن 5 سم", "Width and length must be at least 5 cm");
   add(d.thickness <= 0, "أدخل السماكة", "Enter the thickness");
   add(d.gussetLeft > d.width / 2 || d.gussetRight > d.width / 2, "ثنية الجانب تتجاوز نصف العرض فتتقاطع الثنيتان", "A side gusset exceeds half the width");
-  add(d.gussetBottom > d.length / 3, "الثنية السفلية أكبر من ثلث الطول", "Bottom gusset exceeds one third of the length");
   if (d.type === "tshirt") {
     const handle = (d.width - d.cutWidth) / 2;
     add(d.cutWidth < 3 || d.cutDepth < 3, "فتحة العلاقي صغيرة جداً", "The handle opening is too small");
@@ -133,7 +131,7 @@ export function geometryProblems(d: Design): Problem[] {
 
 export const limitValues = (d: Design): Record<LimitKey, number[]> => ({
   width: [d.width], length: [d.length], thickness: [d.thickness],
-  gusset: hasSideGusset(d.type) ? [d.gussetLeft, d.gussetRight] : [],
+  gusset: [d.gussetLeft, d.gussetRight],
   handle: hasHandleCut(d.type) ? [d.type === "tshirt" ? (d.width - d.cutWidth) / 2 : d.cutWidth] : [],
 });
 const LIMIT_LABELS: Record<LimitKey, [string, string]> = {
@@ -176,8 +174,7 @@ export function cutAreaCm2(d: Design) {
  * matching the width + facings convention used for customer products.
  */
 export function weigh(d: Design, config: StudioConfig) {
-  const gussets = hasSideGusset(d.type) ? d.gussetLeft + d.gussetRight : 0;
-  const gross = 2 * (d.width + gussets) * (d.length + d.gussetBottom);
+  const gross = 2 * (d.width + d.gussetLeft + d.gussetRight) * d.length;
   const area = Math.max(0, gross - cutAreaCm2(d));
   const density = config.materials[d.resin].density;
   const grams = (area * d.thickness * density) / 10000;
@@ -207,12 +204,11 @@ export function fitContents(d: Design): { status: "none" | "fits" | "no" | "unkn
   if (c.kind === "trash") return { status: "unknown", reason: ["محتويات النفايات تقريبية ولا يمكن التحقق من ملاءمتها", "Waste contents are approximate and cannot be verified"] };
   const size = itemSize(c);
   const round = c.kind === "cylinder" && !c.lying;
-  const gussets = hasSideGusset(d.type) ? d.gussetLeft + d.gussetRight : d.gussetBottom;
-  const half = d.width + (hasSideGusset(d.type) ? gussets : 0); // half of the tube circumference
+  const half = d.width + d.gussetLeft + d.gussetRight; // half of the tube circumference
   const needed = round ? (Math.PI * size.w) / 2 : size.w + size.d;
   if (needed > half) return { status: "no", reason: ["محيط المحتوى أكبر من محيط الكيس والفتحة", "The item is wider than the bag opening"] };
   const top = d.type === "tshirt" ? d.cutDepth : d.type === "diecut" ? d.cutTop + d.cutDepth : 3;
-  const usable = d.length - top - size.d / 2 + d.gussetBottom;
+  const usable = d.length - top - size.d / 2;
   if (size.h * c.count > usable) return { status: "no", reason: [`ارتفاع المحتويات ${+(size.h * c.count).toFixed(1)} سم أكبر من المتاح ${+Math.max(0, usable).toFixed(1)} سم`,
     `Stack height ${+(size.h * c.count).toFixed(1)} cm exceeds the ${+Math.max(0, usable).toFixed(1)} cm available`] };
   return { status: "fits", reason: ["المحتويات ضمن الحيز المتاح هندسياً", "Contents fit the available space"] };

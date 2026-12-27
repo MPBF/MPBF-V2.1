@@ -1,7 +1,7 @@
 import { BadgeCheck, Download, FilePlus2, FileText, RotateCcw, Save, Send } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BAG_LABELS, BAG_TYPES, RESINS, RESIN_LABELS, STUDIO_MANAGE, STUDIO_QUOTES, defaultDesign, fitContents, geometryProblems,
-  hasHandleCut, hasSideGusset, limitProblems, presetFor, weigh, type BagType, type Contents, type Design, type Feature, type Resin, type StudioConfig } from "../../../../shared/studio";
+  hasHandleCut, limitProblems, presetFor, weigh, type BagType, type Contents, type Design, type Feature, type Resin, type StudioConfig } from "../../../../shared/studio";
 import BagScene, { PRESETS, type Lighting, type Snapshot } from "./BagScene";
 import PrintEditor from "./PrintEditor";
 import { printProof } from "./proof";
@@ -155,9 +155,8 @@ export default function StudioPage({ user }: { user: { permissions?: string[] } 
             {number(tx("العرض سم", "Width cm"), design.width, width => set({ width }))}
             {number(tx("الطول سم", "Length cm"), design.length, length => set({ length }))}
             {number(tx("سماكة الطبقة µm", "Layer µm"), design.thickness, thickness => set({ thickness }), 1)}
-            {hasSideGusset(design.type) && number(tx("ثنية يمين سم", "Right gusset cm"), design.gussetRight, gussetRight => set({ gussetRight }))}
-            {hasSideGusset(design.type) && number(tx("ثنية يسار سم", "Left gusset cm"), design.gussetLeft, gussetLeft => set({ gussetLeft }))}
-            {number(tx("ثنية سفلية سم", "Bottom gusset cm"), design.gussetBottom, gussetBottom => set({ gussetBottom }))}
+            {number(tx("ثنية يمين سم", "Right gusset cm"), design.gussetRight, gussetRight => set({ gussetRight }))}
+            {number(tx("ثنية يسار سم", "Left gusset cm"), design.gussetLeft, gussetLeft => set({ gussetLeft }))}
             {hasHandleCut(design.type) && number(tx("عرض الفتحة سم", "Opening width cm"), design.cutWidth, cutWidth => set({ cutWidth }))}
             {hasHandleCut(design.type) && number(tx("عمق الفتحة سم", "Opening depth cm"), design.cutDepth, cutDepth => set({ cutDepth }))}
             {design.type === "diecut" && number(tx("بعد الفتحة عن الأعلى سم", "Hole from top cm"), design.cutTop, cutTop => set({ cutTop }))}

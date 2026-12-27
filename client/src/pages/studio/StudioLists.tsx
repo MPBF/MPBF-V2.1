@@ -45,7 +45,7 @@ export default function StudioLists({ kind, canHandle, onOpen }: { kind: "projec
   const fields: [string, (row: Row) => string][] = [
     [tx("النوع", "Type"), r => pick(BAG_LABELS[r.design.type as BagType])], [tx("الخامة", "Material"), r => pick(RESIN_LABELS[r.design.resin as Resin])],
     [tx("العرض × الطول", "Width × length"), r => `${r.design.width} × ${r.design.length}`],
-    [tx("الثنيات", "Gussets"), r => `${r.design.gussetRight} / ${r.design.gussetLeft} / ${r.design.gussetBottom}`],
+    [tx("الثنيات", "Gussets"), r => `${r.design.gussetRight} / ${r.design.gussetLeft}`],
     [tx("السماكة µm", "Thickness µm"), r => String(r.design.thickness)], [tx("الوزن جم", "Weight g"), r => num(r.weight_grams)],
   ];
 

@@ -1,5 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute } from "three";
-import { fitContents, hasSideGusset, isHd, itemSize, type Design } from "../../../../shared/studio";
+import { fitContents, isHd, itemSize, type Design } from "../../../../shared/studio";
 
 const smooth = (t: number) => { const v = Math.min(1, Math.max(0, t)); return v * v * (3 - 2 * v); };
 const lattice = (i: number, j: number) => { const h = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return (h - Math.floor(h)) * 2 - 1; };
@@ -29,8 +29,8 @@ function sheet(columns: number, rows: number, point: (u: number, v: number) => n
 }
 
 export function openingDepth(d: Design) {
-  const gusset = hasSideGusset(d.type) ? Math.min(d.gussetLeft, d.gussetRight) : 0;
-  let depth = gusset > 0 ? gusset * 0.9 : Math.max(d.width * 0.07, d.gussetBottom);
+  const gusset = Math.min(d.gussetLeft, d.gussetRight);
+  let depth = gusset > 0 ? gusset * 0.9 : d.width * 0.07;
   // Contents expand the preview within what the film allows; items keep their real size.
   if (d.contents.kind !== "none") {
     const wanted = d.contents.kind === "trash" ? d.contents.depth || d.width * 0.4 : itemSize(d.contents).d * 1.06;
@@ -42,11 +42,10 @@ export function openingDepth(d: Design) {
 /** Thin two-sided film in centimetres, origin at the bottom centre. */
 export function buildBag(d: Design) {
   const W = d.width, L = d.length, D = openingDepth(d);
-  const gl = hasSideGusset(d.type) ? d.gussetLeft : 0, gr = hasSideGusset(d.type) ? d.gussetRight : 0;
-  const b = d.gussetBottom, hd = isHd(d.resin);
+  const gl = d.gussetLeft, gr = d.gussetRight;
+  const hd = isHd(d.resin);
   const depthAt = (y: number) => {
-    const bottom = b > 0 ? Math.min(D, b * 1.9) : 0;
-    let depth = bottom + (D - bottom) * smooth(y / (L * 0.28));
+    let depth = D * smooth(y / (L * 0.28));
     if (d.type === "tshirt") depth *= 1 - 0.97 * smooth((y - (L - d.cutDepth)) / d.cutDepth);
     else depth *= 1 - (d.contents.kind === "none" ? 0.25 : 0.4) * smooth((y - L * 0.75) / (L * 0.25));
     return depth;
@@ -75,11 +74,6 @@ export function buildBag(d: Design) {
     const y = v * L, z = Math.min(g, depthAt(y) / 2);
     const x = u === 0.5 ? W / 2 - Math.sqrt(Math.max(0, g * g - z * z)) : W / 2;
     return [sign * x, y, u === 0 ? Math.max(z, 0.02) : u === 1 ? -Math.max(z, 0.02) : 0, 0, 0];
-  }));
-  if (b > 0) folds.push(sheet(64, 2, (u, v) => {
-    const x = -W / 2 + W * u, z = v === 0.5 ? 0 : faceZ(x, 0, v === 0 ? 1 : -1);
-    const lift = v === 0.5 ? Math.sqrt(Math.max(0, b * b - faceZ(x, 0, 1) ** 2)) : 0;
-    return [x, lift, z, 0, 0];
   }));
   return { front: face(1), back: face(-1), folds, depth: D, depthAt };
 }

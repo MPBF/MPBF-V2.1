@@ -129,8 +129,8 @@ export async function renderPrint(d: Design, items: PrintItem[], whiteBase = fal
 
 /** Flat drawing that shows the measuring convention. Only numbers are interpolated. */
 export function flatDiagram(d: Design) {
-  const gl = d.type === "diecut" ? 0 : d.gussetLeft, gr = d.type === "diecut" ? 0 : d.gussetRight;
-  const W = d.width, L = d.length + d.gussetBottom, total = W + gl + gr, pad = Math.max(total, L) * 0.14;
+  const gl = d.gussetLeft, gr = d.gussetRight;
+  const W = d.width, L = d.length, total = W + gl + gr, pad = Math.max(total, L) * 0.14;
   const font = Math.max(total, L) * 0.045;
   const hole = new PathRecorder();
   cutPath(hole as unknown as Path2D, { ...d, length: d.length });
@@ -140,10 +140,9 @@ export function flatDiagram(d: Design) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-pad} ${-pad} ${total + pad * 2} ${L + pad * 2}" style="width:100%;height:100%">
 <rect x="0" y="0" width="${total}" height="${L}" fill="none" stroke="currentColor" stroke-width="${font / 9}"/>
 ${gl ? fold(gl) : ""}${gr ? fold(gl + W) : ""}
-${d.gussetBottom ? `<line x1="0" y1="${d.length}" x2="${total}" y2="${d.length}" stroke="currentColor" stroke-dasharray="${font / 3}" stroke-width="${font / 14}"/>` : ""}
 <path d="${hole.d}" transform="translate(${gl} 0) scale(0.1)" fill="#8884" stroke="currentColor" stroke-width="${font}"/>
 ${label(gl + W / 2, L + font * 1.5, `W ${W}`)}${gl ? label(gl / 2, -font * 0.6, `${gl}`) : ""}${gr ? label(gl + W + gr / 2, -font * 0.6, `${gr}`) : ""}
-${label(-font, L / 2, `L ${d.length}`, true)}${d.gussetBottom ? label(total + font * 1.6, d.length + d.gussetBottom / 2, `${d.gussetBottom}`) : ""}
+${label(-font, L / 2, `L ${d.length}`, true)}
 </svg>`;
 }
 
