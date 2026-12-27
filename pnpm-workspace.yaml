@@ -45,6 +45,7 @@ overrides:
   minimatch@3: file:packages/mpbf-minimatch-legacy-1.0.3.tgz
   minimatch@5: file:packages/mpbf-minimatch-legacy-1.0.3.tgz
   minimatch@9: 11.0.10
+  parse5: 8.1.1
   picomatch: 4.0.5
   postcss-selector-parser: 7.1.8
   postcss>nanoid: 3.3.18
