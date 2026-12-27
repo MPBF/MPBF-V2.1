@@ -24,7 +24,7 @@ export async function printProof(proof: {
   if (!popup) throw new Error(tx("اسمح بالنوافذ المنبثقة للطباعة.", "Allow pop-ups to print."));
   popup.opener = null;
   try {
-    const d = proof.design, language = i18n.language === "en" ? "en" : "ar";
+    const d = proof.design, language = (i18n.language ?? "").toLowerCase().startsWith("en") ? "en" : "ar";
     const [brand, profile] = await Promise.all([loadReportBranding(language), api("/company-profile").catch(() => null)]);
     const weight = weigh(d, proof.config);
     const faces = await Promise.all((["front", "back"] as const).map(async side =>

@@ -1,7 +1,7 @@
 import { BadgeCheck, Download, ExternalLink, FilePlus2, FileText, RotateCcw, Save, Send } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BAG_LABELS, BAG_TYPES, RESINS, RESIN_LABELS, STUDIO_MANAGE, STUDIO_QUOTES, contentsFit, defaultDesign, fitContents, geometryProblems,
-  hasHandleCut, limitProblems, maxContent, presetFor, weigh, type BagType, type ContentField, type Contents, type Design, type Feature, type Resin, type StudioConfig } from "../../../../shared/studio";
+  hasHandleCut, limitProblems, maxContent, presetFor, ruleRange, shapeRanges, weigh, type BagType, type ContentField, type Contents, type Design, type Feature, type Resin, type StudioConfig } from "../../../../shared/studio";
 import { Measure, fitDesign } from "./controls";
 import BagScene, { PRESETS, type Lighting, type Snapshot } from "./BagScene";
 import PrintEditor from "./PrintEditor";
@@ -116,9 +116,12 @@ export default function StudioPage({ user }: { user: { permissions?: string[] } 
   const measure = (label: string, value: number, min: number, max: number, onChange: (v: number) => void, step?: number) =>
     <Measure label={label} value={value} min={min} max={max} step={step} onChange={onChange} />;
   /** Factory limits set the slider ends when configured. */
-  const rule = config.rules.find(r => r.type === design.type && r.resin === design.resin && r.enabled);
-  const bound = (key: "width" | "length" | "thickness" | "gusset", min: number, max: number): [number, number] =>
-    [rule?.[key].min ?? min, rule?.[key].max ?? max];
+  const bound = (key: "width" | "length" | "thickness", min: number, max: number): [number, number] => {
+    const range = ruleRange(design, config, key, min, max);
+    return [range.min, range.max];
+  };
+  // Shared with the public page, so sliders never reach a shape geometryProblems() rejects.
+  const ranges = shapeRanges(design, config);
   const content = (label: string, field: ContentField) => measure(label, design.contents[field], 1, maxContent(design, field),
     v => setContents({ [field]: v }), field === "count" ? 1 : 0.5);
   const quantities = [...new Set([design.quantity, 100, 500, 1000, 5000, 10000, 25000, 50000, 100000, 500000, 1000000])].sort((a, b) => a - b);
@@ -168,13 +171,13 @@ export default function StudioPage({ user }: { user: { permissions?: string[] } 
             {measure(tx("العرض سم", "Width cm"), design.width, ...bound("width", 10, 150), width => set({ width }))}
             {measure(tx("الطول سم", "Length cm"), design.length, ...bound("length", 15, 200), length => set({ length }))}
             {measure(tx("سماكة الطبقة µm", "Layer µm"), design.thickness, ...bound("thickness", 5, 150), thickness => set({ thickness }), 1)}
-            {measure(tx("الثنية الجانبية سم (لكل جانب)", "Side gusset cm (each)"), design.gussetRight, ...bound("gusset", 0, Math.min(40, Math.floor(design.width) / 2)),
+            {measure(tx("الثنية الجانبية سم (لكل جانب)", "Side gusset cm (each)"), design.gussetRight, ranges.gusset.min, ranges.gusset.max,
               gusset => set({ gussetRight: gusset, gussetLeft: gusset }))}
-            {hasHandleCut(design.type) && measure(tx("عرض الفتحة سم", "Opening width cm"), design.cutWidth, design.type === "diecut" ? 5 : 3,
-              Math.floor((design.width - (design.type === "diecut" ? 6 : 5)) * 2) / 2, cutWidth => set({ cutWidth }))}
-            {hasHandleCut(design.type) && measure(tx("عمق الفتحة سم", "Opening depth cm"), design.cutDepth, design.type === "diecut" ? 2 : 3,
-              Math.floor(design.length * 0.9) / 2, cutDepth => set({ cutDepth }))}
-            {design.type === "diecut" && measure(tx("بعد الفتحة عن الأعلى سم", "Hole from top cm"), design.cutTop, 2, Math.floor(design.length / 2), cutTop => set({ cutTop }))}
+            {hasHandleCut(design.type) && measure(tx("عرض الفتحة سم", "Opening width cm"), design.cutWidth, ranges.cutWidth.min,
+              ranges.cutWidth.max, cutWidth => set({ cutWidth }))}
+            {hasHandleCut(design.type) && measure(tx("عمق الفتحة سم", "Opening depth cm"), design.cutDepth, ranges.cutDepth.min,
+              ranges.cutDepth.max, cutDepth => set({ cutDepth }))}
+            {design.type === "diecut" && measure(tx("بعد الفتحة عن الأعلى سم", "Hole from top cm"), design.cutTop, ranges.cutTop.min, ranges.cutTop.max, cutTop => set({ cutTop }))}
             <label><span>{tx("لون الخامة", "Film colour")}</span><select value={boot.colors.some(c => c.color_hex === design.color) ? design.color : ""} onChange={e => e.target.value && set({ color: e.target.value })}>
               <option value="">{tx("لون آخر", "Other")}</option>
               {boot.colors.filter(c => /^#[0-9a-fA-F]{6}$/.test(c.color_hex)).map(c => <option key={c.id} value={c.color_hex}>{tx(c.name_ar || c.name, c.name || c.name_ar)}</option>)}

@@ -129,6 +129,41 @@ export function geometryProblems(d: Design): Problem[] {
   return out;
 }
 
+export type Range = { min: number; max: number };
+const halfStep = (v: number) => Math.floor(v * 2) / 2;
+/** Factory limits narrow a range but never widen it past what the geometry allows. */
+const narrow = (geometry: Range, factory: Range): Range => {
+  const min = Math.max(geometry.min, factory.min), max = Math.min(geometry.max, factory.max);
+  return min <= max ? { min, max } : geometry;
+};
+
+/**
+ * Slider ends for the measures that depend on each other, kept inside geometryProblems() so a slider can never
+ * reach a shape that cannot exist. With a config, an enabled rule for this type and material narrows them further.
+ */
+export function shapeRanges(d: Design, config?: StudioConfig) {
+  const rule = config?.rules.find(r => r.type === d.type && r.resin === d.resin && r.enabled);
+  const factory = (key: LimitKey): Range => ({ min: rule?.[key].min ?? -Infinity, max: rule?.[key].max ?? Infinity });
+  const gusset = narrow({ min: 0, max: Math.min(40, halfStep(d.width / 2)) }, factory("gusset"));
+  // T-shirt: each handle = (width − opening) / 2 ≥ 2.5 cm. Die-cut: the grip hole stays 3 cm from each side.
+  const handle = factory("handle");
+  const cutWidth = d.type === "diecut"
+    ? narrow({ min: 5, max: Math.max(5, halfStep(d.width - 6)) }, handle)
+    : narrow({ min: 3, max: Math.max(3, halfStep(d.width - 5)) }, { min: d.width - 2 * handle.max, max: d.width - 2 * handle.min });
+  // T-shirt: depth ≤ 45% of the length. Die-cut: space above the hole + hole depth ≤ half the length.
+  const cutDepth = d.type === "diecut"
+    ? { min: 2, max: Math.max(2, halfStep(d.length / 2 - d.cutTop)) }
+    : { min: 3, max: Math.max(3, halfStep(d.length * 0.45)) };
+  const cutTop = { min: 2, max: Math.max(2, halfStep(d.length / 2 - d.cutDepth)) };
+  return { gusset, cutWidth, cutDepth, cutTop };
+}
+
+/** A measure's factory range when its rule is enabled, otherwise the given defaults. */
+export function ruleRange(d: Design, config: StudioConfig, key: "width" | "length" | "thickness", min: number, max: number): Range {
+  const rule = config.rules.find(r => r.type === d.type && r.resin === d.resin && r.enabled);
+  return { min: rule?.[key].min ?? min, max: rule?.[key].max ?? max };
+}
+
 export const limitValues = (d: Design): Record<LimitKey, number[]> => ({
   width: [d.width], length: [d.length], thickness: [d.thickness],
   gusset: [d.gussetLeft, d.gussetRight],
