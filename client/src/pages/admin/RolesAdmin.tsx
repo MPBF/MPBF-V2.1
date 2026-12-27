@@ -23,6 +23,7 @@ const permissionGroups = [
   { label: "الصيانة والآلات", items: [["manage_machines","إدارة الماكينات"],["manage_maintenance","إدارة الصيانة"],["manage_maintenance_actions","إجراءات الصيانة"],["create_maintenance_requests","إنشاء طلبات الصيانة"],["view_maintenance","عرض الصيانة"],["view_maintenance_reports","تقارير الصيانة"],["view_maintenance_requests","طلبات الصيانة"],["view_maintenance_stats_reports","إحصاءات الصيانة"]] },
   { label: "الموارد البشرية والحضور", items: [["manage_hr","إدارة الموارد البشرية"],["view_hr","عرض الموارد البشرية"],["view_hr_reports","تقارير الموارد البشرية"],["manage_attendance","إدارة وتصحيح الحضور"],["view_attendance","عرض الحضور"],["view_attendance_reports","تقارير الحضور"],["manage_leaves","إدارة الإجازات"],["manage_training","إدارة التدريب"],["view_training","عرض التدريب"],["manage_negligence","إدارة الإهمال"],["manage_work_violations","إدارة مخالفات العمل"],["record_work_violations","تسجيل مخالفات العمل"],["view_work_violations","عرض مخالفات العمل"]] },
   { label: "التحليلات والإشعارات والعرض", items: [["view_notifications","الإشعارات"],["send_notifications","إرسال إشعارات الموظفين"],["view_alerts","عرض التنبيهات"],["manage_alerts","إدارة التنبيهات"],["manage_whatsapp","إدارة واتساب"],["view_dashboard","لوحة المتابعة"],["view_user_dashboard","لوحة المستخدم"],["view_home","الرئيسية"],["view_reports","التقارير"],["manage_analytics","التحليلات"],["view_financial_reports","التقارير المالية"],["manage_display_screen","إدارة شاشة العرض"],["view_display_screen","عرض الشاشة"]] },
+  { label: "استوديو مودرن", items: [["view_studio","استخدام استوديو مودرن"],["handle_studio_quotes","متابعة طلبات أسعار الاستوديو"],["manage_studio","إدارة إعدادات الاستوديو"]] },
   { label: "الأدوات والذكاء والتكاملات", items: [["view_tools","عرض الأدوات"],["view_legacy_database","عرض قاعدة البيانات القديمة"],["manage_legacy_database","إدارة قاعدة البيانات القديمة"],["manage_master_batch","إدارة الماستر باتش"],["view_bag_configurator","مهيئ الأكياس"],["manage_ai_agent","إدارة وكيل الذكاء"],["use_ai_agent","استخدام وكيل الذكاء"],["view_ai_agent","عرض وكيل الذكاء"],["manage_factory_simulation","إدارة محاكاة المصنع"],["view_factory_simulation","عرض محاكاة المصنع"]] },
 ] as const;
 
@@ -78,6 +79,7 @@ function computeVisibleMainPages(permissions: string[], binding: Row | undefined
   if (initialWarehousePath(pseudoUser)) pages.push("المستودع");
   if (!warehouseOnly && hasAny(["manage_hr", "manage_attendance", "view_payroll", "manage_payroll", "admin"])) pages.push("الموارد البشرية");
   if (!warehouseOnly && hasAny(NOTIFICATION_PERMISSIONS)) pages.push("مركز الإشعارات");
+  if (!warehouseOnly && hasAny(["view_studio", "manage_studio", "handle_studio_quotes", "admin"])) pages.push("استوديو مودرن");
   if (!warehouseOnly && hasAny(["view_tools", "admin"])) pages.push("الأدوات");
   if (!warehouseOnly && hasAny(adminNavPermissions)) pages.push("الإدارة");
   return pages;
