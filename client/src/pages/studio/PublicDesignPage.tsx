@@ -1,9 +1,9 @@
-import { ArrowLeft, ArrowRight, Box, Download, Languages, MessageCircle, Plus, Send, Sun, Package, Ruler, RotateCcw, Stamp, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Box, Download, Languages, Lamp, MessageCircle, Plus, Send, Sun, Package, Ruler, RotateCcw, Stamp, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrandingSnapshot } from "../../lib/branding";
 import { BAG_LABELS, BAG_TYPES, MAX_BAGS, RESINS, RESIN_LABELS, contentsFit, phoneDigits, specOf, type DesignEvent, defaultConfig, defaultDesign, fitContents, geometryProblems,
   kindChange, limitProblems, maxContent, presetFor, ruleRange, shapeRanges, type BagType, type ContentField, type Contents, type Design, type Resin, type StudioConfig } from "../../../../shared/studio";
-import BagScene, { PRESETS, type Snapshot } from "./BagScene";
+import BagScene, { PRESETS, type Lighting, type Snapshot } from "./BagScene";
 import PrintEditor from "./PrintEditor";
 import { Measure, fitDesign } from "./controls";
 import { isEnglish, num, pick, tx } from "./util";
@@ -15,6 +15,14 @@ const KINDS: [Contents["kind"], string, string][] = [["none", "فارغ", "Empty
   ["cylinder", "علبة", "Can"], ["trash", "نفايات", "Waste"]];
 const BACKGROUNDS: [string, string, string][] = [["#e7e2d6", "رملي", "Sand"], ["#ffffff", "أبيض", "White"], ["#cfe3ea", "سماوي", "Sky"],
   ["#dce8d5", "أخضر فاتح", "Mint"], ["#8a8f8d", "رمادي", "Grey"], ["#18201d", "داكن", "Dark"]];
+const GREY = "#8a8f8d";
+/** The same scene controls the staff studio has, plus the shadow. */
+const LIGHTS: [keyof Lighting, string, string, number, number, number][] = [
+  ["key", "الإضاءة الرئيسية", "Key light", 0, 4, 0.1], ["fill", "الإضاءة الجانبية", "Fill light", 0, 4, 0.1],
+  ["back", "الإضاءة الخلفية", "Back light", 0, 4, 0.1], ["ambient", "الإضاءة المحيطية", "Ambient light", 0, 2, 0.05],
+  ["angle", "زاوية الإضاءة", "Light angle", -90, 90, 5], ["kelvin", "حرارة اللون K", "Temperature K", 2700, 8000, 100],
+  ["shadow", "قوة الظل", "Shadow strength", 0, 1, 0.05],
+];
 /** Simple silhouettes so each bag type is recognisable at a glance. */
 const SHAPES: Record<BagType, string> = {
   trash: "M8 8 L14 12 20 8 26 12 32 8 34 44 6 44Z", flat: "M8 6H32V44H8Z",
@@ -79,9 +87,9 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
   const [loadError, setLoadError] = useState("");
   const capture = useRef<Snapshot | null>(null);
   const onReady = useCallback((fn: Snapshot) => { capture.current = fn; }, []);
-  const [brightness, setBrightness] = useState(1);
-  const [background, setBackground] = useState(BACKGROUNDS[0][0]);
-  const [lightOpen, setLightOpen] = useState(false);
+  const [preset, setPreset] = useState("commercial");
+  const [lighting, setLighting] = useState<Lighting>({ ...PRESETS.commercial.lighting, shadow: 0.3 });
+  const [background, setBackground] = useState(GREY);
   const narrow = useNarrow();
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => { body.current?.scrollTo(0, 0); }, [step]);
@@ -91,8 +99,6 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
     if (meta) meta.content = `${before}, viewport-fit=cover`;
     return () => { if (meta && before) meta.content = before; };
   }, []);
-  const base = PRESETS.commercial.lighting;
-  const lighting = { ...base, key: base.key * brightness, fill: base.fill * brightness, back: base.back * brightness, ambient: base.ambient * brightness };
   useEffect(() => {
     fetch("/api/public-studio").then(r => (r.ok ? r.json() : Promise.reject())).then(setBoot)
       .catch(() => setLoadError(tx("تعذر تحميل ألوان المصنع وبيانات التواصل", "Factory colours and contact could not be loaded")));
@@ -145,7 +151,7 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
   const addBag = () => {
     const id = Math.max(...bags.map(x => x.id)) + 1;
     setBags(list => [...keepImage(list), { id, design: defaultDesign(), image: null }]);
-    setActive(id); setStep(0); setNote("");
+    setActive(id); setStep(1); setNote("");
     track("bag_added");
   };
   const removeBag = () => {
@@ -174,6 +180,7 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
   };
 
   const steps = [
+    { icon: Lamp, label: tx("الاستيديو", "Studio") },
     { icon: Package, label: tx("النوع", "Type") }, { icon: Ruler, label: tx("المقاس", "Size") },
     { icon: Stamp, label: tx("الطباعة", "Print") }, { icon: Box, label: tx("المحتوى", "Contents") },
     { icon: MessageCircle, label: tx("الإرسال", "Send") },
@@ -188,7 +195,6 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
       <button key={key} type="button" aria-pressed={value === key} onClick={() => change(key)}>{text}</button>)}</div>;
 
   const chat = wa ? `https://wa.me/${wa}?text=${encodeURIComponent(submitted ? `${message}\n${tx("رقم الطلب", "Request no.")}: ${submitted.id}` : message)}` : "";
-  const lightLabel = tx("الإضاءة والخلفية", "Light and background");
 
   return <div className="dz studio">
     <header className="dz-head">
@@ -204,22 +210,13 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
         {geometry.length ? <div className="studio-stage studio-invalid">{geometry.map(p => <p key={p[1]}>{pick(p)}</p>)}</div>
           : <BagScene design={design} config={boot.config} lighting={lighting} background={background} resetKey={resetKey} onReady={onReady} />}
         <div className="dz-tools">
-          <button type="button" title={lightLabel} aria-label={lightLabel} aria-expanded={lightOpen} onClick={() => setLightOpen(!lightOpen)}><Sun size={20} /></button>
           <button type="button" title={tx("إعادة ضبط المنظر", "Reset view")} aria-label={tx("إعادة ضبط المنظر", "Reset view")} onClick={() => setResetKey(k => k + 1)}><RotateCcw size={20} /></button>
           <button type="button" title={tx("تنزيل الصورة", "Download image")} aria-label={tx("تنزيل الصورة", "Download image")} onClick={download} disabled={geometry.length > 0}><Download size={20} /></button>
         </div>
-        {lightOpen && <div className="dz-light">
-          <label><Sun size={16} /><span>{tx("الإضاءة", "Light")}</span>
-            <input type="range" min={0.3} max={1.8} step={0.1} value={brightness} onChange={e => setBrightness(Number(e.target.value))} /></label>
-          <div className="dz-swatches" role="group" aria-label={tx("الخلفية", "Background")}>
-            {BACKGROUNDS.map(([color, ar, en]) => <button key={color} type="button" title={tx(ar, en)} aria-label={tx(ar, en)} aria-pressed={background === color} style={{ background: color }} onClick={() => setBackground(color)} />)}
-            <input type="color" title={tx("خلفية مخصصة", "Custom background")} aria-label={tx("خلفية مخصصة", "Custom background")} value={background} onChange={e => setBackground(e.target.value)} />
-          </div>
-        </div>}
       </section>
 
       <section className="dz-panel">
-        <h1>{tx("صمّم كيسك", "Design your bag")}</h1>
+        <h1>{tx("استوديو MODERN", "MODERN Studio")}</h1>
         <div className="dz-bags" role="group" aria-label={tx("أكياس الطلب", "Bags in this request")}>
           {bags.map((x, i) => <button key={x.id} type="button" aria-pressed={x.id === current.id} onClick={() => x.id !== current.id && choose(x.id)}>{tx("كيس", "Bag")} {i + 1}</button>)}
           {bags.length < MAX_BAGS && <button type="button" onClick={addBag}><Plus size={16} />{tx("كيس آخر", "Add bag")}</button>}
@@ -231,13 +228,26 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
         {loadError && <p className="studio-warn" role="alert">{loadError}</p>}
         {note && <p className="studio-warn" role="status">{note}</p>}
 
-        {step === 0 && <>
+        {step === 0 && <div className="studio-grid">
+          <label><span>{tx("وضع الإضاءة", "Lighting preset")}</span><select value={preset} onChange={e => {
+            const next = PRESETS[e.target.value];
+            setPreset(e.target.value); setLighting({ ...next.lighting, shadow: lighting.shadow }); setBackground(next.background);
+          }}>{Object.entries(PRESETS).map(([key, value]) => <option key={key} value={key}>{pick(value.label)}</option>)}</select></label>
+          <div className="dz-swatches" role="group" aria-label={tx("الخلفية", "Background")}>
+            {BACKGROUNDS.map(([color, ar, en]) => <button key={color} type="button" title={tx(ar, en)} aria-label={tx(ar, en)} aria-pressed={background === color} style={{ background: color }} onClick={() => setBackground(color)} />)}
+            <input type="color" title={tx("خلفية مخصصة", "Custom background")} aria-label={tx("خلفية مخصصة", "Custom background")} value={background} onChange={e => setBackground(e.target.value)} />
+          </div>
+          {LIGHTS.map(([key, ar, en, min, max, stepSize]) => <label key={key}><span>{tx(ar, en)}</span>
+            <input type="range" min={min} max={max} step={stepSize} value={lighting[key]} onChange={e => setLighting({ ...lighting, [key]: Number(e.target.value) })} /></label>)}
+        </div>}
+
+        {step === 1 && <>
           <div className="dz-types">{BAG_TYPES.map(type => <button key={type} type="button" aria-pressed={design.type === type}
             onClick={() => set(presetFor(type as BagType))}><svg viewBox="0 0 40 48" aria-hidden="true"><path fillRule="evenodd" d={SHAPES[type]} /></svg>{pick(BAG_LABELS[type])}</button>)}</div>
           {chips<Resin>(tx("الخامة", "Material"), design.resin, RESINS.filter(r => !r.startsWith("R_")).map(r => [r, pick(RESIN_LABELS[r])]), resin => set({ resin }))}
         </>}
 
-        {step === 1 && <div className="studio-grid">
+        {step === 2 && <div className="studio-grid">
           <Measure label={tx("العرض سم", "Width cm")} value={design.width} {...bound("width", 8, 120)} onChange={width => set({ width })} />
           <Measure label={tx("الطول سم", "Length cm")} value={design.length} {...bound("length", 10, 150)} onChange={length => set({ length })} />
           <Measure label={tx("الثنية الجانبية سم", "Side gusset cm")} value={design.gussetRight} {...ranges.gusset}
@@ -253,9 +263,9 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
           </div>
         </div>}
 
-        {step === 2 && <PrintEditor key={current.id} design={design} maxHeight={narrow ? 260 : 460} onChange={faces => set(faces)} />}
+        {step === 3 && <PrintEditor key={current.id} design={design} maxHeight={narrow ? 260 : 460} onChange={faces => set(faces)} />}
 
-        {step === 3 && <>
+        {step === 4 && <>
           {chips<Contents["kind"]>(tx("المحتوى", "Contents"), design.contents.kind, KINDS.map(([key, ar, en]) => [key, tx(ar, en)]), kind => setContents(kindChange(kind)))}
           {design.contents.kind !== "none" && <div className="studio-grid">
             {content(design.contents.kind === "cylinder" || design.contents.kind === "drink" ? tx("القطر سم", "Diameter cm") : tx("العرض سم", "Width cm"), "width")}
@@ -267,7 +277,7 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
           {fit.status !== "none" && <p className={contentsFit(design) ? "studio-ok" : "studio-warn"}>{pick(fit.reason)}</p>}
         </>}
 
-        {step === 4 && <>
+        {step === 5 && <>
           <label className="dz-quantity"><span>{tx("رقم الواتساب لاستلام عرض السعر", "WhatsApp number for your quote")}</span>
             <input type="tel" inputMode="tel" dir="ltr" autoComplete="tel" maxLength={30} placeholder="05XXXXXXXX" value={phone} onChange={e => { setPhone(e.target.value); setSendError(""); }} /></label>
           <label className="dz-quantity"><span>{tx("الاسم (اختياري)", "Name (optional)")}</span>

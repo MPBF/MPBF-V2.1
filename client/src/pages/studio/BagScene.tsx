@@ -6,7 +6,7 @@ import { contentBase, contentsFit, filmOpacity, itemSize, type Design, type Stud
 import { buildBag } from "./bag-geometry";
 import { cutPath, renderPrint } from "./util";
 
-export type Lighting = { key: number; fill: number; back: number; ambient: number; angle: number; kelvin: number };
+export type Lighting = { key: number; fill: number; back: number; ambient: number; angle: number; kelvin: number; shadow?: number };
 export const PRESETS: Record<string, { label: [string, string]; background: string; lighting: Lighting }> = {
   neutral: { label: ["محايدة", "Neutral"], background: "#e9ecea", lighting: { key: 1.6, fill: 0.7, back: 0.6, ambient: 0.7, angle: 35, kelvin: 6000 } },
   commercial: { label: ["تصوير تجاري", "Commercial"], background: "#ffffff", lighting: { key: 2.2, fill: 1, back: 0.9, ambient: 0.8, angle: 45, kelvin: 5400 } },
@@ -178,7 +178,7 @@ export default function BagScene({ design, config, lighting, background, resetKe
         <Lightformer intensity={lighting.back * 0.5} position={[0, 2, -7]} scale={[8, 6, 1]} color={color} />
       </Environment>
       <Bag d={design} config={config} />
-      <ContactShadows position={[0, floor, 0]} opacity={0.3} scale={16} blur={2.4} far={6} />
+      <ContactShadows position={[0, floor, 0]} opacity={lighting.shadow ?? 0.3} scale={16} blur={2.4} far={6} />
       <OrbitControls makeDefault enableDamping={false} minDistance={5} maxDistance={40} />
       <Capture onReady={onReady} background={background} />
     </Canvas>
