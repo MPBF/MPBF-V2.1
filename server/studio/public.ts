@@ -32,7 +32,7 @@ const escape = (value: string) => value.replace(/[&<>"']/g, c => ({ "&": "&amp;"
 export async function emailDesignRequest(request: { id: number; phone: string; name: string; bags: (BagSpec & { image: string | null })[] }) {
   const key = process.env.Twilio_ClientID, secret = process.env.Twilio_Clientsecret;
   if (!key || !secret) return;
-  const text = [`طلب عرض سعر رقم ${request.id} من صفحة «صمّم كيسك»`, `الاسم: ${request.name || "—"}`, `واتساب: +${request.phone}`,
+  const text = [`طلب عرض سعر رقم ${request.id} من صفحة «استوديو MODERN»`, `الاسم: ${request.name || "—"}`, `واتساب: +${request.phone}`,
     ...request.bags.map((d, i) => ["", `الكيس ${i + 1}: ${BAG_LABELS[d.type][0]}`, `الخامة: ${RESIN_LABELS[d.resin][0]}`, `العرض × الطول: ${d.width} × ${d.length} سم`,
       `الثنية لكل جانب: ${d.gusset} سم`, `السماكة: ${d.thickness} µm`, `اللون: ${d.color}`,
       `الطباعة: ${[d.front ? "أمامي" : "", d.back ? "خلفي" : ""].filter(Boolean).join(" + ") || "بدون"}`, `الكمية: ${d.quantity.toLocaleString("en-US")}`].join("\n"))].join("\n");
