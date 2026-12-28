@@ -138,7 +138,7 @@ Signed webhook reception is independent of the outbound enabled switch.
 - `node scripts/check-factory-production.cjs --monitoring-warning-only` verifies localized non-blocking shortage warnings on successful lost-response replay and preservation of newer operator drafts using synthetic fixtures.
 ## ERP mirror
 
-- `/customers` tabs "ERP customers" and "ERP statement" are admin-only, served by `server/erp/`. An import replaces both `erp_accounts` and `erp_transactions` (`migrations/0044_erp_accounts.sql`). They are excluded from in-app backups and data transfer because the source CSV files are the master copy.
+- `/customers` tabs "ERP customers" and "ERP statement" need `view_erp` or `admin`; importing and linking stay admin-only. Served by `server/erp/`. An import replaces both `erp_accounts` and `erp_transactions` (`migrations/0044_erp_accounts.sql`). They are excluded from in-app backups and data transfer because the source CSV files are the master copy.
 - "Link ERP accounts" (same admin guard) stores `erp_account_links` (`migrations/0045_erp_account_links.sql`). Suggestions in `server/erp/match.ts` are never saved without approval. The customer add/edit form also links accounts optionally (admin only). Links are included in backups and have no FK to `erp_accounts`, so they survive re-imports.
 ## MCP data tools
 

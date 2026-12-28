@@ -7,7 +7,7 @@ import "./erp.css";
 
 const PAGE = 100;
 
-export default function ErpCustomersTab({ refreshToken, onStatement }: { refreshToken: number; onStatement: (key: number) => void }) {
+export default function ErpCustomersTab({ refreshToken, onStatement, canImport }: { refreshToken: number; onStatement: (key: number) => void; canImport: boolean }) {
   const [accounts, setAccounts] = useState<ErpAccount[] | null>(null);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
@@ -57,7 +57,7 @@ export default function ErpCustomersTab({ refreshToken, onStatement }: { refresh
   }).catch(reason => setError(reason.message));
 
   return <section className="panel erp-panel">
-    <ErpImportPanel empty={accounts?.length === 0} onImported={() => setReload(n => n + 1)} />
+    {canImport && <ErpImportPanel empty={accounts?.length === 0} onImported={() => setReload(n => n + 1)} />}
     <div className="erp-toolbar">
       <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder={tx("بحث بالاسم أو الرقم", "Search name or number")} aria-label={tx("بحث بالاسم أو الرقم", "Search name or number")} />
       <select value={balance} onChange={e => setBalance(e.target.value)} aria-label={tx("الرصيد", "Balance")}>

@@ -25,6 +25,8 @@ const english: Record<string, string> = {
   "الأدوات": "Tools",
   "استوديو مودرن": "Modern Studio",
   "استخدام استوديو مودرن": "Use Modern Studio",
+  "عرض عملاء ERP وكشف الحساب": "View ERP customers and statements",
+  "يُظهر تبويبي عملاء ERP وكشف الحساب في صفحة العملاء": "Shows the ERP customers and statement tabs on the Customers page",
   "متابعة طلبات أسعار الاستوديو": "Handle studio quote requests",
   "إدارة إعدادات الاستوديو": "Manage studio settings",
   "جميع الصفحات": "All pages",

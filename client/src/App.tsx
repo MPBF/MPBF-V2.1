@@ -205,7 +205,7 @@ const localizeConfig = (config: Config): Config => ({
 const legacyDatabaseRead = ["view_legacy_database", "manage_legacy_database", "manage_definitions", "manage_customers", "admin"] as const;
 
 const nav = [
-  ["/", "لوحة الإدارة", Gauge, ["admin"]], ["/my-dashboard", "لوحة المستخدم", Users, []], ["/customers", "العملاء", Users, ["view_customers", "manage_customers", "view_legacy_database", "manage_legacy_database", "admin"]],
+  ["/", "لوحة الإدارة", Gauge, ["admin"]], ["/my-dashboard", "لوحة المستخدم", Users, []], ["/customers", "العملاء", Users, ["view_customers", "manage_customers", "view_legacy_database", "manage_legacy_database", "view_erp", "admin"]],
   ["/orders", "الطلبات", FileText, ["view_orders", "manage_orders", "manage_production", "admin"]],
   ["/my-orders", "طلباتي", ClipboardList, ["view_my_orders", "admin"]],
   ["/production", "الإنتاج والتشغيل", Factory, ["admin", ...productionPermissions, "view_mixing", "manage_mixing"]],
@@ -945,11 +945,12 @@ function CustomersPage({ user }: { user: Row }) {
   const canViewLegacy = can(user, legacyDatabaseRead);
   const canWriteProducts = can(user, configs.products.write);
   const canViewCustomers = can(user, configs.customers.read);
-  const canViewErp = can(user, ["admin"]);
+  const canViewErp = can(user, ["view_erp", "admin"]);
+  const canManageErp = can(user, ["admin"]);
   const requestedTab = searchParams.get("tab");
   type CustomerTab = "customers" | "products" | "legacy" | "erp-customers" | "erp-statement" | "erp-links";
   const tab: CustomerTab =
-    canViewErp && (requestedTab === "erp-customers" || requestedTab === "erp-statement" || requestedTab === "erp-links")
+    canViewErp && (requestedTab === "erp-customers" || requestedTab === "erp-statement" || (requestedTab === "erp-links" && canManageErp))
       ? requestedTab
       : requestedTab === "legacy" && canViewLegacy
         ? "legacy"
@@ -959,7 +960,9 @@ function CustomersPage({ user }: { user: Row }) {
             ? "customers"
             : canViewLegacy
               ? "legacy"
-              : "customers";
+              : canViewErp
+                ? "erp-customers"
+                : "customers";
   const erpAccount = Number(searchParams.get("account")) || null;
   const selectTab = (next: CustomerTab, account?: number | null) => {
     setSearchParams((previous) => {
@@ -982,11 +985,11 @@ function CustomersPage({ user }: { user: Row }) {
       {canViewLegacy && <button id="customer-tab-legacy" type="button" role="tab" aria-controls="customer-panel-legacy" aria-selected={tab === "legacy"} className={tab === "legacy" ? "active" : ""} onClick={() => selectTab("legacy")}><Database size={17} />{" "}{translate("القاعدة القديمة")}</button>}
       {canViewErp && <button id="customer-tab-erp-customers" type="button" role="tab" aria-controls="customer-panel-erp-customers" aria-selected={tab === "erp-customers"} className={tab === "erp-customers" ? "active" : ""} onClick={() => selectTab("erp-customers")}><Building2 size={17} />{" "}{i18n.language === "en" ? "ERP customers" : "عملاء نظام ERP"}</button>}
       {canViewErp && <button id="customer-tab-erp-statement" type="button" role="tab" aria-controls="customer-panel-erp-statement" aria-selected={tab === "erp-statement"} className={tab === "erp-statement" ? "active" : ""} onClick={() => selectTab("erp-statement")}><FileText size={17} />{" "}{i18n.language === "en" ? "ERP statement" : "كشف حساب ERP"}</button>}
-      {canViewErp && <button id="customer-tab-erp-links" type="button" role="tab" aria-controls="customer-panel-erp-links" aria-selected={tab === "erp-links"} className={tab === "erp-links" ? "active" : ""} onClick={() => selectTab("erp-links")}><Link2 size={17} />{" "}{i18n.language === "en" ? "Link ERP accounts" : "ربط حسابات ERP"}</button>}
+      {canManageErp && <button id="customer-tab-erp-links" type="button" role="tab" aria-controls="customer-panel-erp-links" aria-selected={tab === "erp-links"} className={tab === "erp-links" ? "active" : ""} onClick={() => selectTab("erp-links")}><Link2 size={17} />{" "}{i18n.language === "en" ? "Link ERP accounts" : "ربط حسابات ERP"}</button>}
     </div>
     <div id={`customer-panel-${tab}`} role="tabpanel" aria-labelledby={`customer-tab-${tab}`}>
       {tab === "erp-customers" ? (
-        <DeferredContent><ErpCustomersTab refreshToken={refreshToken} onStatement={(key) => selectTab("erp-statement", key)} /></DeferredContent>
+        <DeferredContent><ErpCustomersTab refreshToken={refreshToken} canImport={canManageErp} onStatement={(key) => selectTab("erp-statement", key)} /></DeferredContent>
       ) : tab === "erp-statement" ? (
         <DeferredContent><ErpStatementTab refreshToken={refreshToken} accountKey={erpAccount} onAccount={(key) => selectTab("erp-statement", key)} /></DeferredContent>
       ) : tab === "erp-links" ? (
