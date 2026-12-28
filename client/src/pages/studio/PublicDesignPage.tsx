@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowRight, Box, Download, Languages, MessageCircle, Sun, Pa
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrandingSnapshot } from "../../lib/branding";
 import { BAG_LABELS, BAG_TYPES, RESINS, RESIN_LABELS, contentsFit, defaultConfig, defaultDesign, fitContents, geometryProblems,
-  hasHandleCut, limitProblems, maxContent, presetFor, ruleRange, shapeRanges, type BagType, type ContentField, type Contents, type Design, type Resin, type StudioConfig } from "../../../../shared/studio";
+  kindChange, limitProblems, maxContent, presetFor, ruleRange, shapeRanges, type BagType, type ContentField, type Contents, type Design, type Resin, type StudioConfig } from "../../../../shared/studio";
 import BagScene, { PRESETS, type Snapshot } from "./BagScene";
 import PrintEditor from "./PrintEditor";
 import { Measure, fitDesign } from "./controls";
@@ -11,7 +11,7 @@ import "./studio.css";
 import "./design.css";
 
 type Boot = { config: StudioConfig; colors: { name: string; name_ar: string | null; color_hex: string }[]; phone: string };
-const KINDS: [Contents["kind"], string, string][] = [["none", "فارغ", "Empty"], ["box", "صندوق", "Box"], ["sandwich", "ساندويتش", "Sandwich"],
+const KINDS: [Contents["kind"], string, string][] = [["none", "فارغ", "Empty"], ["box", "صندوق", "Box"], ["drink", "مشروب", "Drink"],
   ["cylinder", "علبة", "Can"], ["trash", "نفايات", "Waste"]];
 const BACKGROUNDS: [string, string, string][] = [["#e7e2d6", "رملي", "Sand"], ["#ffffff", "أبيض", "White"], ["#cfe3ea", "سماوي", "Sky"],
   ["#dce8d5", "أخضر فاتح", "Mint"], ["#8a8f8d", "رمادي", "Grey"], ["#18201d", "داكن", "Dark"]];
@@ -168,8 +168,6 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
           <Measure label={tx("الثنية الجانبية سم", "Side gusset cm")} value={design.gussetRight} {...ranges.gusset}
             onChange={gusset => set({ gussetRight: gusset, gussetLeft: gusset })} />
           <Measure label={tx("السماكة µm", "Thickness µm")} value={design.thickness} {...bound("thickness", 8, 120)} step={1} onChange={thickness => set({ thickness })} />
-          {hasHandleCut(design.type) && <Measure label={tx("عرض الفتحة سم", "Opening width cm")} value={design.cutWidth} {...ranges.cutWidth} onChange={cutWidth => set({ cutWidth })} />}
-          {hasHandleCut(design.type) && <Measure label={tx("عمق الفتحة سم", "Opening depth cm")} value={design.cutDepth} {...ranges.cutDepth} onChange={cutDepth => set({ cutDepth })} />}
           <div className="dz-swatches" role="group" aria-label={tx("لون الكيس", "Bag colour")}>
             {boot.colors.filter(c => /^#[0-9a-fA-F]{6}$/.test(c.color_hex)).map(c => {
               const label = tx(c.name_ar || c.name, c.name || c.name_ar || "");
@@ -183,10 +181,10 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
         {step === 2 && <PrintEditor design={design} maxHeight={narrow ? 260 : 460} onChange={faces => set(faces)} />}
 
         {step === 3 && <>
-          {chips<Contents["kind"]>(tx("المحتوى", "Contents"), design.contents.kind, KINDS.map(([key, ar, en]) => [key, tx(ar, en)]), kind => setContents({ kind }))}
+          {chips<Contents["kind"]>(tx("المحتوى", "Contents"), design.contents.kind, KINDS.map(([key, ar, en]) => [key, tx(ar, en)]), kind => setContents(kindChange(kind)))}
           {design.contents.kind !== "none" && <div className="studio-grid">
-            {content(design.contents.kind === "cylinder" ? tx("القطر سم", "Diameter cm") : tx("العرض سم", "Width cm"), "width")}
-            {design.contents.kind !== "cylinder" && content(tx("العمق سم", "Depth cm"), "depth")}
+            {content(design.contents.kind === "cylinder" || design.contents.kind === "drink" ? tx("القطر سم", "Diameter cm") : tx("العرض سم", "Width cm"), "width")}
+            {design.contents.kind !== "cylinder" && design.contents.kind !== "drink" && content(tx("العمق سم", "Depth cm"), "depth")}
             {content(tx("الارتفاع سم", "Height cm"), "height")}
             {content(tx("العدد", "Count"), "count")}
             <label><span>{tx("اللون", "Colour")}</span><input type="color" value={design.contents.color} onChange={e => setContents({ color: e.target.value })} /></label>

@@ -1,7 +1,7 @@
 import { BadgeCheck, Download, ExternalLink, FilePlus2, FileText, RotateCcw, Save, Send } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BAG_LABELS, BAG_TYPES, RESINS, RESIN_LABELS, STUDIO_MANAGE, STUDIO_QUOTES, contentsFit, defaultDesign, fitContents, geometryProblems,
-  hasHandleCut, limitProblems, maxContent, presetFor, ruleRange, shapeRanges, weigh, type BagType, type ContentField, type Contents, type Design, type Feature, type Resin, type StudioConfig } from "../../../../shared/studio";
+  kindChange, limitProblems, maxContent, presetFor, ruleRange, shapeRanges, weigh, type BagType, type ContentField, type Contents, type Design, type Feature, type Resin, type StudioConfig } from "../../../../shared/studio";
 import { Measure, fitDesign } from "./controls";
 import BagScene, { PRESETS, type Lighting, type Snapshot } from "./BagScene";
 import PrintEditor from "./PrintEditor";
@@ -17,7 +17,7 @@ type Tab = "design" | "projects" | "quotes" | "settings";
 
 const fingerprintOf = (name: string, customer: string, design: Design) => JSON.stringify([name, customer, design]);
 const KINDS: Record<Contents["kind"], [string, string]> = {
-  none: ["بدون محتويات", "No contents"], box: ["صندوق مستطيل", "Box"], sandwich: ["عبوة ساندويتش", "Sandwich pack"],
+  none: ["بدون محتويات", "No contents"], box: ["صندوق مستطيل", "Box"], sandwich: ["عبوة ساندويتش", "Sandwich pack"], drink: ["مشروب", "Drink"],
   cylinder: ["علبة أسطوانية", "Cylinder can"], trash: ["نفايات تقريبية", "Approximate waste"],
 };
 
@@ -173,10 +173,6 @@ export default function StudioPage({ user }: { user: { permissions?: string[] } 
             {measure(tx("سماكة الطبقة µm", "Layer µm"), design.thickness, ...bound("thickness", 5, 150), thickness => set({ thickness }), 1)}
             {measure(tx("الثنية الجانبية سم (لكل جانب)", "Side gusset cm (each)"), design.gussetRight, ranges.gusset.min, ranges.gusset.max,
               gusset => set({ gussetRight: gusset, gussetLeft: gusset }))}
-            {hasHandleCut(design.type) && measure(tx("عرض الفتحة سم", "Opening width cm"), design.cutWidth, ranges.cutWidth.min,
-              ranges.cutWidth.max, cutWidth => set({ cutWidth }))}
-            {hasHandleCut(design.type) && measure(tx("عمق الفتحة سم", "Opening depth cm"), design.cutDepth, ranges.cutDepth.min,
-              ranges.cutDepth.max, cutDepth => set({ cutDepth }))}
             {design.type === "diecut" && measure(tx("بعد الفتحة عن الأعلى سم", "Hole from top cm"), design.cutTop, ranges.cutTop.min, ranges.cutTop.max, cutTop => set({ cutTop }))}
             <label><span>{tx("لون الخامة", "Film colour")}</span><select value={boot.colors.some(c => c.color_hex === design.color) ? design.color : ""} onChange={e => e.target.value && set({ color: e.target.value })}>
               <option value="">{tx("لون آخر", "Other")}</option>
@@ -192,14 +188,14 @@ export default function StudioPage({ user }: { user: { permissions?: string[] } 
           </div>}
           {panel === "print" && enabled("print") && <PrintEditor design={design} onChange={faces => set(faces)} />}
           {panel === "contents" && enabled("contents") && <div className="studio-grid">
-            <label><span>{tx("القالب", "Template")}</span><select value={design.contents.kind} onChange={e => setContents({ kind: e.target.value as Contents["kind"] })}>{Object.entries(KINDS).map(([key, label]) => <option key={key} value={key}>{pick(label)}</option>)}</select></label>
+            <label><span>{tx("القالب", "Template")}</span><select value={design.contents.kind} onChange={e => setContents(kindChange(e.target.value as Contents["kind"]))}>{Object.entries(KINDS).filter(([key]) => key !== "sandwich" || design.contents.kind === "sandwich").map(([key, label]) => <option key={key} value={key}>{pick(label)}</option>)}</select></label>
             {design.contents.kind !== "none" && <>
-              {content(design.contents.kind === "cylinder" ? tx("القطر سم", "Diameter cm") : tx("العرض سم", "Width cm"), "width")}
-              {design.contents.kind !== "cylinder" && content(tx("العمق سم", "Depth cm"), "depth")}
+              {content(design.contents.kind === "cylinder" || design.contents.kind === "drink" ? tx("القطر سم", "Diameter cm") : tx("العرض سم", "Width cm"), "width")}
+              {design.contents.kind !== "cylinder" && design.contents.kind !== "drink" && content(tx("العمق سم", "Depth cm"), "depth")}
               {content(tx("الارتفاع سم", "Height cm"), "height")}
               {content(tx("العدد", "Count"), "count")}
               <label><span>{tx("اللون", "Colour")}</span><input type="color" value={design.contents.color} onChange={e => setContents({ color: e.target.value })} /></label>
-              {design.contents.kind !== "trash" && <label><span>{tx("الاتجاه", "Orientation")}</span><select value={design.contents.lying ? "1" : "0"} onChange={e => setContents({ lying: e.target.value === "1" })}>
+              {design.contents.kind !== "trash" && design.contents.kind !== "drink" && <label><span>{tx("الاتجاه", "Orientation")}</span><select value={design.contents.lying ? "1" : "0"} onChange={e => setContents({ lying: e.target.value === "1" })}>
                 <option value="0">{tx("قائم", "Upright")}</option><option value="1">{tx("مستلقٍ", "Lying")}</option></select></label>}
             </>}
           </div>}

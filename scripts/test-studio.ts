@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import express from "express";
 import pg from "pg";
 import { createStudioRouter } from "../server/studio/routes";
-import { containContents, contentsFit, maxContent, cutAreaCm2, defaultConfig, defaultDesign, fitContents, geometryProblems, limitProblems, presetFor, weigh, BAG_TYPES, type Design } from "../shared/studio";
+import { containContents, contentsFit, maxContent, cutAreaCm2, defaultConfig, defaultDesign, fitContents, geometryProblems, limitProblems, presetFor, tshirtCut, weigh, BAG_TYPES, type Design } from "../shared/studio";
 
 const make = (change: Partial<Design>): Design => ({ ...defaultDesign(), ...change });
 const config = defaultConfig();
@@ -13,6 +13,12 @@ const flat = make({ ...presetFor("flat"), width: 40, length: 60 });
 assert.equal(+weigh(flat, config).grams.toFixed(3), 9.12);
 for (const type of BAG_TYPES) assert.deepEqual(geometryProblems(make(presetFor(type))), [], type);
 const tshirt = make(presetFor("tshirt"));
+for (const [width, length] of [[8, 10], [30, 55], [60, 90], [120, 40]]) {
+  const cut = tshirtCut(width, length);
+  assert.deepEqual(geometryProblems(make({ ...presetFor("tshirt"), width, length, gussetLeft: 0, gussetRight: 0, ...cut })), [], `U ${width}x${length}`);
+  assert.ok(cut.cutDepth > cut.cutWidth / 2, "U is deeper than a half circle");
+}
+assert.deepEqual([presetFor("diecut").cutWidth, presetFor("diecut").cutDepth], [9, 2]);
 assert.ok(cutAreaCm2(tshirt) > 0 && cutAreaCm2(tshirt) < 2 * 16 * 14);
 assert.ok(geometryProblems({ ...tshirt, gussetLeft: 16 }).length, "crossing gussets");
 assert.ok(geometryProblems({ ...tshirt, cutWidth: 28 }).length, "handles too narrow");
@@ -28,7 +34,7 @@ assert.equal(fitContents({ ...tshirt, contents: { ...box, width: 60 } }).status,
 assert.equal(fitContents({ ...tshirt, contents: { ...box, count: 20 } }).status, "no");
 
 const big = { ...tshirt, contents: { ...box, width: 60, depth: 40, height: 30, count: 6 } };
-for (const type of BAG_TYPES) for (const kind of ["box", "sandwich", "cylinder", "trash"] as const) {
+for (const type of BAG_TYPES) for (const kind of ["box", "sandwich", "cylinder", "drink", "trash"] as const) {
   const design = make({ ...presetFor(type), contents: { ...big.contents, kind } });
   assert.ok(contentsFit({ ...design, contents: containContents(design) }), `${type} ${kind} contained`);
 }
