@@ -64,7 +64,7 @@ export class ProductionMonitoringService {
         FROM factory_production_events e JOIN factory_rolls r ON r.id=e.roll_id
         JOIN production_orders p ON p.id=r.production_order_id JOIN orders o ON o.id=p.order_id
         JOIN machines ma ON ma.id=e.machine_id LEFT JOIN users u ON u.id=e.actor_id
-        WHERE pg_visible_in_snapshot(e.transaction_id,$1::pg_snapshot)
+        WHERE o.archived_at IS NULL AND pg_visible_in_snapshot(e.transaction_id,$1::pg_snapshot)
         AND ($2::timestamptz IS NULL OR (e.registered_at,e.id)<($2::timestamptz,$3::bigint))
         AND ($4::text IS NULL OR e.stage=$4) AND ($5::text IS NULL OR e.machine_id=$5)
         AND ($6::date IS NULL OR e.registered_at>=($6::date::timestamp AT TIME ZONE 'Asia/Riyadh'))

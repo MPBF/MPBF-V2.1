@@ -1,3 +1,4 @@
+import { activeProduction } from "../order-archive";
 import { isPlasticRoll, type ProductionHistoryFilter, type ProductionHistoryKind, type ProductionHistoryPage, type ProductionOrderRecord } from "../../shared/production";
 import { rows, type Connection } from "./core";
 import { inventorySelect, movementSelect, orderSelect, receiptSelect, rollSelect } from "./read-queries";
@@ -31,6 +32,7 @@ export async function historyPage<K extends ProductionHistoryKind>(tx: Connectio
       LEFT JOIN items i ON i.id=cp.item_id LEFT JOIN customers c ON c.id=o.customer_id`;
     select = orderSelect;
     timestamp = "e.started_at";
+    where.push("o.archived_at IS NULL");
     if (search) where.push(orderSearch);
     if (filter.status) where.push(`p.status=${bind(filter.status)}`);
     if (filter.order_id) where.push(`p.id=${bind(filter.order_id)}`);
@@ -41,6 +43,7 @@ export async function historyPage<K extends ProductionHistoryKind>(tx: Connectio
       LEFT JOIN items i ON i.id=cp.item_id LEFT JOIN customers c ON c.id=o.customer_id`;
     select = `${rollSelect} JOIN selected s ON s.id=r.id ORDER BY r.id DESC`;
     timestamp = "r.created_at";
+    where.push("o.archived_at IS NULL");
     if (search) where.push(`(r.roll_number ILIKE ${search} OR ${orderSearch})`);
     if (filter.status) where.push(`r.stage=${bind(filter.status)}`);
     if (filter.order_id) where.push(`p.id=${bind(filter.order_id)}`);
@@ -48,6 +51,7 @@ export async function historyPage<K extends ProductionHistoryKind>(tx: Connectio
     source = "factory_receipts r";
     select = `${receiptSelect} JOIN selected s ON s.id=r.id ORDER BY r.id DESC`;
     timestamp = "r.created_at";
+    where.push(`EXISTS(SELECT 1 FROM factory_receipt_items ci WHERE ci.receipt_id=r.id AND ${activeProduction("ci.production_order_id")})`);
     // Filter vouchers by matching lines, but return ALL their lines.
     if (search) where.push(`(r.voucher_number ILIKE ${search} OR r.notes ILIKE ${search}
       OR EXISTS(SELECT 1 FROM factory_receipt_items ri JOIN production_orders p ON p.id=ri.production_order_id
@@ -67,6 +71,7 @@ export async function historyPage<K extends ProductionHistoryKind>(tx: Connectio
       JOIN factory_execution e ON e.production_order_id=p.id JOIN orders o ON o.id=p.order_id`;
     select = `${movementSelect} JOIN selected s ON s.id=m.id ORDER BY m.id DESC`;
     timestamp = "m.created_at";
+    where.push("o.archived_at IS NULL");
     if (search) where.push(`(r.voucher_number ILIKE ${search} OR p.production_order_number ILIKE ${search}
       OR o.order_number ILIKE ${search} OR p.batch_number ILIKE ${search} OR ri.item_id ILIKE ${search}
       OR e.product->>'name' ILIKE ${search} OR e.product->>'name_ar' ILIKE ${search}
@@ -76,6 +81,7 @@ export async function historyPage<K extends ProductionHistoryKind>(tx: Connectio
   } else {
     source = `factory_inventory inv JOIN production_orders p ON p.id=inv.production_order_id
       JOIN factory_execution e ON e.production_order_id=p.id JOIN factory_locations l ON l.id=inv.location_id`;
+    where.push(activeProduction("inv.production_order_id"));
     select = `${inventorySelect} JOIN selected s ON s.id=inv.id ORDER BY inv.id DESC`;
     timestamp = "e.started_at";
     if (search) where.push(`(p.production_order_number ILIKE ${search} OR p.batch_number ILIKE ${search}

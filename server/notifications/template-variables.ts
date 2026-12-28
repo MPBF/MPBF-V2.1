@@ -1,3 +1,4 @@
+import { activeProduction } from "../order-archive";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { NOTIFICATION_VARIABLES, variableAllowed, type TemplateVariableMapping } from "../../shared/notification-variables";
@@ -79,9 +80,9 @@ export async function variableOptions(db: Queryable, kind: string, search: strin
     customer: `SELECT id::text,${ar ? "COALESCE(NULLIF(name_ar,''),name)" : "name"} AS label
       FROM customers WHERE concat_ws(' ',name,name_ar,code,id) ILIKE $1 ESCAPE '\\' ORDER BY id LIMIT 30`,
     order: `SELECT id::text,order_number AS label FROM orders
-      WHERE order_number ILIKE $1 ESCAPE '\\' ORDER BY id DESC LIMIT 30`,
+      WHERE archived_at IS NULL AND order_number ILIKE $1 ESCAPE '\\' ORDER BY id DESC LIMIT 30`,
     production: `SELECT id::text,production_order_number AS label FROM production_orders
-      WHERE production_order_number ILIKE $1 ESCAPE '\\' ORDER BY id DESC LIMIT 30`,
+      WHERE ${activeProduction("production_orders.id")} AND production_order_number ILIKE $1 ESCAPE '\\' ORDER BY id DESC LIMIT 30`,
   };
   return { rows: (await db.query(queries[kind], [pattern])).rows };
 }

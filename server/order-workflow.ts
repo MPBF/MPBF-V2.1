@@ -55,7 +55,7 @@ export const workflowSummarySql = `
      sum(r.waste_kg) waste
    FROM rolls r WHERE r.production_order_id=p.id
  ) t ON true),'[]'::jsonb) production_orders
- FROM orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE o.id=$1`;
+ FROM orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE o.id=$1 AND o.archived_at IS NULL`;
 
 export const workflowRollsSql = `
  SELECT r.id,r.roll_number,r.production_order_id,p.production_order_number,r.stage,

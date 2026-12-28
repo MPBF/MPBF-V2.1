@@ -1,6 +1,6 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Activity, ArrowRight, BellRing, Boxes, CheckCircle2, ClipboardList, Copy, Database, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound , Building2, Link2 } from "lucide-react";
+import { Archive, Activity, ArrowRight, BellRing, Boxes, CheckCircle2, ClipboardList, Copy, Database, Eye, Factory, FileText, Gauge, LogOut, Package, Pencil, Plus, Printer, Search, Shield, Trash2, Users, UsersRound, Wrench, X, Settings2, Cog, KeyRound , Building2, Link2 } from "lucide-react";
 import { NOTIFICATION_PERMISSIONS } from "../../shared/notifications";
 import { PUNCHING_TYPE_OPTIONS } from "../../shared/customer-product-fields";
 import { NotificationUnread, useNotificationUnread } from "./components/NotificationUnread";
@@ -57,6 +57,7 @@ function CustomerOrderHistory(props: ComponentProps<typeof LazyCustomerOrderHist
 }
 const ProductionOrderModal = lazy(() => import("./components/ProductionOrderModal"));
 const OrderDetailsModal = lazy(() => import("./components/OrderDetailsModal"));
+const OrderArchive = lazy(() => import("./components/OrderArchive"));
 const OrderPrintPage = lazy(() => import("./components/OrderPrintPage"));
 const OrderWorkspaceControls = lazy(() => import("./components/OrderWorkspaceControls"));
 const OrderRowActionMenu = lazy(() => import("./components/OrderWorkspaceControls").then((module) => ({ default: module.OrderRowActionMenu })));
@@ -540,6 +541,23 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
       setWorkspaceBusy(false);
     }
   };
+  const archiveWorkspaceOrders = async (ids: number[]) => {
+    if (!writable || workspaceBusy || !ids.length || ids.length > 100) return;
+    setWorkspaceBusy(true);
+    setWorkspaceError("");
+    try {
+      await api("/orders/archive", { method: "POST", body: JSON.stringify({ ids }) });
+      setSelectedOrderIds((selected) => selected.filter((id) => !ids.includes(id)));
+      setEdit(null);
+      setViewingOrder(null);
+      latestLoad.current();
+      setFolderCountsVersion((version) => version + 1);
+    } catch (archiveError) {
+      setWorkspaceError((archiveError as Error).message);
+    } finally {
+      setWorkspaceBusy(false);
+    }
+  };
   const closeOrder = () => {
     setViewingOrder(null);
     if (viewOrderQuery) {
@@ -583,7 +601,7 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
     const statusLabel = orderStatus === "waiting" ? translate("جديد") : orderStatus ? translate(dictionaries[orderStatus] || orderStatus) : "—";
     return <div className={`order-status-stack${mobile ? " order-status-stack--mobile" : ""}`}>
       <span className={`order-status ${statusClass}`} aria-label={`${translate("الحالة")}: ${statusLabel}`} title={`${translate("الحالة")}: ${statusLabel}`}>{statusLabel}</span>
-      {writable && <OrderRowActionMenu row={row as WorkspaceOrder} enabled={!workspaceBusy} onAction={performWorkspaceAction} onForceComplete={canForceCloseProduction ? forceCompleteCustomerOrder : undefined} />}
+      {writable && <OrderRowActionMenu row={row as WorkspaceOrder} enabled={!workspaceBusy} onAction={performWorkspaceAction} onForceComplete={canForceCloseProduction ? forceCompleteCustomerOrder : undefined} onArchive={archiveWorkspaceOrders} />}
     </div>;
   };
   const orderActionCell = (row: Row, mobile = false) => <div className={`order-actions${mobile ? " order-actions--mobile" : ""}`}>
@@ -657,6 +675,7 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
         onAction={performWorkspaceAction}
         onMove={moveWorkspaceOrders}
         onDelete={deleteWorkspaceOrders}
+        onArchive={archiveWorkspaceOrders}
       />}
       {kind !== "orders" && <div className="panel-head">
         <div><h3>{translate("سجل")}{" "}{cfg.title}</h3><small className="muted-text">{translate("السجلات المعروضة من البيانات المحملة")}</small></div>
@@ -915,11 +934,14 @@ function OrdersPage({ user }: { user: Row }) {
   const [refreshToken, setRefreshToken] = useState(0);
   const permissions: string[] = Array.isArray(user.permissions) ? user.permissions : [];
   const tabs = availableOrderTabs(permissions);
+  const canArchive = can(user, ["manage_orders", "admin"]);
+  const archiveOpen = canArchive && searchParams.get("tab") === "archive";
   const tab = selectedOrderTab(searchParams.get("tab"), permissions);
-  const selectTab = (next: OrderPageTab) => {
+  const selectTab = (next: OrderPageTab | "archive") => {
     setSearchParams((previous) => {
       const updated = new URLSearchParams(previous);
-      if (next === "production") updated.set("tab", "production");
+      if (next === "archive") updated.set("tab", "archive");
+      else if (next === "production") updated.set("tab", "production");
       else updated.delete("tab");
       return updated;
     });
@@ -929,11 +951,13 @@ function OrdersPage({ user }: { user: Row }) {
   return <>
     <PageHero kicker="متابعة الطلبات" title={translate("الطلبات")} description="الطلبات وأوامر الإنتاج في صفحة واحدة." onRefresh={() => setRefreshToken((token) => token + 1)} />
     <div className="customer-tabs" role="tablist" aria-label={translate("أقسام الطلبات")}>
-      {tabs.includes("orders") && <button id="orders-tab-orders" type="button" role="tab" aria-controls="orders-panel-orders" aria-selected={tab === "orders"} className={tab === "orders" ? "active" : ""} onClick={() => selectTab("orders")}><FileText size={17} />{" "}{translate("الطلبات")}</button>}
-      {tabs.includes("production") && <button id="orders-tab-production" type="button" role="tab" aria-controls="orders-panel-production" aria-selected={tab === "production"} className={tab === "production" ? "active" : ""} onClick={() => selectTab("production")}><Factory size={17} />{" "}{translate("أوامر الإنتاج")}</button>}
+      {tabs.includes("orders") && <button id="orders-tab-orders" type="button" role="tab" aria-controls="orders-panel-orders" aria-selected={!archiveOpen && tab === "orders"} className={!archiveOpen && tab === "orders" ? "active" : ""} onClick={() => selectTab("orders")}><FileText size={17} />{" "}{translate("الطلبات")}</button>}
+      {tabs.includes("production") && <button id="orders-tab-production" type="button" role="tab" aria-controls="orders-panel-production" aria-selected={!archiveOpen && tab === "production"} className={!archiveOpen && tab === "production" ? "active" : ""} onClick={() => selectTab("production")}><Factory size={17} />{" "}{translate("أوامر الإنتاج")}</button>}
+      {canArchive && <button id="orders-tab-archive" type="button" role="tab" aria-controls="orders-panel-archive" aria-selected={archiveOpen} className={archiveOpen ? "active" : ""} onClick={() => selectTab("archive")}><Archive size={17} />{" "}{translate("الأرشيف")}</button>}
     </div>
-    <div id={`orders-panel-${tab}`} role="tabpanel" aria-labelledby={`orders-tab-${tab}`}>
-      <EntityPage key={tab} kind={tab} user={user} refreshToken={refreshToken} showHero={false} />
+    <div id={`orders-panel-${archiveOpen ? "archive" : tab}`} role="tabpanel" aria-labelledby={`orders-tab-${archiveOpen ? "archive" : tab}`}>
+      {archiveOpen ? <DeferredContent><OrderArchive refreshToken={refreshToken} /></DeferredContent>
+        : <EntityPage key={tab} kind={tab} user={user} refreshToken={refreshToken} showHero={false} />}
     </div>
   </>;
 }

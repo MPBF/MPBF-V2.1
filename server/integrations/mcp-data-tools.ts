@@ -1,3 +1,4 @@
+import { activeProduction } from "../order-archive";
 import { z, type ZodRawShape } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { IntegrationScope, McpToolSummary } from "../../shared/notifications";
@@ -113,7 +114,7 @@ const TOOLS: DataTool[] = [
     async run(db, a) {
       const order = (await db.query(`SELECT o.id, o.order_number, o.status, o.created_at, o.delivery_date, o.delivery_days, o.notes,
           o.customer_id, c.name customer_name, c.name_ar customer_name_ar
-        FROM orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE o.order_number=$1`, [a.order_number])).rows[0];
+        FROM orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE o.order_number=$1 AND o.archived_at IS NULL`, [a.order_number])).rows[0];
       if (!order) return { found: false };
       const { rows } = await db.query(`SELECT po.id, po.production_order_number, po.status, po.batch_number, po.quantity_kg,
           po.final_quantity_kg, po.overrun_percentage, cp.id customer_product_id, cp.size_caption, i.name item_name,
@@ -131,6 +132,7 @@ const TOOLS: DataTool[] = [
       const f = filters(a.limit, a.offset);
       f.add(p => `po.production_order_number=${p}`, a.production_order_number);
       f.add(p => `r.stage=${p}`, a.stage);
+      f.push(activeProduction("r.production_order_id"));
       const { rows } = await db.query(`SELECT r.id, r.roll_number, r.sequence, po.production_order_number, r.stage, r.weight_kg,
           r.net_weight_kg, r.waste_kg, r.film_machine_id, r.printing_machine_id, r.cutting_machine_id,
           r.created_at, r.printed_at, r.cut_completed_at, r.is_last_roll

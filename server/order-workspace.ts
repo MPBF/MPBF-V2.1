@@ -30,7 +30,7 @@ async function transaction<T>(source: ConnectionPool, action: (client: Connectio
   } finally { client.release(); }
 }
 async function lockOrders(client: Connection, ids: number[]): Promise<LockedOrder[]> {
-  const { rows } = await client.query("SELECT id,status,previous_status FROM orders WHERE id=ANY($1::int[]) ORDER BY id FOR UPDATE", [ids]);
+  const { rows } = await client.query("SELECT id,status,previous_status FROM orders WHERE id=ANY($1::int[]) AND archived_at IS NULL ORDER BY id FOR UPDATE", [ids]);
   if (rows.length !== ids.length) throw new WorkspaceError("أحد الطلبات غير موجود؛ لم يُنفذ الإجراء.", "An order was not found; no changes were made.", 404);
   return rows;
 }
@@ -103,7 +103,7 @@ export async function orderFolderCounts(source: ConnectionPool = pool) {
   try {
     const { rows } = await client.query(`SELECT COALESCE(f.folder,'new') folder,count(*)::int count,
       count(*) FILTER (WHERE o.status=ANY($1::text[]))::int active_count
-      FROM orders o LEFT JOIN order_display_folder_assignments f ON f.order_id=o.id GROUP BY COALESCE(f.folder,'new')`,
+      FROM orders o LEFT JOIN order_display_folder_assignments f ON f.order_id=o.id WHERE o.archived_at IS NULL GROUP BY COALESCE(f.folder,'new')`,
       [ORDER_ACTIVE_STATUSES]);
     const counts = Object.fromEntries(ORDER_DISPLAY_FOLDERS.map(folder => [folder, 0])) as Record<OrderDisplayFolder, number>;
     for (const row of rows) counts[row.folder as OrderDisplayFolder] = row.count;
@@ -117,7 +117,7 @@ export async function orderStatusCounts(folder?: OrderDisplayFolder, source: Con
   try {
     const { rows } = await client.query(`SELECT o.status,count(*)::int count
       FROM orders o LEFT JOIN order_display_folder_assignments f ON f.order_id=o.id
-      WHERE ($1::text IS NULL OR COALESCE(f.folder,'new')=$1::text) GROUP BY o.status`, [folder ?? null]);
+      WHERE o.archived_at IS NULL AND ($1::text IS NULL OR COALESCE(f.folder,'new')=$1::text) GROUP BY o.status`, [folder ?? null]);
     const counts = Object.fromEntries(ORDER_STATUS_FILTERS.map(filter => [filter, 0])) as Record<typeof ORDER_STATUS_FILTERS[number], number>;
     for (const row of rows) {
       const count = Number(row.count);

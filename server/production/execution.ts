@@ -116,7 +116,7 @@ export class ProductionExecutionService {
     permission(actor, "manage_production");
     return mutate(this.pool, actor, `force-complete-customer-order:${id}`, input, async tx => {
       const parent = await one<{ id: number; status: string; customer_id: string }>(
-        tx, "SELECT id,status,customer_id FROM orders WHERE id=$1 FOR UPDATE", [id]);
+        tx, "SELECT id,status,customer_id FROM orders WHERE id=$1 AND archived_at IS NULL FOR UPDATE", [id]);
       if (["completed", "delivered", "cancelled", "archived"].includes(parent.status))
         throw new ProductionError("الطلب مكتمل أو مغلق مسبقاً", "This order is already completed or closed.");
       const children = await rows<LockedOrder>(tx, `SELECT p.*,$2::text order_status,$3::varchar customer_id

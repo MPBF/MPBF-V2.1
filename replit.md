@@ -136,6 +136,10 @@ Signed webhook reception is independent of the outbound enabled switch.
 - The monitoring feed projects actual film/printing/cutting registrations into distinct durable events, not terminal states; cursors preserve microseconds and PostgreSQL snapshot membership, excluding later commits even when their IDs/timestamps are older. Cursor signatures expire on server restart; refresh begins a new snapshot.
 - `bash scripts/test-production-monitoring-isolated.sh` validates accounting/migration/concurrency plus existing manufacturing flows in a disposable local PostgreSQL cluster. `node scripts/check-production-monitoring.cjs` checks bilingual responsive UI with synthetic intercepted API fixtures only. Published-database activation and deployment require separate approval.
 - `node scripts/check-factory-production.cjs --monitoring-warning-only` verifies localized non-blocking shortage warnings on successful lost-response replay and preservation of newer operator drafts using synthetic fixtures.
+## Order archive
+
+- `orders.archived_at` (`migrations/0048_order_archive.sql`, applied to development only) hides an order, its production orders, rolls, stock and vouchers, and stops all work on them; status is left untouched so restoring is exact. Archiving removes its machine-queue entries. Any new query over orders, production orders or rolls must filter archived ones (`server/order-archive.ts`).
+- `npx tsx scripts/test-order-archive.ts` runs inside a rolled-back development transaction.
 ## ERP mirror
 
 - `/customers` tabs "ERP customers" and "ERP statement" need `view_erp` or `admin`; importing and linking stay admin-only. Served by `server/erp/`. An import replaces both `erp_accounts` and `erp_transactions` (`migrations/0044_erp_accounts.sql`). They are excluded from in-app backups and data transfer because the source CSV files are the master copy.

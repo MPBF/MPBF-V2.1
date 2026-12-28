@@ -1,3 +1,4 @@
+import { activeProduction } from "../order-archive";
 import { randomUUID } from "node:crypto";
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
@@ -554,8 +555,8 @@ export function createScopedApiRouter(db: Database = pool as unknown as Database
 
   for (const [path, scope, table, projection, condition] of [
     ["/users", "users:read", "users", "id,username,display_name,display_name_ar", "WHERE status='active'"],
-    ["/orders", "orders:read", "orders", "id,order_number,customer_id,status,created_at,delivery_date", ""],
-    ["/production", "production:read", "production_orders", "id,order_id,production_order_number,status,quantity_kg,final_quantity_kg,overrun_percentage,created_at", ""],
+    ["/orders", "orders:read", "orders", "id,order_number,customer_id,status,created_at,delivery_date", "WHERE archived_at IS NULL"],
+    ["/production", "production:read", "production_orders", "id,order_id,production_order_number,status,quantity_kg,final_quantity_kg,overrun_percentage,created_at", `WHERE ${activeProduction("production_orders.id")}`],
     ["/customers", "customers:read", "customers", "id,code,name,name_ar,city,is_active,created_at", "WHERE is_active=true"],
     ["/machines", "machines:read", "machines", "id,name,name_ar,type,section_id,status,min_width_cm,max_width_cm", ""],
     ["/attendance", "attendance:read", "attendance_sessions", "id,user_id,shift_date,session_status,check_in_at,check_out_at", ""],
@@ -577,7 +578,7 @@ export function createScopedApiRouter(db: Database = pool as unknown as Database
       db.query(
         `SELECT fi.id,fi.production_order_id,po.production_order_number,fi.quantity_kg
          FROM factory_inventory fi LEFT JOIN production_orders po ON po.id=fi.production_order_id
-         WHERE fi.quantity_kg > 0 ORDER BY fi.id DESC LIMIT $1 OFFSET $2`,
+         WHERE fi.quantity_kg > 0 AND ${activeProduction("fi.production_order_id")} ORDER BY fi.id DESC LIMIT $1 OFFSET $2`,
         [limit, offset],
       ),
     ]);

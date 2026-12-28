@@ -73,6 +73,7 @@ import dataTransfer from "./data-transfer/routes";
 import databaseBackups from "./database-backups/routes";
 import { createIntegrationRouter, createScopedApiRouter } from "./integrations/routes";
 import { createStudioRouter } from "./studio/routes";
+import { orderArchiveRouter } from "./order-archive";
 import { publicStudio, publicStudioNotify } from "./studio/public";
 import { createToolsRouter } from "./tools/routes";
 import { createMonitoringRouter } from "./monitoring/routes";
@@ -830,7 +831,12 @@ router.get("/dashboard", admin, async (_req, res, next) => {
       ["machines", machines],
       ["users", users],
     ] as const;
-    const entries = await Promise.all(names.map(async ([name, table]) => [name, Number((await db.select({ value: count() }).from(table))[0]?.value ?? 0)] as const));
+    const entries = await Promise.all(names.map(async ([name, table]) => {
+      // Archived orders and their production orders are not counted anywhere.
+      const visible = name === "orders" ? isNull(orders.archived_at)
+        : name === "production_orders" ? sql`NOT EXISTS(SELECT 1 FROM orders ao WHERE ao.id=${production_orders.order_id} AND ao.archived_at IS NOT NULL)` : undefined;
+      return [name, Number((await db.select({ value: count() }).from(table).where(visible))[0]?.value ?? 0)] as const;
+    }));
     res.json(Object.fromEntries(entries));
   } catch (error) {
     next(error);
@@ -1107,6 +1113,7 @@ router.delete("/sections/:id", admin, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+router.use(orderArchiveRouter);
 router.get("/orders/next-number", ordersWrite, async (_req, res, next) => {
   try {
     res.set("Cache-Control", "no-store");
@@ -1543,7 +1550,7 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
         }).from(orders)
           .leftJoin(customers, eq(orders.customer_id, customers.id))
           .leftJoin(order_display_folder_assignments, eq(order_display_folder_assignments.order_id, orders.id))
-          .where(and(search ? or(...conditions) : undefined,
+          .where(and(isNull(orders.archived_at), search ? or(...conditions) : undefined,
             statusFilter && statusFilter !== "all" ? inArray(orders.status, [...ORDER_FILTER_STATUSES[statusFilter]]) : undefined,
             folder === "active" ? inArray(orders.status, [...ORDER_ACTIVE_STATUSES])
               : folder === "new" ? or(isNull(order_display_folder_assignments.order_id), eq(order_display_folder_assignments.folder, "new"))
@@ -1586,7 +1593,7 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
           .leftJoin(orders, eq(production_orders.order_id, orders.id))
           .leftJoin(customer_products, eq(production_orders.customer_product_id, customer_products.id))
           .leftJoin(customers, eq(orders.customer_id, customers.id))
-          .where(search ? or(...conditions) : undefined)
+          .where(and(isNull(orders.archived_at), search ? or(...conditions) : undefined))
           .orderBy(desc(production_orders.id)).limit(limit).offset(offset);
       } else if (path === "machines") {
         const conditions = [...entitySearch[path], sections.name, sections.name_ar].map((column) => ilike(column, term));

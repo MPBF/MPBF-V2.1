@@ -13,7 +13,7 @@ export async function releaseOrderToProduction(
   const client = await connectionPool.connect();
   try {
     await client.query("BEGIN");
-    const { rows: [order] } = await client.query("SELECT id,status,previous_status FROM orders WHERE id=$1 FOR UPDATE", [id]);
+    const { rows: [order] } = await client.query("SELECT id,status,previous_status FROM orders WHERE id=$1 AND archived_at IS NULL FOR UPDATE", [id]);
     if (!order) throw releaseError("الطلب غير موجود", 404);
     if (!await validateOrderRelease(client, order, expectedStatus)) {
       await client.query("COMMIT");

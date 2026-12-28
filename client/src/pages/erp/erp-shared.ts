@@ -33,7 +33,8 @@ export async function printReport(report: PrintReport) {
   popup.document.body.textContent = tx("جارٍ تجهيز التقرير…", "Preparing report…");
   try {
     const language = i18n.language === "en" ? "en" : "ar";
-    const [brand, profile] = await Promise.all([loadReportBranding(language), api("/company-profile")]);
+    const [brand, profile] = await Promise.all([loadReportBranding(language), // Contact lines need settings access; the factory identity above them does not.
+      api("/company-profile").catch(() => null)]);
     const factory = [
       profile?.address,
       profile?.phone && `${tx("هاتف", "Phone")}: ${profile.phone}`,

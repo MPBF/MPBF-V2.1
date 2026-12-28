@@ -1,3 +1,4 @@
+import { activeProduction } from "../order-archive";
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -105,8 +106,8 @@ function buildScopedMcpServer(db: Database, key: AuthenticatedKey) {
     },
     async () => {
       const [orders, prod, customers, machines, users] = await Promise.all([
-        db.query("SELECT status, COUNT(*)::int AS count FROM orders GROUP BY status"),
-        db.query("SELECT status, COUNT(*)::int AS count FROM production_orders GROUP BY status"),
+        db.query("SELECT status, COUNT(*)::int AS count FROM orders WHERE archived_at IS NULL GROUP BY status"),
+        db.query(`SELECT status, COUNT(*)::int AS count FROM production_orders WHERE ${activeProduction("production_orders.id")} GROUP BY status`),
         db.query("SELECT COUNT(*)::int AS count FROM customers WHERE is_active = true"),
         db.query("SELECT status, COUNT(*)::int AS count FROM machines GROUP BY status"),
         db.query("SELECT COUNT(*)::int AS count FROM users WHERE status = 'active'"),
@@ -137,10 +138,10 @@ function buildScopedMcpServer(db: Database, key: AuthenticatedKey) {
       },
       async ({ status, limit, offset }) => {
         const params: unknown[] = [];
-        let where = "";
+        let where = "WHERE o.archived_at IS NULL";
         if (status) {
           params.push(status);
-          where = `WHERE o.status = $${params.length}`;
+          where += ` AND o.status = $${params.length}`;
         }
         params.push(limit, offset);
         const { rows } = await db.query(
@@ -171,10 +172,10 @@ function buildScopedMcpServer(db: Database, key: AuthenticatedKey) {
       },
       async ({ status, limit, offset }) => {
         const params: unknown[] = [];
-        let where = "";
+        let where = `WHERE ${activeProduction("production_orders.id")}`;
         if (status) {
           params.push(status);
-          where = `WHERE status = $${params.length}`;
+          where += ` AND status = $${params.length}`;
         }
         params.push(limit, offset);
         const { rows } = await db.query(
@@ -243,7 +244,7 @@ function buildScopedMcpServer(db: Database, key: AuthenticatedKey) {
             `SELECT fi.id, fi.production_order_id, po.production_order_number, fi.quantity_kg
              FROM factory_inventory fi
              LEFT JOIN production_orders po ON po.id = fi.production_order_id
-             WHERE fi.quantity_kg > 0
+             WHERE fi.quantity_kg > 0 AND ${activeProduction("fi.production_order_id")}
              ORDER BY fi.id DESC LIMIT $1`,
             [limit],
           ),

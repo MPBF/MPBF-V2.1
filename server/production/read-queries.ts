@@ -1,3 +1,4 @@
+import { activeProduction } from "../order-archive";
 // Select the order IDs first; expensive JSON projection and indexed totals only
 // run for work-list candidates or the requested history page.
 // Only internal SQL expressions are accepted here, never request values.
@@ -88,7 +89,8 @@ export const receiptSelect = `SELECT r.*,
   'production_order_number',p.production_order_number,'location_name',l.name,'location_name_ar',l.name_ar) ORDER BY ri.id)
   FROM factory_receipt_items ri JOIN production_orders p ON p.id=ri.production_order_id
   LEFT JOIN factory_execution e ON e.production_order_id=ri.production_order_id
-  JOIN factory_locations l ON l.id=ri.location_id WHERE ri.receipt_id=r.id),'[]'::jsonb) items
+  JOIN factory_locations l ON l.id=ri.location_id WHERE ri.receipt_id=r.id
+    AND ${activeProduction("ri.production_order_id")}),'[]'::jsonb) items
   FROM factory_receipts r LEFT JOIN users receiver ON receiver.id=r.created_by`;
 export const inventorySelect = `SELECT inv.*,p.production_order_number,p.batch_number,p.status production_order_status,${snapshotWithDisplayThickness} product,
   l.name location_name,l.name_ar location_name_ar
