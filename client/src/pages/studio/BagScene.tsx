@@ -1,7 +1,7 @@
 import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useState } from "react";
-import { CanvasTexture, DoubleSide, ExtrudeGeometry, Shape, SRGBColorSpace, type Texture } from "three";
+import { CanvasTexture, DoubleSide, SRGBColorSpace, type Texture } from "three";
 import { contentBase, contentsFit, filmOpacity, itemSize, type Design, type StudioConfig } from "../../../../shared/studio";
 import { buildBag } from "./bag-geometry";
 import { cutPath, renderPrint } from "./util";
@@ -78,18 +78,18 @@ function useSurfaceMaps(d: Design) {
   return { mask, speckle };
 }
 
+/** A take-away cup with lid and straw, all inside the given height. */
+function Cup({ x, base, r, h, color }: { x: number; base: number; r: number; h: number; color: string }) {
+  return <group position={[x, base, 0]}>
+    <mesh position={[0, h * 0.39, 0]}><cylinderGeometry args={[r * 0.93, r * 0.68, h * 0.78, 32]} /><meshStandardMaterial color={color} roughness={0.6} /></mesh>
+    <mesh position={[0, h * 0.4, 0]}><cylinderGeometry args={[r * 0.87, r * 0.79, h * 0.27, 32]} /><meshStandardMaterial color="#6b4a2f" roughness={0.85} /></mesh>
+    <mesh position={[0, h * 0.81, 0]}><cylinderGeometry args={[r * 0.9, r * 0.98, h * 0.06, 32]} /><meshStandardMaterial color="#f7f7f5" roughness={0.35} /></mesh>
+    <mesh position={[r * 0.3, h * 0.91, 0]} rotation={[0, 0, -0.14]}><cylinderGeometry args={[r * 0.08, r * 0.08, h * 0.17, 12]} /><meshStandardMaterial color="#c2410c" /></mesh>
+  </group>;
+}
+
 function ContentsMeshes({ d }: { d: Design }) {
   const c = d.contents;
-  const wedge = useMemo(() => {
-    if (c.kind !== "sandwich") return null;
-    const { w, d: depth, h } = itemSize(c);
-    const shape = new Shape();
-    shape.moveTo(-w / 2, -h / 2); shape.lineTo(w / 2, -h / 2); shape.lineTo(-w / 2, h / 2); shape.closePath();
-    const geometry = new ExtrudeGeometry(shape, { depth, bevelEnabled: false });
-    geometry.translate(0, 0, -depth / 2);
-    return geometry;
-  }, [c]);
-  useEffect(() => () => wedge?.dispose(), [wedge]);
   if (c.kind === "none" || !contentsFit(d)) return null;
   const base = contentBase(d);
   if (c.kind === "trash") {
@@ -102,10 +102,12 @@ function ContentsMeshes({ d }: { d: Design }) {
       </mesh>;
     })}</>;
   }
+  if (c.kind === "drink") return <>{Array.from({ length: c.count }, (_, i) =>
+    <Cup key={i} x={(i + 0.5 - c.count / 2) * c.width} base={base} r={c.width / 2} h={c.height} color={c.color} />)}</>;
   const { w, d: depth, h } = itemSize(c);
-  return <>{Array.from({ length: c.count }, (_, i) => <mesh key={i} position={[0, base + h / 2 + i * h, 0]} geometry={wedge ?? undefined}
+  return <>{Array.from({ length: c.count }, (_, i) => <mesh key={i} position={[0, base + h / 2 + i * h, 0]}
     rotation={c.kind === "cylinder" && c.lying ? [0, 0, Math.PI / 2] : [0, 0, 0]}>
-    {c.kind === "box" && <boxGeometry args={[w * 0.995, h * 0.985, depth * 0.995]} />}
+    {(c.kind === "box" || c.kind === "sandwich") && <boxGeometry args={[w * 0.995, h * 0.985, depth * 0.995]} />}
     {c.kind === "cylinder" && <cylinderGeometry args={[c.width / 2, c.width / 2, c.height * 0.985, 40]} />}
     <meshStandardMaterial color={c.color} roughness={0.65} />
   </mesh>)}</>;

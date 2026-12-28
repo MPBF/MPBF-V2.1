@@ -35,7 +35,7 @@ export const printItemSchema = z.discriminatedUnion("kind", [
 export type PrintItem = z.infer<typeof printItemSchema>;
 
 export const contentSchema = z.object({
-  kind: z.enum(["none", "box", "sandwich", "cylinder", "trash"]),
+  kind: z.enum(["none", "box", "sandwich", "cylinder", "drink", "trash"]),
   width: cm, depth: cm, height: cm, count: z.number().int().min(1).max(40), color, lying: z.boolean(),
 }).strict();
 export type Contents = z.infer<typeof contentSchema>;
@@ -55,17 +55,29 @@ export const designSchema = z.object({
 }).strict();
 export type Design = z.infer<typeof designSchema>;
 
+/** The die-cut grip hole has one size. */
+export const DIECUT_HOLE = { cutWidth: 9, cutDepth: 2 };
+/** The T-shirt mouth grows with the bag and stays a U: deeper than half its width, at most 45% of the length. */
+export function tshirtCut(width: number, length: number) {
+  const half = (v: number) => Math.max(3, Math.floor(v * 2) / 2);
+  const cutWidth = half(Math.min(width * 0.45, (length * 0.45) / 1.3));
+  return { cutWidth, cutDepth: half(Math.min(length * 0.45, Math.max(length * 0.3, cutWidth * 1.3))) };
+}
+/** The opening is never chosen by hand; it follows the bag type and size. */
+export const withCut = (d: Design): Design => d.type === "tshirt" ? { ...d, ...tshirtCut(d.width, d.length) }
+  : d.type === "diecut" ? { ...d, ...DIECUT_HOLE } : d;
+
 export const defaultDesign = (): Design => ({
   type: "tshirt", resin: "HDPE", width: 30, length: 55, gussetLeft: 9, gussetRight: 9, thickness: 20,
-  color: "#f4f4f0", opacity: 1, gloss: 0.5, speckles: false, cutWidth: 16, cutDepth: 14, cutTop: 4, whiteBase: false,
+  color: "#f4f4f0", opacity: 1, gloss: 0.5, speckles: false, ...tshirtCut(30, 55), cutTop: 4, whiteBase: false,
   front: [], back: [], quantity: 1000,
   contents: { kind: "none", width: 16, depth: 10, height: 8, count: 1, color: "#c99b62", lying: false },
 });
 
 /** Sensible starting shape when the product type changes; dimensions stay editable. */
 export function presetFor(type: BagType): Partial<Design> {
-  if (type === "tshirt") return { type, width: 30, length: 55, gussetLeft: 9, gussetRight: 9, cutWidth: 16, cutDepth: 14, color: "#f4f4f0" };
-  if (type === "diecut") return { type, width: 35, length: 45, gussetLeft: 4, gussetRight: 4, cutWidth: 10, cutDepth: 3.5, cutTop: 4, color: "#f4f4f0" };
+  if (type === "tshirt") return { type, width: 30, length: 55, gussetLeft: 9, gussetRight: 9, ...tshirtCut(30, 55), color: "#f4f4f0" };
+  if (type === "diecut") return { type, width: 35, length: 45, gussetLeft: 4, gussetRight: 4, ...DIECUT_HOLE, cutTop: 4, color: "#f4f4f0" };
   if (type === "trash") return { type, width: 60, length: 90, gussetLeft: 10, gussetRight: 10, color: "#23262b" };
   return { type, width: 30, length: 45, gussetLeft: 0, gussetRight: 0, color: "#f4f4f0" };
 }
@@ -145,23 +157,16 @@ export function shapeRanges(d: Design, config?: StudioConfig) {
   const rule = config?.rules.find(r => r.type === d.type && r.resin === d.resin && r.enabled);
   const factory = (key: LimitKey): Range => ({ min: rule?.[key].min ?? -Infinity, max: rule?.[key].max ?? Infinity });
   const gusset = narrow({ min: 0, max: Math.min(40, halfStep(d.width / 2)) }, factory("gusset"));
-  // T-shirt: each handle = (width − opening) / 2 ≥ 2.5 cm. Die-cut: the grip hole stays 3 cm from each side.
-  const handle = factory("handle");
-  const cutWidth = d.type === "diecut"
-    ? narrow({ min: 5, max: Math.max(5, halfStep(d.width - 6)) }, handle)
-    : narrow({ min: 3, max: Math.max(3, halfStep(d.width - 5)) }, { min: d.width - 2 * handle.max, max: d.width - 2 * handle.min });
-  // T-shirt: depth ≤ 45% of the length. Die-cut: space above the hole + hole depth ≤ half the length.
-  const cutDepth = d.type === "diecut"
-    ? { min: 2, max: Math.max(2, halfStep(d.length / 2 - d.cutTop)) }
-    : { min: 3, max: Math.max(3, halfStep(d.length * 0.45)) };
   const cutTop = { min: 2, max: Math.max(2, halfStep(d.length / 2 - d.cutDepth)) };
-  return { gusset, cutWidth, cutDepth, cutTop };
+  return { gusset, cutTop };
 }
 
 /** A measure's factory range when its rule is enabled, otherwise the given defaults. */
 export function ruleRange(d: Design, config: StudioConfig, key: "width" | "length" | "thickness", min: number, max: number): Range {
   const rule = config.rules.find(r => r.type === d.type && r.resin === d.resin && r.enabled);
-  return { min: rule?.[key].min ?? min, max: rule?.[key].max ?? max };
+  // A narrower die-cut bag cannot keep 3 cm beside its grip hole.
+  const floor = key === "width" && d.type === "diecut" ? DIECUT_HOLE.cutWidth + 6 : 0;
+  return { min: Math.max(floor, rule?.[key].min ?? min), max: rule?.[key].max ?? max };
 }
 
 export const limitValues = (d: Design): Record<LimitKey, number[]> => ({
@@ -228,13 +233,15 @@ export function filmOpacity(d: Design, config: StudioConfig) {
 }
 
 export function itemSize(c: Contents) {
+  // Drinks stand side by side; `width` is one cup's diameter.
+  if (c.kind === "drink") return { w: c.width * c.count, d: c.width, h: c.height };
   if (c.kind === "cylinder") return c.lying ? { w: c.height, d: c.width, h: c.width } : { w: c.width, d: c.width, h: c.height };
   // Lying items swap height with depth.
   return c.lying && c.kind !== "trash" ? { w: c.width, d: c.height, h: c.depth } : { w: c.width, d: c.depth, h: c.height };
 }
 
 /** Waste is a single heap; its count only changes how many lumps are drawn. */
-export const stackHeight = (c: Contents) => itemSize(c).h * (c.kind === "trash" ? 1 : c.count);
+export const stackHeight = (c: Contents) => itemSize(c).h * (c.kind === "trash" || c.kind === "drink" ? 1 : c.count);
 
 /** Contents rest above the bottom seal, where the film curves under them. */
 export const contentBase = (d: Design) => Math.min(d.length * 0.2, Math.max(3, d.length * 0.08 + itemSize(d.contents).d * 0.25));
@@ -253,7 +260,7 @@ function overflow(d: Design): Problem | null {
   const c = d.contents, size = itemSize(c), space = room(d);
   if (size.w > space.face) return ["المحتوى أعرض من وجه الكيس", "The item is wider than the bag face"];
   if (size.d > space.depth) return ["عمق المحتوى أكبر مما تفتحه الثنية", "The item is deeper than the bag can open"];
-  const needed = c.kind === "cylinder" && !c.lying ? (Math.PI * size.w) / 2 : size.w + size.d;
+  const needed = (c.kind === "cylinder" && !c.lying) || (c.kind === "drink" && c.count === 1) ? (Math.PI * size.w) / 2 : size.w + size.d;
   if (needed > space.half) return ["محيط المحتوى أكبر من محيط الكيس والفتحة", "The item is larger than the bag opening"];
   if (stackHeight(c) > space.height) return ["ارتفاع المحتويات أكبر من المساحة المتاحة", "The contents are taller than the space available"];
   return null;
@@ -268,6 +275,10 @@ export function fitContents(d: Design): { status: "none" | "fits" | "no" | "unkn
   if (d.contents.kind === "trash") return { status: "unknown", reason: ["محتويات النفايات تقريبية", "Waste contents are approximate"] };
   return { status: "fits", reason: ["المحتويات ضمن سعة الكيس هندسياً", "Contents fit the bag's space"] };
 }
+
+/** Picking a drink starts from a cup-sized shape instead of the previous box. */
+export const kindChange = (kind: Contents["kind"]): Partial<Contents> =>
+  kind === "drink" ? { kind, width: 8, height: 14, count: 1 } : { kind };
 
 export type ContentField = "width" | "depth" | "height" | "count";
 /** Largest value of one field that still fits with the others unchanged; drives the slider ends. */
