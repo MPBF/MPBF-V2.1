@@ -302,6 +302,62 @@ export function containContents(d: Design): Contents {
   return c;
 }
 
+/** What a customer or a quotation states about one bag (no artwork). */
+export const bagSpecSchema = z.object({
+  type: z.enum(BAG_TYPES), resin: z.enum(RESINS), width: cm, length: cm, gusset: cm,
+  thickness: z.number().finite().min(0).max(1000), color, front: z.boolean(), back: z.boolean(),
+  quantity: z.number().int().min(0).max(1_000_000_000),
+}).strict();
+export type BagSpec = z.infer<typeof bagSpecSchema>;
+export const specOf = (d: Design): BagSpec => ({ type: d.type, resin: d.resin, width: d.width, length: d.length, gusset: d.gussetRight,
+  thickness: d.thickness, color: d.color, front: d.front.length > 0, back: d.back.length > 0, quantity: d.quantity });
+
+export const MAX_BAGS = 10;
+export const PRICE_UNITS = ["kg", "thousand", "bag"] as const;
+export type PriceUnit = typeof PRICE_UNITS[number];
+export const PRICE_UNIT_LABELS: Record<PriceUnit, [string, string]> = {
+  kg: ["لكل كجم", "per kg"], thousand: ["لكل 1000 كيس", "per 1000 bags"], bag: ["لكل كيس", "per bag"],
+};
+export const quoteLineSchema = bagSpecSchema.extend({
+  unit: z.enum(PRICE_UNITS), price: z.number().finite().min(0).max(1_000_000), note: z.string().trim().max(300),
+}).strict();
+export type QuoteLine = z.infer<typeof quoteLineSchema>;
+export const quotationSchema = z.object({
+  customer_name: z.string().trim().min(1).max(120),
+  phone: z.string().trim().max(20),
+  lines: z.array(quoteLineSchema).min(1).max(MAX_BAGS),
+  vat_percent: z.number().min(0).max(100),
+  valid_days: z.number().int().min(1).max(365),
+  notes: z.string().trim().max(1000),
+}).strict();
+export type Quotation = z.infer<typeof quotationSchema>;
+
+export const specWeightGrams = (s: BagSpec, config: StudioConfig) => weigh({ ...defaultDesign(), ...withCut({ ...defaultDesign(),
+  type: s.type, resin: s.resin, width: s.width, length: s.length, gussetLeft: s.gusset, gussetRight: s.gusset,
+  thickness: s.thickness, quantity: s.quantity }) }, config).grams;
+const money = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
+/** Price per kg charges the net film weight; the other units charge the bag count. */
+export const lineAmount = (l: QuoteLine, weightGrams: number) =>
+  money(l.price * (l.unit === "kg" ? (l.quantity * weightGrams) / 1000 : l.unit === "thousand" ? l.quantity / 1000 : l.quantity));
+export function quotationTotals(amounts: number[], vatPercent: number) {
+  const subtotal = money(amounts.reduce((sum, v) => sum + v, 0)), vat = money((subtotal * vatPercent) / 100);
+  return { subtotal, vat, total: money(subtotal + vat) };
+}
+
+/** Local Saudi numbers become international digits; anything else must already carry a country code. */
+export function phoneDigits(value: string) {
+  const digits = value.replace(/[٠-٩]/g, c => String(c.charCodeAt(0) - 0x660)).replace(/\D/g, "").replace(/^00/, "").replace(/^0?(5\d{8})$/, "966$1");
+  return /^[1-9]\d{9,14}$/.test(digits) ? digits : "";
+}
+
+export const DESIGN_EVENTS = ["visit", "type", "bag_added", "bag_removed", "print_added", "download", "request_sent", "whatsapp_opened"] as const;
+export type DesignEvent = typeof DESIGN_EVENTS[number];
+export const DESIGN_EVENT_LABELS: Record<DesignEvent, [string, string]> = {
+  visit: ["زيارة الصفحة", "Page visit"], type: ["اختيار نوع الكيس", "Bag type chosen"], bag_added: ["إضافة كيس", "Bag added"],
+  bag_removed: ["حذف كيس", "Bag removed"], print_added: ["إضافة طباعة", "Print added"], download: ["تنزيل الصورة", "Image downloaded"],
+  request_sent: ["إرسال طلب عرض سعر", "Quote request sent"], whatsapp_opened: ["فتح محادثة واتساب", "WhatsApp chat opened"],
+};
+
 export const STUDIO_VIEW = ["view_studio", "manage_studio", "handle_studio_quotes", "admin"];
 export const STUDIO_MANAGE = ["manage_studio", "admin"];
 export const STUDIO_QUOTES = ["handle_studio_quotes", "admin"];

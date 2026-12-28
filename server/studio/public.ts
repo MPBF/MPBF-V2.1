@@ -1,7 +1,6 @@
-import { z } from "zod";
-import { BAG_LABELS, BAG_TYPES, RESINS, RESIN_LABELS, configSchema, defaultConfig } from "../../shared/studio";
+import { BAG_LABELS, RESIN_LABELS, configSchema, defaultConfig, type BagSpec } from "../../shared/studio";
 import { pool } from "../db";
-import { endpoint, httpError, type Queryable } from "../integrations/common";
+import { endpoint, type Queryable } from "../integrations/common";
 
 /** Where the customer page sends designs, as chosen by the owner (separate from the letterhead contacts). */
 const WHATSAPP_PHONE = "+966138500251";
@@ -27,55 +26,26 @@ export const publicStudio = (db: Queryable = pool as unknown as Queryable) => en
   });
 });
 
-const size = z.number().finite().min(0).max(1000);
-/** Only measures and choices: no customer text reaches the email, and the recipient is never taken from the request. */
-const notifyInput = z.object({
-  type: z.enum(BAG_TYPES), resin: z.enum(RESINS), width: size, length: size, gusset: size, thickness: size,
-  color: z.string().regex(/^#[0-9a-fA-F]{6}$/), front: z.boolean(), back: z.boolean(),
-  quantity: z.number().int().min(0).max(1_000_000_000),
-  image: z.string().max(1_500_000).regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/=]+$/).nullable(),
-}).strict();
+const escape = (value: string) => value.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-// The page is anonymous, so mail volume is capped per visitor and for everyone per day.
-const recent = new Map<string, number[]>();
-let day = "", sentToday = 0;
-function takeSlot(ip: string) {
-  const now = Date.now(), today = new Date(now).toISOString().slice(0, 10);
-  if (day !== today) { day = today; sentToday = 0; recent.clear(); }
-  const hits = (recent.get(ip) ?? []).filter(at => now - at < 600_000);
-  if (hits.length >= 3 || sentToday >= 50) return false;
-  recent.set(ip, [...hits, now]);
-  sentToday++;
-  return true;
-}
-
-export const publicStudioNotify = () => endpoint(async (req, res) => {
-  if (!req.is("application/json")) throw httpError(415, "صيغة غير مدعومة", "Unsupported format");
-  const d = notifyInput.parse(req.body);
+/** Copies a stored request to the factory's email. The request is already saved, so a failure is only logged. */
+export async function emailDesignRequest(request: { id: number; phone: string; name: string; bags: (BagSpec & { image: string | null })[] }) {
   const key = process.env.Twilio_ClientID, secret = process.env.Twilio_Clientsecret;
-  if (!key || !secret) throw httpError(503, "البريد غير مهيأ", "Email is not configured");
-  if (!takeSlot(req.ip ?? "")) throw httpError(429, "طلبات كثيرة، حاول لاحقاً", "Too many requests; try later");
-  const faces = [d.front ? "أمامي" : "", d.back ? "خلفي" : ""].filter(Boolean).join(" + ");
-  const text = ["تصميم جديد من صفحة «صمّم كيسك»، ضغط العميل على الإرسال عبر واتساب.", "",
-    `النوع: ${BAG_LABELS[d.type][0]}`, `الخامة: ${RESIN_LABELS[d.resin][0]}`, `العرض × الطول: ${d.width} × ${d.length} سم`,
-    `الثنية لكل جانب: ${d.gusset} سم`, `السماكة: ${d.thickness} µm`, `اللون: ${d.color}`, `الطباعة: ${faces || "بدون"}`,
-    `الكمية: ${d.quantity.toLocaleString("en-US")}`].join("\n");
+  if (!key || !secret) return;
+  const text = [`طلب عرض سعر رقم ${request.id} من صفحة «صمّم كيسك»`, `الاسم: ${request.name || "—"}`, `واتساب: +${request.phone}`,
+    ...request.bags.map((d, i) => ["", `الكيس ${i + 1}: ${BAG_LABELS[d.type][0]}`, `الخامة: ${RESIN_LABELS[d.resin][0]}`, `العرض × الطول: ${d.width} × ${d.length} سم`,
+      `الثنية لكل جانب: ${d.gusset} سم`, `السماكة: ${d.thickness} µm`, `اللون: ${d.color}`,
+      `الطباعة: ${[d.front ? "أمامي" : "", d.back ? "خلفي" : ""].filter(Boolean).join(" + ") || "بدون"}`, `الكمية: ${d.quantity.toLocaleString("en-US")}`].join("\n"))].join("\n");
+  const attachments = request.bags.flatMap((bag, i) => bag.image
+    ? [{ filename: `design-${i + 1}.jpg`, contentType: "image/jpeg", content: bag.image.slice(bag.image.indexOf(",") + 1) }] : []);
   const response = await fetch("https://comms.twilio.com/v1/Emails", {
     method: "POST", signal: AbortSignal.timeout(15_000),
     headers: { Authorization: `Basic ${Buffer.from(`${key}:${secret}`).toString("base64")}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       from: { address: SENDER_EMAIL, name: "MPBF" }, to: [{ address: DESIGN_EMAIL }],
-      content: {
-        subject: `تصميم كيس جديد: ${BAG_LABELS[d.type][0]} ${d.width}×${d.length}`,
-        // Every value above is a number, a fixed label or a validated colour, so none needs escaping.
-        html: `<div dir="rtl" style="white-space:pre-line">${text}</div>`, text,
-      },
-      ...(d.image ? { attachments: [{ filename: "design.jpg", contentType: "image/jpeg", content: d.image.slice(d.image.indexOf(",") + 1) }] } : {}),
+      content: { subject: `طلب عرض سعر رقم ${request.id} من صفحة التصميم`, html: `<div dir="rtl" style="white-space:pre-line">${escape(text)}</div>`, text },
+      ...(attachments.length ? { attachments } : {}),
     }),
   }).catch(() => null);
-  if (!response?.ok) {
-    console.error(`PUBLIC_DESIGN_EMAIL_FAILED status=${response?.status ?? "network"}`);
-    throw httpError(503, "تعذر إرسال البريد", "The email could not be sent");
-  }
-  res.status(202).json({ sent: true });
-});
+  if (!response?.ok) console.error(`PUBLIC_DESIGN_EMAIL_FAILED status=${response?.status ?? "network"}`);
+}

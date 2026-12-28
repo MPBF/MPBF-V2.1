@@ -1,7 +1,7 @@
-import { ArrowLeft, ArrowRight, Box, Download, Languages, MessageCircle, Sun, Package, Ruler, RotateCcw, Stamp } from "lucide-react";
+import { ArrowLeft, ArrowRight, Box, Download, Languages, MessageCircle, Plus, Send, Sun, Package, Ruler, RotateCcw, Stamp, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrandingSnapshot } from "../../lib/branding";
-import { BAG_LABELS, BAG_TYPES, RESINS, RESIN_LABELS, contentsFit, defaultConfig, defaultDesign, fitContents, geometryProblems,
+import { BAG_LABELS, BAG_TYPES, MAX_BAGS, RESINS, RESIN_LABELS, contentsFit, phoneDigits, specOf, type DesignEvent, defaultConfig, defaultDesign, fitContents, geometryProblems,
   kindChange, limitProblems, maxContent, presetFor, ruleRange, shapeRanges, type BagType, type ContentField, type Contents, type Design, type Resin, type StudioConfig } from "../../../../shared/studio";
 import BagScene, { PRESETS, type Snapshot } from "./BagScene";
 import PrintEditor from "./PrintEditor";
@@ -32,12 +32,46 @@ function useNarrow() {
 }
 const QUANTITIES = [500, 1000, 5000, 10000, 25000, 50000, 100000, 500000, 1000000];
 
-/** wa.me needs the international form; local Saudi numbers are converted. */
-const waNumber = (phone: string) => phone.replace(/\D/g, "").replace(/^00/, "").replace(/^0?(5\d{8})$/, "966$1");
+/** A random code per browser tab; it identifies a visit in the event log and nothing about the person. */
+const visitor = (() => {
+  const fresh = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("");
+  try {
+    const found = sessionStorage.getItem("design-visitor") || fresh;
+    sessionStorage.setItem("design-visitor", found);
+    return found;
+  } catch { return fresh; }
+})();
+const post = (path: string, body: unknown) => fetch(`/api/public-studio/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const track = (event: DesignEvent, detail = "") => { void post("events", { visitor, event, detail }).catch(() => {}); };
+let visited = false;
+/** Keeps a preview small enough to store and email. */
+async function shrink(src: string | null) {
+  if (!src) return null;
+  const image = new Image();
+  image.src = src;
+  await image.decode();
+  const scale = Math.min(1, 800 / Math.max(image.width, image.height)), canvas = document.createElement("canvas");
+  canvas.width = Math.round(image.width * scale);
+  canvas.height = Math.round(image.height * scale);
+  canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.8);
+}
+type Bag = { id: number; design: Design; image: string | null };
 
 export default function PublicDesignPage({ branding, onLanguage }: { branding: BrandingSnapshot; onLanguage: (language: "ar" | "en") => void }) {
   const [boot, setBoot] = useState<Boot>({ config: defaultConfig(), colors: [], phone: "" });
-  const [design, setDesign] = useState<Design>(defaultDesign);
+  const [bags, setBags] = useState<Bag[]>(() => [{ id: 1, design: defaultDesign(), image: null }]);
+  const [active, setActive] = useState(1);
+  const current = bags.find(b => b.id === active) ?? bags[0];
+  const design = current.design;
+  const setDesign = (next: Design) => setBags(list => list.map(b => b.id === current.id ? { ...b, design: next } : b));
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState("");
+  /** The request just sent; any later edit makes it a new request. */
+  const [sent, setSent] = useState<{ id: number; signature: string } | null>(null);
+  useEffect(() => { if (!visited) { visited = true; track("visit"); } }, []);
   const [step, setStep] = useState(0);
   const [resetKey, setResetKey] = useState(0);
   const [note, setNote] = useState("");
@@ -66,6 +100,8 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
 
   const set = (change: Partial<Design>) => {
     const next = fitDesign(design, change);
+    if (change.type && change.type !== design.type) track("type", change.type);
+    if ((!design.front.length && next.design.front.length) || (!design.back.length && next.design.back.length)) track("print_added", design.type);
     setDesign(next.design);
     setNote(next.shrunk ? tx("عُدّل المحتوى ليناسب سعة الكيس", "Contents adjusted to the bag's space") : "");
   };
@@ -93,19 +129,7 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
     [tx("الكمية", "Quantity"), num(design.quantity, 0)],
   ];
   const message = [tx(`السلام عليكم، صممت كيساً في ${company} وأرغب بعرض سعر:`, `Hello, I designed a bag at ${company} and would like a quote:`),
-    ...summary.map(([label, value]) => `• ${label}: ${value}`), tx("(سأرفق صورة التصميم)", "(I will attach the design image)")].join("\n");
-  /** Copies the design to the factory's email as the WhatsApp chat opens; a failure never blocks the chat. */
-  const emailed = useRef("");
-  const emailFactory = () => {
-    const details = { type: design.type, resin: design.resin, width: design.width, length: design.length, gusset: design.gussetRight,
-      thickness: design.thickness, color: design.color, front: design.front.length > 0, back: design.back.length > 0, quantity: design.quantity };
-    const signature = JSON.stringify([details, design.front.length, design.back.length]);
-    if (emailed.current === signature) return;
-    emailed.current = signature;
-    fetch("/api/public-studio/notify", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...details, image: capture.current?.(false) ?? null }) })
-      .then(r => { if (!r.ok) emailed.current = ""; }).catch(() => { emailed.current = ""; });
-  };
+    ...summary.map(([label, value]) => `• ${label}: ${value}`), ...(bags.length > 1 ? [tx(`وعدد الأكياس في الطلب: ${bags.length}`, `Bags in the request: ${bags.length}`)] : [])].join("\n");
   const download = () => {
     const url = capture.current?.(false);
     if (!url) return;
@@ -113,6 +137,40 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
     link.href = url;
     link.download = "my-bag.jpg";
     link.click();
+    track("download", design.type);
+  };
+  /** The preview shows one bag at a time, so its picture is kept when leaving it. */
+  const keepImage = (list: Bag[]) => list.map(x => x.id === current.id ? { ...x, image: capture.current?.(false) ?? x.image } : x);
+  const choose = (id: number) => { setBags(keepImage); setActive(id); setNote(""); };
+  const addBag = () => {
+    const id = Math.max(...bags.map(x => x.id)) + 1;
+    setBags(list => [...keepImage(list), { id, design: defaultDesign(), image: null }]);
+    setActive(id); setStep(0); setNote("");
+    track("bag_added");
+  };
+  const removeBag = () => {
+    if (!window.confirm(tx("حذف هذا الكيس من الطلب؟", "Remove this bag from the request?"))) return;
+    const rest = bags.filter(x => x.id !== current.id);
+    setBags(rest); setActive(rest[0].id);
+    track("bag_removed");
+  };
+  const signature = JSON.stringify([name, phone, bags.map(x => x.design)]);
+  const submitted = sent?.signature === signature ? sent : null;
+  const badBag = bags.findIndex(x => geometryProblems(x.design).length > 0);
+  const submit = async () => {
+    if (!phoneDigits(phone)) { setSendError(tx("أدخل رقم واتساب صحيحاً، مثل 05XXXXXXXX", "Enter a valid WhatsApp number, e.g. 05XXXXXXXX")); return; }
+    setSending(true); setSendError("");
+    try {
+      const list = keepImage(bags);
+      const response = await post("requests", { visitor, name: name.trim(), phone,
+        bags: await Promise.all(list.map(async x => ({ ...specOf(x.design), image: await shrink(x.image).catch(() => null) }))) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error((isEnglish() ? data.message_en : data.message) || "");
+      setSent({ id: data.id, signature });
+    } catch (e) {
+      setSendError((e as Error).message || tx("تعذر إرسال الطلب، حاول مرة أخرى", "The request could not be sent; please try again"));
+    }
+    setSending(false);
   };
 
   const steps = [
@@ -122,14 +180,14 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
   ];
   const english = isEnglish();
   const Next = english ? ArrowRight : ArrowLeft, Back = english ? ArrowLeft : ArrowRight;
-  const wa = waNumber(boot.phone);
+  const wa = phoneDigits(boot.phone);
   const content = (label: string, field: ContentField) => <Measure label={label} value={design.contents[field]} min={1}
     max={maxContent(design, field)} step={field === "count" ? 1 : 0.5} onChange={v => setContents({ [field]: v })} />;
   const chips = <T extends string>(label: string, value: T, options: [T, string][], change: (v: T) => void) =>
     <div className="dz-chips" role="group" aria-label={label}>{options.map(([key, text]) =>
       <button key={key} type="button" aria-pressed={value === key} onClick={() => change(key)}>{text}</button>)}</div>;
 
-  const send = wa && geometry.length === 0 ? `https://wa.me/${wa}?text=${encodeURIComponent(message)}` : "";
+  const chat = wa ? `https://wa.me/${wa}?text=${encodeURIComponent(submitted ? `${message}\n${tx("رقم الطلب", "Request no.")}: ${submitted.id}` : message)}` : "";
   const lightLabel = tx("الإضاءة والخلفية", "Light and background");
 
   return <div className="dz studio">
@@ -162,6 +220,11 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
 
       <section className="dz-panel">
         <h1>{tx("صمّم كيسك", "Design your bag")}</h1>
+        <div className="dz-bags" role="group" aria-label={tx("أكياس الطلب", "Bags in this request")}>
+          {bags.map((x, i) => <button key={x.id} type="button" aria-pressed={x.id === current.id} onClick={() => x.id !== current.id && choose(x.id)}>{tx("كيس", "Bag")} {i + 1}</button>)}
+          {bags.length < MAX_BAGS && <button type="button" onClick={addBag}><Plus size={16} />{tx("كيس آخر", "Add bag")}</button>}
+          {bags.length > 1 && <button type="button" title={tx("حذف الكيس الحالي", "Remove this bag")} aria-label={tx("حذف الكيس الحالي", "Remove this bag")} onClick={removeBag}><Trash2 size={16} /></button>}
+        </div>
         <nav className="dz-steps">{steps.map(({ icon: Icon, label }, index) =>
           <button key={index} type="button" aria-current={step === index ? "step" : undefined} onClick={() => setStep(index)}><Icon size={20} /><span>{label}</span></button>)}</nav>
         <div className="dz-body" ref={body}>
@@ -190,7 +253,7 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
           </div>
         </div>}
 
-        {step === 2 && <PrintEditor design={design} maxHeight={narrow ? 260 : 460} onChange={faces => set(faces)} />}
+        {step === 2 && <PrintEditor key={current.id} design={design} maxHeight={narrow ? 260 : 460} onChange={faces => set(faces)} />}
 
         {step === 3 && <>
           {chips<Contents["kind"]>(tx("المحتوى", "Contents"), design.contents.kind, KINDS.map(([key, ar, en]) => [key, tx(ar, en)]), kind => setContents(kindChange(kind)))}
@@ -205,23 +268,28 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
         </>}
 
         {step === 4 && <>
+          <label className="dz-quantity"><span>{tx("رقم الواتساب لاستلام عرض السعر", "WhatsApp number for your quote")}</span>
+            <input type="tel" inputMode="tel" dir="ltr" autoComplete="tel" maxLength={30} placeholder="05XXXXXXXX" value={phone} onChange={e => { setPhone(e.target.value); setSendError(""); }} /></label>
+          <label className="dz-quantity"><span>{tx("الاسم (اختياري)", "Name (optional)")}</span>
+            <input autoComplete="name" maxLength={80} value={name} onChange={e => setName(e.target.value)} /></label>
+          {sendError && <p className="studio-warn" role="alert">{sendError}</p>}
+          {submitted && <p className="studio-ok" role="status">{tx(`تم تسجيل طلبك رقم ${submitted.id}، وسنرسل عرض السعر على الواتساب.`, `Request ${submitted.id} received; we will send the quote on WhatsApp.`)}</p>}
           <label className="dz-quantity"><span>{tx("الكمية (كيس)", "Quantity (bags)")}</span>
             <select value={design.quantity} onChange={e => set({ quantity: Number(e.target.value) })}>{QUANTITIES.map(q => <option key={q} value={q}>{num(q, 0)}</option>)}</select></label>
           <dl className="dz-summary">{summary.map(([label, value]) => <div key={label}><dt>{label}</dt><dd dir="auto">{value}</dd></div>)}</dl>
-          {geometry.length > 0 && <div className="studio-warn" role="alert">
-            <p>{tx("صحّح المقاس قبل الإرسال:", "Fix the size before sending:")}</p>{geometry.map(p => <p key={p[1]}>• {pick(p)}</p>)}</div>}
+          {badBag >= 0 && <div className="studio-warn" role="alert">
+            <p>{tx("صحّح المقاس قبل الإرسال:", "Fix the size before sending:")} {tx("كيس", "Bag")} {badBag + 1}</p>{geometryProblems(bags[badBag].design).map(p => <p key={p[1]}>• {pick(p)}</p>)}</div>}
           {limits.length > 0 && <div className="studio-warn" role="status">
             <p>{tx("قد يحتاج التصميم مراجعة من المصنع:", "The factory may need to review this design:")}</p>{limits.map(p => <p key={p[1]}>• {pick(p)}</p>)}</div>}
-          <p className="dz-hint">{tx("عند الإرسال تصل نسخة من التصميم لبريد المصنع. نزّل الصورة لإرفاقها في واتساب.", "Sending also emails the design to the factory. Download the image to attach it in WhatsApp.")}</p>
+          <p className="dz-hint">{tx("تُحفظ مواصفات التصميم وصورته ورقمك لإعداد عرض السعر.", "Your design, its picture and number are stored to prepare the quote.")}</p>
           <button type="button" className="dz-secondary" onClick={download} disabled={geometry.length > 0}><Download size={18} />{tx("تنزيل صورة التصميم", "Download design image")}</button>
-          {!wa && <p className="studio-warn">{tx("رقم تواصل المصنع غير متاح حالياً، حاول لاحقاً", "The factory contact number is not available right now; please try later")}</p>}
+          {submitted && chat && <a className="dz-secondary" href={chat} target="_blank" rel="noopener noreferrer" onClick={() => track("whatsapp_opened")}><MessageCircle size={18} />{tx("محادثة المصنع", "Chat with the factory")}</a>}
         </>}
         </div>
-
         <footer className="dz-nav">
           <button type="button" onClick={() => setStep(step - 1)} disabled={step === 0}><Back size={18} />{tx("السابق", "Back")}</button>
           {step < steps.length - 1 ? <button type="button" className="dz-next" onClick={() => setStep(step + 1)}>{tx("التالي", "Next")}<Next size={18} /></button>
-            : send && <a className="dz-whatsapp" onClick={emailFactory} target="_blank" rel="noopener noreferrer" href={send}><MessageCircle size={20} />{tx("إرسال عبر واتساب", "Send on WhatsApp")}</a>}
+            : <button type="button" className="dz-whatsapp" onClick={() => void submit()} disabled={sending || badBag >= 0 || Boolean(submitted)}><Send size={20} />{submitted ? tx("أُرسل الطلب", "Request sent") : tx("إرسال طلب عرض السعر", "Request a quote")}</button>}
         </footer>
       </section>
     </main>
