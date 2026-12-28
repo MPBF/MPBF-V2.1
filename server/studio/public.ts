@@ -6,6 +6,8 @@ import { endpoint, httpError, type Queryable } from "../integrations/common";
 /** Where the customer page sends designs, as chosen by the owner (separate from the letterhead contacts). */
 const WHATSAPP_PHONE = "+966138500251";
 const DESIGN_EMAIL = "AbuKhalid@mpbf.net";
+/** Twilio Email only accepts senders on a domain verified in the account. */
+const SENDER_EMAIL = "noreply@mpbf.net";
 
 /** Anonymous read for the customer design page: preview rules, film colours and the factory contact only. */
 export const publicStudio = (db: Queryable = pool as unknown as Queryable) => endpoint(async (_req, res) => {
@@ -50,22 +52,25 @@ function takeSlot(ip: string) {
 export const publicStudioNotify = () => endpoint(async (req, res) => {
   if (!req.is("application/json")) throw httpError(415, "صيغة غير مدعومة", "Unsupported format");
   const d = notifyInput.parse(req.body);
-  const key = process.env.SENDGRID_API_KEY, from = process.env.SENDGRID_FROM_EMAIL;
-  if (!key || !from) throw httpError(503, "البريد غير مهيأ", "Email is not configured");
+  const key = process.env.Twilio_ClientID, secret = process.env.Twilio_Clientsecret;
+  if (!key || !secret) throw httpError(503, "البريد غير مهيأ", "Email is not configured");
   if (!takeSlot(req.ip ?? "")) throw httpError(429, "طلبات كثيرة، حاول لاحقاً", "Too many requests; try later");
   const faces = [d.front ? "أمامي" : "", d.back ? "خلفي" : ""].filter(Boolean).join(" + ");
   const text = ["تصميم جديد من صفحة «صمّم كيسك»، ضغط العميل على الإرسال عبر واتساب.", "",
     `النوع: ${BAG_LABELS[d.type][0]}`, `الخامة: ${RESIN_LABELS[d.resin][0]}`, `العرض × الطول: ${d.width} × ${d.length} سم`,
     `الثنية لكل جانب: ${d.gusset} سم`, `السماكة: ${d.thickness} µm`, `اللون: ${d.color}`, `الطباعة: ${faces || "بدون"}`,
     `الكمية: ${d.quantity.toLocaleString("en-US")}`].join("\n");
-  const response = await fetch("https://api.sendgrid.com/v3/mail/send", {
+  const response = await fetch("https://comms.twilio.com/v1/Emails", {
     method: "POST", signal: AbortSignal.timeout(15_000),
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Basic ${Buffer.from(`${key}:${secret}`).toString("base64")}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      personalizations: [{ to: [{ email: DESIGN_EMAIL }] }], from: { email: from },
-      subject: `تصميم كيس جديد: ${BAG_LABELS[d.type][0]} ${d.width}×${d.length}`,
-      content: [{ type: "text/plain", value: text }],
-      ...(d.image ? { attachments: [{ content: d.image.slice(d.image.indexOf(",") + 1), type: "image/jpeg", filename: "design.jpg" }] } : {}),
+      from: { address: SENDER_EMAIL, name: "MPBF" }, to: [{ address: DESIGN_EMAIL }],
+      content: {
+        subject: `تصميم كيس جديد: ${BAG_LABELS[d.type][0]} ${d.width}×${d.length}`,
+        // Every value above is a number, a fixed label or a validated colour, so none needs escaping.
+        html: `<div dir="rtl" style="white-space:pre-line">${text}</div>`, text,
+      },
+      ...(d.image ? { attachments: [{ filename: "design.jpg", contentType: "image/jpeg", content: d.image.slice(d.image.indexOf(",") + 1) }] } : {}),
     }),
   }).catch(() => null);
   if (!response?.ok) {
