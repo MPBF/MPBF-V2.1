@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Box, Download, Languages, MessageCircle, Package, Ruler, RotateCcw, Stamp } from "lucide-react";
+import { ArrowLeft, ArrowRight, Box, Download, Languages, MessageCircle, Sun, Package, Ruler, RotateCcw, Stamp } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrandingSnapshot } from "../../lib/branding";
 import { BAG_LABELS, BAG_TYPES, RESINS, RESIN_LABELS, contentsFit, defaultConfig, defaultDesign, fitContents, geometryProblems,
@@ -13,6 +13,23 @@ import "./design.css";
 type Boot = { config: StudioConfig; colors: { name: string; name_ar: string | null; color_hex: string }[]; phone: string };
 const KINDS: [Contents["kind"], string, string][] = [["none", "فارغ", "Empty"], ["box", "صندوق", "Box"], ["sandwich", "ساندويتش", "Sandwich"],
   ["cylinder", "علبة", "Can"], ["trash", "نفايات", "Waste"]];
+const BACKGROUNDS: [string, string, string][] = [["#e7e2d6", "رملي", "Sand"], ["#ffffff", "أبيض", "White"], ["#cfe3ea", "سماوي", "Sky"],
+  ["#dce8d5", "أخضر فاتح", "Mint"], ["#8a8f8d", "رمادي", "Grey"], ["#18201d", "داكن", "Dark"]];
+/** Simple silhouettes so each bag type is recognisable at a glance. */
+const SHAPES: Record<BagType, string> = {
+  trash: "M8 8 L14 12 20 8 26 12 32 8 34 44 6 44Z", flat: "M8 6H32V44H8Z",
+  tshirt: "M7 4H14V12Q20 22 26 12V4H33V44H7Z", diecut: "M7 6H33V44H7Z M14 12H26A3 3 0 0 1 26 18H14A3 3 0 0 1 14 12Z",
+};
+/** Phones get a shorter print canvas so the controls stay reachable. */
+function useNarrow() {
+  const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 899px)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 899px)"), change = () => setNarrow(query.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, []);
+  return narrow;
+}
 const QUANTITIES = [500, 1000, 5000, 10000, 25000, 50000, 100000, 500000, 1000000];
 
 /** wa.me needs the international form; local Saudi numbers are converted. */
@@ -28,6 +45,20 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
   const [loadError, setLoadError] = useState("");
   const capture = useRef<Snapshot | null>(null);
   const onReady = useCallback((fn: Snapshot) => { capture.current = fn; }, []);
+  const [brightness, setBrightness] = useState(1);
+  const [background, setBackground] = useState(BACKGROUNDS[0][0]);
+  const [lightOpen, setLightOpen] = useState(false);
+  const narrow = useNarrow();
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => { body.current?.scrollTo(0, 0); }, [step]);
+  // Lets the bottom bar respect the phone's home indicator, on this page only.
+  useEffect(() => {
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]'), before = meta?.content;
+    if (meta) meta.content = `${before}, viewport-fit=cover`;
+    return () => { if (meta && before) meta.content = before; };
+  }, []);
+  const base = PRESETS.commercial.lighting;
+  const lighting = { ...base, key: base.key * brightness, fill: base.fill * brightness, back: base.back * brightness, ambient: base.ambient * brightness };
   useEffect(() => {
     fetch("/api/public-studio").then(r => (r.ok ? r.json() : Promise.reject())).then(setBoot)
       .catch(() => setLoadError(tx("تعذر تحميل ألوان المصنع وبيانات التواصل", "Factory colours and contact could not be loaded")));
@@ -86,34 +117,49 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
     <div className="dz-chips" role="group" aria-label={label}>{options.map(([key, text]) =>
       <button key={key} type="button" aria-pressed={value === key} onClick={() => change(key)}>{text}</button>)}</div>;
 
+  const send = wa && geometry.length === 0 ? `https://wa.me/${wa}?text=${encodeURIComponent(message)}` : "";
+  const lightLabel = tx("الإضاءة والخلفية", "Light and background");
+
   return <div className="dz studio">
     <header className="dz-head">
-      {branding.logoSrc && <img src={branding.logoSrc} alt="" />}
-      <div><strong>{company}</strong><h1>{tx("صمّم كيسك", "Design your bag")}</h1></div>
-      <button type="button" className="dz-lang" onClick={() => onLanguage(english ? "ar" : "en")}><Languages size={16} />{english ? "العربية" : "English"}</button>
+      <a className="dz-brand" href="https://www.mpbf.net" target="_blank" rel="noopener noreferrer" title="www.mpbf.net">
+        {branding.logoSrc && <img src={branding.logoSrc} alt="www.mpbf.net" />}
+        <span><strong lang="ar" dir="rtl">{branding.companyNameAr}</strong><small lang="en" dir="ltr">{branding.companyNameEn}</small></span>
+      </a>
+      <button type="button" className="dz-lang" aria-label={tx("Switch to English", "التبديل إلى العربية")} onClick={() => onLanguage(english ? "ar" : "en")}><Languages size={18} />{english ? "ع" : "EN"}</button>
     </header>
 
     <main className="dz-main">
       <section className="dz-view" aria-label={tx("المعاينة", "Preview")}>
         {geometry.length ? <div className="studio-stage studio-invalid">{geometry.map(p => <p key={p[1]}>{pick(p)}</p>)}</div>
-          : <BagScene design={design} config={boot.config} lighting={PRESETS.commercial.lighting} background="#e7e2d6" resetKey={resetKey} onReady={onReady} />}
+          : <BagScene design={design} config={boot.config} lighting={lighting} background={background} resetKey={resetKey} onReady={onReady} />}
         <div className="dz-tools">
-          <button type="button" title={tx("إعادة ضبط المنظر", "Reset view")} aria-label={tx("إعادة ضبط المنظر", "Reset view")} onClick={() => setResetKey(k => k + 1)}><RotateCcw size={18} /></button>
-          <button type="button" title={tx("تنزيل الصورة", "Download image")} aria-label={tx("تنزيل الصورة", "Download image")} onClick={download} disabled={geometry.length > 0}><Download size={18} /></button>
+          <button type="button" title={lightLabel} aria-label={lightLabel} aria-expanded={lightOpen} onClick={() => setLightOpen(!lightOpen)}><Sun size={20} /></button>
+          <button type="button" title={tx("إعادة ضبط المنظر", "Reset view")} aria-label={tx("إعادة ضبط المنظر", "Reset view")} onClick={() => setResetKey(k => k + 1)}><RotateCcw size={20} /></button>
+          <button type="button" title={tx("تنزيل الصورة", "Download image")} aria-label={tx("تنزيل الصورة", "Download image")} onClick={download} disabled={geometry.length > 0}><Download size={20} /></button>
         </div>
-        <small>{tx("اسحب لتدوير الكيس · معاينة تقريبية", "Drag to rotate · approximate preview")}</small>
+        {lightOpen && <div className="dz-light">
+          <label><Sun size={16} /><span>{tx("الإضاءة", "Light")}</span>
+            <input type="range" min={0.3} max={1.8} step={0.1} value={brightness} onChange={e => setBrightness(Number(e.target.value))} /></label>
+          <div className="dz-swatches" role="group" aria-label={tx("الخلفية", "Background")}>
+            {BACKGROUNDS.map(([color, ar, en]) => <button key={color} type="button" title={tx(ar, en)} aria-label={tx(ar, en)} aria-pressed={background === color} style={{ background: color }} onClick={() => setBackground(color)} />)}
+            <input type="color" title={tx("خلفية مخصصة", "Custom background")} aria-label={tx("خلفية مخصصة", "Custom background")} value={background} onChange={e => setBackground(e.target.value)} />
+          </div>
+        </div>}
       </section>
 
       <section className="dz-panel">
+        <h1>{tx("صمّم كيسك", "Design your bag")}</h1>
         <nav className="dz-steps">{steps.map(({ icon: Icon, label }, index) =>
-          <button key={index} type="button" aria-current={step === index ? "step" : undefined} onClick={() => setStep(index)}><Icon size={18} /><span>{label}</span></button>)}</nav>
+          <button key={index} type="button" aria-current={step === index ? "step" : undefined} onClick={() => setStep(index)}><Icon size={20} /><span>{label}</span></button>)}</nav>
+        <div className="dz-body" ref={body}>
         {loadError && <p className="studio-warn" role="alert">{loadError}</p>}
         {note && <p className="studio-warn" role="status">{note}</p>}
 
         {step === 0 && <>
           <div className="dz-types">{BAG_TYPES.map(type => <button key={type} type="button" aria-pressed={design.type === type}
-            onClick={() => set(presetFor(type as BagType))}>{pick(BAG_LABELS[type])}</button>)}</div>
-          {chips<Resin>(tx("الخامة", "Material"), design.resin, RESINS.map(r => [r, pick(RESIN_LABELS[r])]), resin => set({ resin }))}
+            onClick={() => set(presetFor(type as BagType))}><svg viewBox="0 0 40 48" aria-hidden="true"><path fillRule="evenodd" d={SHAPES[type]} /></svg>{pick(BAG_LABELS[type])}</button>)}</div>
+          {chips<Resin>(tx("الخامة", "Material"), design.resin, RESINS.filter(r => !r.startsWith("R_")).map(r => [r, pick(RESIN_LABELS[r])]), resin => set({ resin }))}
         </>}
 
         {step === 1 && <div className="studio-grid">
@@ -134,7 +180,7 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
           </div>
         </div>}
 
-        {step === 2 && <PrintEditor design={design} onChange={faces => set(faces)} />}
+        {step === 2 && <PrintEditor design={design} maxHeight={narrow ? 260 : 460} onChange={faces => set(faces)} />}
 
         {step === 3 && <>
           {chips<Contents["kind"]>(tx("المحتوى", "Contents"), design.contents.kind, KINDS.map(([key, ar, en]) => [key, tx(ar, en)]), kind => setContents({ kind }))}
@@ -159,13 +205,13 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
           <p className="dz-hint">{tx("نزّل الصورة ثم أرفقها في محادثة واتساب", "Download the image, then attach it in the WhatsApp chat")}</p>
           <button type="button" className="dz-secondary" onClick={download} disabled={geometry.length > 0}><Download size={18} />{tx("تنزيل صورة التصميم", "Download design image")}</button>
           {!wa && <p className="studio-warn">{tx("رقم تواصل المصنع غير متاح حالياً، حاول لاحقاً", "The factory contact number is not available right now; please try later")}</p>}
-          {wa && geometry.length === 0 && <a className="dz-whatsapp" target="_blank" rel="noopener noreferrer"
-            href={`https://wa.me/${wa}?text=${encodeURIComponent(message)}`}><MessageCircle size={20} />{tx("إرسال للمصنع عبر واتساب", "Send to the factory on WhatsApp")}</a>}
         </>}
+        </div>
 
         <footer className="dz-nav">
-          <button type="button" onClick={() => setStep(step - 1)} disabled={step === 0}><Back size={16} />{tx("السابق", "Back")}</button>
-          {step < steps.length - 1 && <button type="button" className="dz-next" onClick={() => setStep(step + 1)}>{tx("التالي", "Next")}<Next size={16} /></button>}
+          <button type="button" onClick={() => setStep(step - 1)} disabled={step === 0}><Back size={18} />{tx("السابق", "Back")}</button>
+          {step < steps.length - 1 ? <button type="button" className="dz-next" onClick={() => setStep(step + 1)}>{tx("التالي", "Next")}<Next size={18} /></button>
+            : send && <a className="dz-whatsapp" target="_blank" rel="noopener noreferrer" href={send}><MessageCircle size={20} />{tx("إرسال عبر واتساب", "Send on WhatsApp")}</a>}
         </footer>
       </section>
     </main>
