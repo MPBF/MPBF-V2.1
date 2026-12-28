@@ -73,7 +73,7 @@ import dataTransfer from "./data-transfer/routes";
 import databaseBackups from "./database-backups/routes";
 import { createIntegrationRouter, createScopedApiRouter } from "./integrations/routes";
 import { createStudioRouter } from "./studio/routes";
-import { publicStudio } from "./studio/public";
+import { publicStudio, publicStudioNotify } from "./studio/public";
 import { createToolsRouter } from "./tools/routes";
 import { createMonitoringRouter } from "./monitoring/routes";
 import { createMyOrdersRouter } from "./my-orders/routes";
@@ -744,6 +744,7 @@ router.get("/public-branding", async (_req, res, next) => {
   }
 });
 router.get("/public-studio", publicStudio());
+router.post("/public-studio/notify", publicStudioNotify());
 router.get("/me", (req, res) => {
   if (!req.user) return res.status(401).json({ success: false, message: "تسجيل الدخول مطلوب" });
   return res.json({ success: true, user: req.user });

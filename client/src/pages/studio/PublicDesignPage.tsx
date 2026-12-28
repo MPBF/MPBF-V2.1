@@ -94,6 +94,18 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
   ];
   const message = [tx(`السلام عليكم، صممت كيساً في ${company} وأرغب بعرض سعر:`, `Hello, I designed a bag at ${company} and would like a quote:`),
     ...summary.map(([label, value]) => `• ${label}: ${value}`), tx("(سأرفق صورة التصميم)", "(I will attach the design image)")].join("\n");
+  /** Copies the design to the factory's email as the WhatsApp chat opens; a failure never blocks the chat. */
+  const emailed = useRef("");
+  const emailFactory = () => {
+    const details = { type: design.type, resin: design.resin, width: design.width, length: design.length, gusset: design.gussetRight,
+      thickness: design.thickness, color: design.color, front: design.front.length > 0, back: design.back.length > 0, quantity: design.quantity };
+    const signature = JSON.stringify([details, design.front.length, design.back.length]);
+    if (emailed.current === signature) return;
+    emailed.current = signature;
+    fetch("/api/public-studio/notify", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...details, image: capture.current?.(false) ?? null }) })
+      .then(r => { if (!r.ok) emailed.current = ""; }).catch(() => { emailed.current = ""; });
+  };
   const download = () => {
     const url = capture.current?.(false);
     if (!url) return;
@@ -200,7 +212,7 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
             <p>{tx("صحّح المقاس قبل الإرسال:", "Fix the size before sending:")}</p>{geometry.map(p => <p key={p[1]}>• {pick(p)}</p>)}</div>}
           {limits.length > 0 && <div className="studio-warn" role="status">
             <p>{tx("قد يحتاج التصميم مراجعة من المصنع:", "The factory may need to review this design:")}</p>{limits.map(p => <p key={p[1]}>• {pick(p)}</p>)}</div>}
-          <p className="dz-hint">{tx("نزّل الصورة ثم أرفقها في محادثة واتساب", "Download the image, then attach it in the WhatsApp chat")}</p>
+          <p className="dz-hint">{tx("عند الإرسال تصل نسخة من التصميم لبريد المصنع. نزّل الصورة لإرفاقها في واتساب.", "Sending also emails the design to the factory. Download the image to attach it in WhatsApp.")}</p>
           <button type="button" className="dz-secondary" onClick={download} disabled={geometry.length > 0}><Download size={18} />{tx("تنزيل صورة التصميم", "Download design image")}</button>
           {!wa && <p className="studio-warn">{tx("رقم تواصل المصنع غير متاح حالياً، حاول لاحقاً", "The factory contact number is not available right now; please try later")}</p>}
         </>}
@@ -209,7 +221,7 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
         <footer className="dz-nav">
           <button type="button" onClick={() => setStep(step - 1)} disabled={step === 0}><Back size={18} />{tx("السابق", "Back")}</button>
           {step < steps.length - 1 ? <button type="button" className="dz-next" onClick={() => setStep(step + 1)}>{tx("التالي", "Next")}<Next size={18} /></button>
-            : send && <a className="dz-whatsapp" target="_blank" rel="noopener noreferrer" href={send}><MessageCircle size={20} />{tx("إرسال عبر واتساب", "Send on WhatsApp")}</a>}
+            : send && <a className="dz-whatsapp" onClick={emailFactory} target="_blank" rel="noopener noreferrer" href={send}><MessageCircle size={20} />{tx("إرسال عبر واتساب", "Send on WhatsApp")}</a>}
         </footer>
       </section>
     </main>
