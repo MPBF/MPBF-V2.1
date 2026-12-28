@@ -44,7 +44,7 @@ function TextField({ label, value, onCommit }: { label: string; value: string; o
     onBlur={() => { editing.current = false; setDraft(value); }} /></label>;
 }
 
-export default function PrintEditor({ design, onChange }: { design: Design; onChange: (faces: Faces) => void }) {
+export default function PrintEditor({ design, onChange, maxHeight = 520 }: { design: Design; onChange: (faces: Faces) => void; maxHeight?: number }) {
   const [side, setSide] = useState<Side>("front");
   const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
@@ -57,7 +57,7 @@ export default function PrintEditor({ design, onChange }: { design: Design; onCh
   const [available, setAvailable] = useState(360);
   const items = design[side];
   const widthMm = design.width * 10, heightMm = design.length * 10;
-  const scale = Math.max(0.05, Math.min((available - 40) / widthMm, 520 / heightMm));
+  const scale = Math.max(0.05, Math.min((available - 40) / widthMm, maxHeight / heightMm));
   const item = items.find(entry => entry.id === selected);
 
   // Latest values for fabric's event handlers, which are bound once.
