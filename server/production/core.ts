@@ -82,12 +82,14 @@ export async function lockOrders(tx: Connection, ids: number[], running = true) 
   if (references.length !== sorted.length) throw new ProductionError("أمر الإنتاج غير موجود", "A production order was not found.", 404);
   const parentIds = [...new Set(references.map(p => p.order_id))].sort((a, b) => a - b);
   await tx.query("SELECT id FROM orders WHERE id=ANY($1::int[]) ORDER BY id FOR UPDATE", [parentIds]);
-  const records = await rows<LockedOrder>(tx, `SELECT p.*,o.status order_status,o.customer_id,
+  const records = await rows<LockedOrder>(tx, `SELECT p.*,o.status order_status,o.archived_at order_archived_at,o.customer_id,
     EXISTS(SELECT 1 FROM order_number_allocations a WHERE a.order_number=o.order_number) compact_roll_numbering
     FROM production_orders p
     JOIN orders o ON o.id=p.order_id WHERE p.id=ANY($1::int[]) ORDER BY p.id FOR UPDATE OF p`, [sorted]);
   if (records.length !== sorted.length || records.some(p => p.order_id !== references.find(r => r.id === p.id)?.order_id))
     throw new ProductionError("تغير الطلب المرتبط؛ أعد تحميل الصفحة", "The parent order changed. Reload the page.");
+  if (records.some(p => (p as LockedOrder & { order_archived_at?: unknown }).order_archived_at))
+    throw new ProductionError("الطلب مؤرشف؛ ألغِ أرشفته أولاً", "This order is archived; restore it first.");
   if (running && records.some(p => !["for_production", "in_production"].includes(p.order_status) || ["cancelled", "archived", "completed"].includes(p.status)))
     throw new ProductionError("الطلب متوقف أو غير قابل للتنفيذ؛ راجع حالته أولاً", "The order is paused or not executable. Check its status first.");
   return records;

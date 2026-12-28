@@ -1,3 +1,4 @@
+import { activeProduction } from "../order-archive";
 import type { CustomerDeliveryRecord, DeliveryInput, DeliveryStock, FinishedDelivery, ProductionUser } from "../../shared/production";
 import { kgHundredths, kgString } from "../../shared/production";
 import { execution, lockOrders, mutate, queueEvent, one, permission, ProductionError, rows, type Connection, type ConnectionPool } from "./core";
@@ -68,7 +69,7 @@ export class FinishedDeliveryService {
       const limit = Math.min(Math.max(filter.limit ?? 100,1),100);
       const params: unknown[] = [];
       const bind = (v: unknown) => { params.push(v); return `$${params.length}`; };
-      const where = ["inv.quantity_kg>0"];
+      const where = ["inv.quantity_kg>0", "o.archived_at IS NULL"];
       if (filter.before) where.push(`inv.id<${bind(filter.before)}`);
       if (filter.search) {
         const s = bind(`%${filter.search.replace(/[\\%_]/g,"\\$&")}%`);
@@ -101,12 +102,14 @@ export class FinishedDeliveryService {
         const s = bind(`%${filter.search.replace(/[\\%_]/g,"\\$&")}%`);
         where.push(`(d.voucher_number ILIKE ${s} OR d.customer_name ILIKE ${s} OR d.customer_name_ar ILIKE ${s})`);
       }
+      // A voucher disappears only when every one of its lines belongs to an archived order.
+      where.push(`EXISTS(SELECT 1 FROM factory_delivery_items ci WHERE ci.delivery_id=d.id AND ${activeProduction("ci.production_order_id")})`);
       const limit=Math.min(Math.max(filter.limit??50,1),100);
       const records=await rows<FinishedDelivery>(tx, `SELECT d.*,COALESCE(lines.items,'[]'::jsonb) items FROM factory_deliveries d
         LEFT JOIN LATERAL(SELECT jsonb_agg(jsonb_build_object('id',i.id,'inventory_id',i.inventory_id,
           'production_order_id',i.production_order_id,'production_order_number',i.production_order_number,
           'item_id',i.item_id,'product',i.product,'quantity_kg',i.quantity_kg::text) ORDER BY i.id) items
-          FROM factory_delivery_items i WHERE i.delivery_id=d.id) lines ON true
+          FROM factory_delivery_items i WHERE i.delivery_id=d.id AND ${activeProduction("i.production_order_id")}) lines ON true
         ${where.length?`WHERE ${where.join(" AND ")}`:""} ORDER BY d.id DESC LIMIT ${bind(limit+1)}`,params);
       const more=records.length>limit;if(more)records.pop();
       return {records,next:more?records.at(-1)!.id:null};
@@ -117,7 +120,7 @@ export class FinishedDeliveryService {
     return this.read(async tx => {
       const params: unknown[] = [];
       const bind = (value: unknown) => { params.push(value); return `$${params.length}`; };
-      const where: string[] = [];
+      const where: string[] = ["o.archived_at IS NULL"];
       if (filter.before) where.push(`g.production_order_id < ${bind(filter.before)}`);
       if (filter.search) {
         const search = bind(`%${filter.search.replace(/[\\%_]/g, "\\$&")}%`);

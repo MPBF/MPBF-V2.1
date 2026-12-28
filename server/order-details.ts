@@ -1,4 +1,4 @@
-import { aliasedTable, eq, getTableColumns, sql } from "drizzle-orm";
+import { aliasedTable, eq, getTableColumns, sql, and, isNull } from "drizzle-orm";
 import { categories, customer_products, customers, items, master_batch_colors, orders, production_orders, users } from "@shared/schema";
 import { orderProductionTotals, type ProductionOrderQuantities } from "@shared/order-details";
 import { db } from "./db";
@@ -35,7 +35,7 @@ export async function getOrderDetails(id: number) {
       .leftJoin(customers, eq(orders.customer_id, customers.id))
       .leftJoin(creator, eq(orders.created_by, creator.id))
       .leftJoin(representative, eq(customers.sales_rep_id, representative.id))
-      .where(eq(orders.id, id)).limit(1);
+      .where(and(eq(orders.id, id), isNull(orders.archived_at))).limit(1);
     if (!header) return null;
 
     const lines = await tx.select({

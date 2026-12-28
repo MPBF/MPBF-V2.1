@@ -7,7 +7,7 @@ import type { ConnectionPool } from "./production/core";
 export const customerOrderHistorySql = `
   WITH selected AS MATERIALIZED (
     SELECT id, order_number, created_at FROM orders
-    WHERE customer_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3
+    WHERE customer_id = $1 AND archived_at IS NULL ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3
   ), history AS (
     SELECT o.id, o.order_number, o.created_at,
       COALESCE((

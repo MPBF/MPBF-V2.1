@@ -95,7 +95,7 @@ export function createMyOrdersRouter(db: Database = pool as unknown as Database)
       salesReps = repsRes.rows as any[];
     }
 
-    const whereClause = mode === "all" ? "1=1" : "(c.sales_rep_id = $1 OR o.created_by = $1)";
+    const whereClause = mode === "all" ? "o.archived_at IS NULL" : "o.archived_at IS NULL AND (c.sales_rep_id = $1 OR o.created_by = $1)";
     const params = mode === "all" ? [] : [repId];
 
     // Fetch orders + customer + sales rep
@@ -376,7 +376,7 @@ export function createMyOrdersRouter(db: Database = pool as unknown as Database)
       JOIN customers c ON c.id = o.customer_id
       LEFT JOIN users rep ON rep.id = c.sales_rep_id
       LEFT JOIN users cr ON cr.id = o.created_by
-      WHERE o.id = $1
+      WHERE o.id = $1 AND o.archived_at IS NULL
     `, [orderId]);
 
     const order = orderRes.rows[0] as any;
@@ -625,7 +625,7 @@ export function createMyOrdersRouter(db: Database = pool as unknown as Database)
         COALESCE(SUM(po.final_quantity_kg), 0)::numeric AS total_planned_kg,
         COALESCE(MAX(o.created_at), c.created_at) AS last_activity_at
       FROM customers c
-      LEFT JOIN orders o ON o.customer_id = c.id
+      LEFT JOIN orders o ON o.customer_id = c.id AND o.archived_at IS NULL
       LEFT JOIN production_orders po ON po.order_id = o.id
       WHERE ${whereClause}
       GROUP BY c.id, c.name, c.name_ar, c.phone, c.city, c.is_active, c.created_at

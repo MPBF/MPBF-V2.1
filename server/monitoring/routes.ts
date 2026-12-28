@@ -1,3 +1,4 @@
+import { activeProduction } from "../order-archive";
 import os from "node:os";
 import { Router } from "express";
 import { requirePermission } from "../auth";
@@ -138,7 +139,7 @@ export function createMonitoringRouter(db: Database = pool as unknown as Databas
           (SELECT count(*)::int FROM integration_mcp_servers WHERE enabled = true) AS active_mcp
       `).catch(() => ({ rows: [] })),
       db.query(`SELECT count(*)::int AS total, count(*) FILTER (WHERE status = 'active')::int AS active FROM users`).catch(() => ({ rows: [] })),
-      db.query(`SELECT count(*)::int AS total FROM orders`).catch(() => ({ rows: [] })),
+      db.query(`SELECT count(*)::int AS total FROM orders WHERE archived_at IS NULL`).catch(() => ({ rows: [] })),
     ]);
 
     const waRow = waRes.rows[0] || {};
@@ -324,6 +325,7 @@ export function createMonitoringRouter(db: Database = pool as unknown as Databas
                  u.username, u.display_name, u.display_name_ar
           FROM orders o
           LEFT JOIN users u ON u.id = o.created_by
+          WHERE o.archived_at IS NULL
           ORDER BY o.id DESC
           LIMIT $1
         `, [perTable]).catch(() => ({ rows: [] })),
@@ -333,6 +335,7 @@ export function createMonitoringRouter(db: Database = pool as unknown as Databas
           FROM factory_production_events e
           LEFT JOIN factory_rolls r ON r.id = e.roll_id
           LEFT JOIN users u ON u.id = e.actor_id
+          WHERE r.production_order_id IS NULL OR ${activeProduction("r.production_order_id")}
           ORDER BY e.id DESC
           LIMIT $1
         `, [perTable]).catch(() => ({ rows: [] })),

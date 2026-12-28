@@ -522,8 +522,11 @@ export const orders = pgTable(
     created_by: integer("created_by").references(() => users.id, { onDelete: "set null" }),
     created_at: timestamp("created_at").notNull().defaultNow(),
     delivery_date: date("delivery_date"),
+    archived_at: timestamp("archived_at"),
+    archived_by: integer("archived_by").references(() => users.id, { onDelete: "set null" }),
   },
   (table) => ({
+    idx_orders_archived: index("idx_orders_archived").on(table.archived_at).where(sql`${table.archived_at} IS NOT NULL`),
     deliveryDaysPositive: check("delivery_days_positive", sql`${table.delivery_days} IS NULL OR ${table.delivery_days} > 0`),
     statusValid: check("status_valid", sql`${table.status} IN ('waiting', 'on_hold', 'in_production', 'for_production', 'paused', 'cancelled', 'completed', 'delivered', 'archived')`),
     idx_orders_customer_id: index("idx_orders_customer_id").on(table.customer_id),

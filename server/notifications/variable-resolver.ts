@@ -1,3 +1,4 @@
+import { activeProduction } from "../order-archive";
 import type { NotificationVariableValue, VariableDefinition } from "../../shared/notification-variables";
 import { httpError, type Queryable } from "../integrations/common";
 import { assertVariablePermission, dateValue, parameterText } from "./template-variables";
@@ -51,8 +52,8 @@ export async function resolveVariableValues(db: Queryable, sources: string[], va
       const cacheKey = `${d.record}:${value.value}`;
       if (!recordCache.has(cacheKey)) {
         const sql = d.record === "customer" ? "SELECT name,name_ar,code,phone FROM customers WHERE id=$1"
-          : d.record === "order" ? "SELECT order_number,status,created_at,delivery_date::text FROM orders WHERE id=$1"
-            : "SELECT production_order_number,status,quantity_kg::text FROM production_orders WHERE id=$1";
+          : d.record === "order" ? "SELECT order_number,status,created_at,delivery_date::text FROM orders WHERE id=$1 AND archived_at IS NULL"
+            : `SELECT production_order_number,status,quantity_kg::text FROM production_orders WHERE id=$1 AND ${activeProduction("production_orders.id")}`;
         const row = (await db.query(sql, [value.value])).rows[0];
         if (!row) throw httpError(404, "السجل المحدد غير موجود؛ أعد اختياره", "Selected record no longer exists; select it again");
         recordCache.set(cacheKey, row);

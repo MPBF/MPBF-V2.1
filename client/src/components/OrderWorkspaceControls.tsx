@@ -25,7 +25,10 @@ type Props = {
   onAction: (action: OrderWorkspaceAction, items: { id: number; expected_status: string }[]) => Promise<void>;
   onMove: (folder: OrderDisplayFolder, items: { id: number; expected_folder: OrderDisplayFolder }[]) => Promise<void>;
   onDelete?: (items: { id: number; expected_status: string }[]) => Promise<void>;
+  onArchive?: (ids: number[]) => Promise<void>;
 };
+
+const confirmArchive = (count: number) => window.confirm(`${translate("أرشفة الطلبات تخفيها من كل الصفحات وتوقف إنتاجها، ويمكن استعادتها من تبويب الأرشيف.")}\n\n${translate("عدد الطلبات المحددة")}: ${count}`);
 
 const confirmAction = (action: OrderWorkspaceAction, count: number) => {
   if (action === "release") return true;
@@ -43,7 +46,7 @@ export function OrderSelectionBox({ checked, onChange, label }: { checked: boole
   return <label className="order-row-select"><input type="checkbox" aria-label={label} checked={checked} onChange={(event) => onChange(event.target.checked)} /></label>;
 }
 
-export function OrderRowActionMenu({ row, enabled, onAction, onForceComplete }: { row: WorkspaceOrder; enabled: boolean; onAction: (action: OrderWorkspaceAction, items: { id: number; expected_status: string }[]) => Promise<void>; onForceComplete?: (row: WorkspaceOrder) => Promise<void> }) {
+export function OrderRowActionMenu({ row, enabled, onAction, onForceComplete, onArchive }: { onArchive?: (ids: number[]) => Promise<void>; row: WorkspaceOrder; enabled: boolean; onAction: (action: OrderWorkspaceAction, items: { id: number; expected_status: string }[]) => Promise<void>; onForceComplete?: (row: WorkspaceOrder) => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const perform = async (action: OrderWorkspaceAction) => {
     if (!enabled || !canApplyOrderAction(row.status, action) || !confirmAction(action, 1)) return;
@@ -64,6 +67,7 @@ export function OrderRowActionMenu({ row, enabled, onAction, onForceComplete }: 
       <button type="button" disabled={!enabled || !canApplyOrderAction(row.status, "release")} onClick={() => void perform("release")}>{translate("إطلاق للإنتاج")}</button>
       <button type="button" disabled={!enabled || !canApplyOrderAction(row.status, "pause")} onClick={() => void perform("pause")}>{translate("إيقاف مؤقت")}</button>
       {onForceComplete && <button type="button" disabled={!enabled || !canForce} onClick={() => void performForce()}>{translate("إقفال قسري (مكتمل)")}</button>}
+      {onArchive && <button type="button" disabled={!enabled} onClick={() => { if (confirmArchive(1)) void onArchive([row.id]); setOpen(false); }}>{translate("أرشفة الطلب")}</button>}
       <button type="button" className="danger-action" disabled={!enabled || !canApplyOrderAction(row.status, "cancel")} onClick={() => void perform("cancel")}>{translate("إلغاء الطلب")}</button>
     </div>
   </details>;
@@ -116,6 +120,7 @@ export default function OrderWorkspaceControls(props: Props) {
           <button type="button" disabled={props.busy || overLimit || !selectedRows.length || available(selectedRows, "release").length !== selectedRows.length} onClick={() => void runAction("release")}>{translate("إطلاق للإنتاج")}</button>
           <button type="button" disabled={props.busy || overLimit || !selectedRows.length || available(selectedRows, "pause").length !== selectedRows.length} onClick={() => void runAction("pause")}>{translate("إيقاف مؤقت")}</button>
           <button type="button" className="danger-action" disabled={props.busy || overLimit || !selectedRows.length || available(selectedRows, "cancel").length !== selectedRows.length} onClick={() => void runAction("cancel")}>{translate("إلغاء الطلب")}</button>
+          {props.onArchive && <button type="button" disabled={props.busy || overLimit || !selectedRows.length || selectedRows.length !== props.selected.length} onClick={() => { if (confirmArchive(selectedRows.length)) void props.onArchive!(selectedRows.map(row => row.id)); }}>{translate("أرشفة الطلبات المحددة")}</button>}
           {props.canDelete && props.onDelete && <button type="button" className="danger-action" disabled={props.busy || overLimit || !selectedRows.length || selectedRows.length !== props.selected.length} onClick={() => void remove()}>{translate("حذف الطلبات المحددة")}</button>}
         </div>
       </details>

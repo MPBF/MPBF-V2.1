@@ -1,3 +1,4 @@
+import { activeProduction } from "../order-archive";
 import { one, permission, rows, ProductionError, type ConnectionPool, type Connection } from "./core";
 
 // Execution snapshots are frozen at start. Unstarted plans use current product data.
@@ -39,7 +40,7 @@ export class ProductionReadService {
         state.orders = await rows(tx, `WITH ${outstanding ? `ready AS (
           SELECT r.production_order_id,sum(CASE WHEN e.is_roll_product THEN r.weight_kg ELSE r.net_weight_kg END) quantity
           FROM factory_rolls r JOIN factory_execution e ON e.production_order_id=r.production_order_id
-          WHERE r.stage='done' GROUP BY r.production_order_id
+          WHERE r.stage='done' AND ${activeProduction("r.production_order_id")} GROUP BY r.production_order_id
         ), received AS (
           SELECT production_order_id,sum(quantity_kg) quantity FROM factory_receipt_items GROUP BY production_order_id
         ), outstanding AS (
@@ -51,9 +52,9 @@ export class ProductionReadService {
           ${production ? "UNION" : ""}` : ""}
           ${production ? `SELECT p.id FROM production_orders p JOIN orders o ON o.id=p.order_id
             LEFT JOIN factory_execution e ON e.production_order_id=p.id
-            WHERE (e.production_order_id IS NOT NULL AND e.completed_at IS NULL)
+            WHERE o.archived_at IS NULL AND ((e.production_order_id IS NOT NULL AND e.completed_at IS NULL)
               OR (e.production_order_id IS NULL AND p.status NOT IN ('completed','cancelled','archived')
-                AND o.status IN ('for_production','in_production'))
+                AND o.status IN ('for_production','in_production')))
             UNION SELECT production_order_id FROM factory_queues` : ""}
         ) ${orderSelect}`);
         identifyRollProducts(state.orders);
@@ -61,7 +62,7 @@ export class ProductionReadService {
       if (production) {
         // Film shows all recorded rolls of still-open orders, including rolls
         // already processed downstream. Other boards keep executable work only.
-        state.rolls = await rows(tx, `${rollSelect} WHERE ${scope === "film" ? "e.film_closed_at IS NULL AND e.completed_at IS NULL" : "r.stage<>'done'"}
+        state.rolls = await rows(tx, `${rollSelect} WHERE o.archived_at IS NULL AND ${scope === "film" ? "e.film_closed_at IS NULL AND e.completed_at IS NULL" : "r.stage<>'done'"}
           ${scope === "printing" ? "AND e.is_printed AND r.printed_at IS NULL" : ""}
           ${scope === "cutting" ? "AND NOT e.is_roll_product AND (NOT e.is_printed OR r.printed_at IS NOT NULL)" : ""}
           ORDER BY r.id DESC`);
@@ -71,11 +72,13 @@ export class ProductionReadService {
       if (warehouse || hall) state.locations = await rows(tx, "SELECT * FROM factory_locations ORDER BY id");
       state.totals = {
         orders: 0, rolls: 0, receipts: 0, movements: 0, inventory: 0, inventory_kg: "0",
-        ...(production && scope === "management" ? await one(tx, `SELECT (SELECT count(*)::int FROM production_orders) orders,
-          (SELECT count(*)::int FROM factory_rolls) rolls`) : {}),
-        ...(warehouse ? await one(tx, `SELECT (SELECT count(*)::int FROM factory_receipts) receipts,
-          (SELECT count(*)::int FROM factory_movements) movements,count(*)::int inventory,
-          COALESCE(sum(quantity_kg),0)::text inventory_kg FROM factory_inventory`) : {}),
+        ...(production && scope === "management" ? await one(tx, `SELECT (SELECT count(*)::int FROM production_orders po WHERE ${activeProduction("po.id")}) orders,
+          (SELECT count(*)::int FROM factory_rolls fr WHERE ${activeProduction("fr.production_order_id")}) rolls`) : {}),
+        ...(warehouse ? await one(tx, `SELECT (SELECT count(*)::int FROM factory_receipts fc WHERE EXISTS(SELECT 1 FROM factory_receipt_items ci
+            WHERE ci.receipt_id=fc.id AND ${activeProduction("ci.production_order_id")})) receipts,
+          (SELECT count(*)::int FROM factory_movements fm JOIN factory_receipt_items mi ON mi.id=fm.receipt_item_id
+            WHERE ${activeProduction("mi.production_order_id")}) movements,count(*)::int inventory,
+          COALESCE(sum(quantity_kg),0)::text inventory_kg FROM factory_inventory fv WHERE ${activeProduction("fv.production_order_id")}`) : {}),
       };
       return state;
     }, { operation: "state", view: scope });
