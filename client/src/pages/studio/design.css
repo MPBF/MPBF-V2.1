@@ -33,6 +33,11 @@ html[dir="rtl"] .dz-brand small { text-align: right; }
 .dz-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 14px; padding: 4px; }
 .dz-body > * { flex: none; min-width: 0; }
 
+.dz-bags { flex: none; display: flex; gap: 6px; overflow-x: auto; }
+.dz .dz-bags button { flex: none; display: flex; align-items: center; gap: 4px; min-height: 40px; border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: 99px; padding: 0 14px; font-size: 13px; }
+.dz .dz-bags button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--card); }
+.dz .dz-body input[type="tel"], .dz .dz-body .dz-quantity input { min-height: 46px; width: 100%; box-sizing: border-box; font-size: 16px; border: 1px solid var(--line); border-radius: 12px; padding-inline: 10px; background: transparent; color: var(--ink); }
+.dz a.dz-secondary { text-decoration: none; }
 .dz-types { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .dz-types button { display: grid; justify-items: center; gap: 6px; padding: 12px 6px; border: 2px solid var(--line); background: transparent; color: var(--ink); border-radius: 18px; font-weight: 700; font-size: 14px; }
 .dz-types svg { width: 36px; height: 44px; fill: #e4dece; stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }

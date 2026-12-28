@@ -189,10 +189,11 @@ export function createStudioRouter(db: Database = pool as unknown as Database) {
   router.get("/studio/quotes", endpoint(async (req, res) => {
     const { rows } = await db.query(`
       SELECT q.id, q.project_id, q.version, q.notes, q.status, q.created_at, p.name, c.name customer_name, c.name_ar customer_name_ar,
-        v.design - 'front' - 'back' design, v.weight_grams::float8 weight_grams, u.display_name_ar requester_ar, u.display_name requester
+        v.design - 'front' - 'back' design, v.weight_grams::float8 weight_grams, u.display_name_ar requester_ar, u.display_name requester, sq.id quotation_id
       FROM studio_quote_requests q JOIN studio_projects p ON p.id=q.project_id
       JOIN studio_versions v ON v.project_id=q.project_id AND v.version=q.version
       LEFT JOIN customers c ON c.id=p.customer_id LEFT JOIN users u ON u.id=q.requested_by
+      LEFT JOIN studio_quotations sq ON sq.quote_request_id=q.id
       WHERE $1 OR q.requested_by=$2 ORDER BY q.id DESC LIMIT 500`, [holds(req, STUDIO_QUOTES), req.user!.id]);
     res.json(rows);
   }));

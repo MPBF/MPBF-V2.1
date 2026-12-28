@@ -8,12 +8,14 @@ import PrintEditor from "./PrintEditor";
 import { printProof } from "./proof";
 import StudioLists from "./StudioLists";
 import StudioSettings from "./StudioSettings";
+import QuoteRequests from "./QuoteRequests";
+import DesignEvents from "./DesignEvents";
 import { flatDiagram, num, pick, studioApi, tx } from "./util";
 import "./studio.css";
 
 type Boot = { version: number; config: StudioConfig; disabled: Feature[]; colors: any[]; customers: any[] };
 type Saved = { id: number; version: number; approval: string | null; fingerprint: string; snapshot: string | null; grams: number };
-type Tab = "design" | "projects" | "quotes" | "settings";
+type Tab = "design" | "projects" | "quotes" | "events" | "settings";
 
 const fingerprintOf = (name: string, customer: string, design: Design) => JSON.stringify([name, customer, design]);
 const KINDS: Record<Contents["kind"], [string, string]> = {
@@ -131,6 +133,7 @@ export default function StudioPage({ user }: { user: { permissions?: string[] } 
     <button type="button" className={`btn ${primary ? "btn-primary" : "btn-muted"}`} title={label} aria-label={label} onClick={action} disabled={disabled || busy}><Icon size={16} /></button>;
 
   const tabs: [Tab, string][] = [["design", tx("التصميم", "Design")], ["projects", tx("المشاريع", "Projects")], ["quotes", tx("طلبات الأسعار", "Quotes")],
+    ...(can([...STUDIO_QUOTES, ...STUDIO_MANAGE]) ? [["events", tx("سجل الأحداث", "Event log")] as [Tab, string]] : []),
     ...(can(STUDIO_MANAGE) ? [["settings", tx("الإعدادات", "Settings")] as [Tab, string]] : [])];
 
   return <div className="studio">
@@ -140,7 +143,9 @@ export default function StudioPage({ user }: { user: { permissions?: string[] } 
     </header>
     {error && <div className="error" role="alert">{error}</div>}
     {message && <div className="studio-ok" role="status">{message}</div>}
-    {(tab === "projects" || tab === "quotes") && <StudioLists kind={tab} canHandle={can(STUDIO_QUOTES)} onOpen={open} />}
+    {tab === "projects" && <StudioLists onOpen={open} />}
+    {tab === "quotes" && <QuoteRequests canHandle={can(STUDIO_QUOTES)} onOpen={open} />}
+    {tab === "events" && <DesignEvents />}
     {tab === "settings" && <StudioSettings onSaved={loadBoot} />}
     {/* The design view stays mounted so the 3D scene and editor history survive tab changes. */}
     <div hidden={tab !== "design"}>
