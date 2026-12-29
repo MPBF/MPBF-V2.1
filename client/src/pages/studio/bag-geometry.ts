@@ -37,10 +37,18 @@ export function openingDepth(d: Design) {
 function envelope(d: Design) {
   if (d.contents.kind === "none" || !contentsFit(d)) return null;
   const size = itemSize(d.contents), from = contentBase(d), to = from + stackHeight(d.contents);
-  const fade = size.d + d.length * 0.08;
+  // The film leaves the contents gradually, using all the height up to the top, so the slope above them stays wide and even.
+  const end = d.length - (d.type === "tshirt" ? d.cutDepth * 0.3 : d.length * 0.02);
+  const fade = Math.max(size.d + d.length * 0.08, end - to);
+  const weight = (y: number) => {
+    if (y < from) return Math.sin((Math.max(0, y) / from) * (Math.PI / 2));
+    const t = Math.min(1, Math.max(0, (y - to) / fade));
+    return 1 - (t + smooth(t)) / 2;
+  };
   return {
-    a: size.w / 2, c: size.d / 2,
-    weight: (y: number) => y < from ? Math.sin((Math.max(0, y) / from) * (Math.PI / 2)) : y > to ? 1 - smooth((y - to) / fade) : 1,
+    a: size.w / 2, c: size.d / 2, weight,
+    /** Film shape at height y that must also make room for `needed`. Above the contents it eases from one to the other without a crease. */
+    wrap: (y: number, shape: number, needed: number) => y > to ? shape + weight(y) * Math.max(0, needed - shape) : Math.max(shape, weight(y) * needed),
   };
 }
 
@@ -57,7 +65,7 @@ export function buildBag(d: Design) {
     if (inside && gusseted) {
       // Open the folds far enough that they never cut into the contents.
       const gap = Math.max(0, W / 2 - inside.a - 0.3), g = Math.min(gl, gr);
-      depth = Math.max(depth, 2 * inside.weight(y) * Math.max(inside.c + 0.35, Math.sqrt(Math.max(0, g * g - gap * gap))));
+      depth = inside.wrap(y, depth, 2 * Math.max(inside.c + 0.35, Math.sqrt(Math.max(0, g * g - gap * gap))));
     }
     return depth;
   };
@@ -73,7 +81,7 @@ export function buildBag(d: Design) {
     if (inside && !gusseted) {
       const edge = halfAt(y), across = Math.abs(u) * edge;
       const t = Math.min(1, Math.max(0, (across - inside.a) / Math.max(0.3, edge - inside.a)));
-      shape = Math.max(shape, inside.weight(y) * (inside.c + 0.35) * Math.sqrt(1 - t * t));
+      shape = inside.wrap(y, shape, (inside.c + 0.35) * Math.sqrt(1 - t * t));
     }
     const fade = Math.max(0, 1 - u ** 8) * Math.min(1, y / 3);
     return side * (Math.max(0.02, shape + wrinkle(x, y, side * 1.7) * fade * Math.min(1, depth + 0.3)));
