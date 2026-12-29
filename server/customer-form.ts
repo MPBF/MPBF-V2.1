@@ -1,4 +1,5 @@
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { salesRoleSql } from "../shared/sales-representative";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { insertCustomerSchema, roles, users } from "@shared/schema";
 import { DRAWER_CODE_PATTERN } from "../shared/customer-drawer";
@@ -10,12 +11,8 @@ export const customerFormSchema = insertCustomerSchema.omit({ id: true }).extend
   plate_drawer_code: z.string().trim().regex(DRAWER_CODE_PATTERN, "اختر حرفًا من A إلى Z ورقمًا من 1 إلى 100 للدرج").nullable().optional(),
 }).strict();
 
-// Identify the business role by its name, not a deployment-specific role ID.
-export const salesRepresentativeRoleCondition = or(
-  inArray(sql<string>`lower(trim(regexp_replace(${roles.name}, '[_-]+', ' ', 'g')))`,
-    ["sales representative", "sales rep"]),
-  inArray(roles.name_ar, ["مندوب مبيعات", "مندوب"]),
-)!;
+// Who counts as a representative is decided in the roles page (shared/sales-representative.ts).
+export const salesRepresentativeRoleCondition = sql.raw(salesRoleSql('"roles"'));
 
 export async function validateCustomerSalesRepresentative(tx: any, id: number | null | undefined) {
   if (id == null) return;

@@ -1,3 +1,4 @@
+import { isSalesRole } from "../../shared/sales-representative";
 import type { TransferPreviewRow } from "../../shared/data-transfer";
 import type { Snapshot } from "./schema";
 
@@ -10,10 +11,7 @@ export const rejectedImportRows = (rows: TransferPreviewRow[]) =>
 // Match the customer form's role policy; a valid user ID alone is not a rep.
 export function isSalesRepresentative(id: string, graph: Snapshot): boolean {
   const user = graph.users?.find(row => row.id === id);
-  const role = graph.roles?.find(row => row.id === user?.role_id);
-  const english = role?.name?.replace(/[_-]+/g, " ").trim().toLowerCase();
-  return !!user && (["sales representative", "sales rep"].includes(english ?? "") ||
-    ["مندوب مبيعات", "مندوب"].includes(role?.name_ar ?? ""));
+  return !!user && isSalesRole(graph.roles?.find(row => row.id === user.role_id), graph.roles ?? []);
 }
 
 export async function rejectedWorkbook(rows: TransferPreviewRow[]): Promise<Buffer> {

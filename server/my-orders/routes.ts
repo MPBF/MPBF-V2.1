@@ -2,6 +2,7 @@ import { Router, type Request } from "express";
 import { requireAuth, requirePermission } from "../auth";
 import { pool } from "../db";
 import { endpoint, httpError, type Database } from "../integrations/common";
+import { salesRoleSql } from "../../shared/sales-representative";
 import { isWarehouseOnlyAccount } from "../../shared/warehouse-access";
 
 const MY_ORDERS_PERMISSIONS = ["view_my_orders", "admin"] as const;
@@ -87,8 +88,8 @@ export function createMyOrdersRouter(db: Database = pool as unknown as Database)
         FROM users u
         LEFT JOIN customers c ON c.sales_rep_id = u.id
         LEFT JOIN roles r ON r.id = u.role_id
-        WHERE u.is_active IS DISTINCT FROM false
-          AND (c.id IS NOT NULL OR LOWER(COALESCE(r.name, '')) LIKE '%sales%' OR COALESCE(r.name_ar, '') LIKE '%مندوب%')
+        WHERE u.status = 'active'
+          AND (c.id IS NOT NULL OR ${salesRoleSql("r")})
         GROUP BY u.id, u.username, u.display_name, u.display_name_ar
         ORDER BY customers_count DESC, u.display_name_ar NULLS LAST, u.id ASC
       `).catch(() => ({ rows: [] }));

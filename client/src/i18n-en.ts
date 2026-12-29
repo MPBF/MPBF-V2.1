@@ -25,6 +25,8 @@ const english: Record<string, string> = {
   "الأدوات": "Tools",
   "استوديو مودرن": "Modern Studio",
   "استخدام استوديو مودرن": "Use Modern Studio",
+  "مندوب مبيعات (يُسند إليه العملاء)": "Sales representative (customers can be assigned)",
+  "يُدرج مستخدمي الدور في قائمة مندوبي المبيعات": "Lists this role's users as sales representatives",
   "أرشفة الطلب": "Archive order",
   "أرشفة الطلبات المحددة": "Archive selected orders",
   "أرشفة الطلبات تخفيها من كل الصفحات وتوقف إنتاجها، ويمكن استعادتها من تبويب الأرشيف.": "Archiving hides orders from every page and stops their production. They can be restored from the Archive tab.",
