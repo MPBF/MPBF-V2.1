@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Box, Download, Languages, Lamp, MessageCircle, Plus, Send, Sun, Package, Ruler, RotateCcw, Stamp, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Box, ChevronDown, ChevronUp, Download, Languages, Lamp, MessageCircle, Plus, Send, Sun, Package, Ruler, RotateCcw, Stamp, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrandingSnapshot } from "../../lib/branding";
 import { BAG_LABELS, BAG_TYPES, MAX_BAGS, RESINS, RESIN_LABELS, contentsFit, phoneDigits, specOf, type DesignEvent, defaultConfig, defaultDesign, fitContents, geometryProblems,
@@ -91,6 +91,8 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
   const [lighting, setLighting] = useState<Lighting>({ ...PRESETS.commercial.lighting, shadow: 0.3 });
   const [background, setBackground] = useState(GREY);
   const narrow = useNarrow();
+  // Phones only: folds the controls away so the bag gets the screen.
+  const [folded, setFolded] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => { body.current?.scrollTo(0, 0); }, [step]);
   // Lets the bottom bar respect the phone's home indicator, on this page only.
@@ -205,7 +207,7 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
       <button type="button" className="dz-lang" aria-label={tx("Switch to English", "التبديل إلى العربية")} onClick={() => onLanguage(english ? "ar" : "en")}><Languages size={18} />{english ? "ع" : "EN"}</button>
     </header>
 
-    <main className="dz-main">
+    <main className={folded ? "dz-main dz-folded" : "dz-main"}>
       <section className="dz-view" aria-label={tx("المعاينة", "Preview")}>
         {geometry.length ? <div className="studio-stage studio-invalid">{geometry.map(p => <p key={p[1]}>{pick(p)}</p>)}</div>
           : <BagScene interactive design={design} config={boot.config} lighting={lighting} background={background} resetKey={resetKey} onReady={onReady} />}
@@ -216,6 +218,9 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
       </section>
 
       <section className="dz-panel">
+        <button type="button" className="dz-fold" aria-expanded={!folded} onClick={() => setFolded(v => !v)}>
+          {folded ? <ChevronUp size={18} aria-hidden="true" /> : <ChevronDown size={18} aria-hidden="true" />}{folded ? tx("إظهار الأدوات", "Show controls") : tx("إخفاء الأدوات", "Hide controls")}
+        </button>
         <h1>{tx("استوديو MODERN", "MODERN Studio")}</h1>
         <div className="dz-bags" role="group" aria-label={tx("أكياس الطلب", "Bags in this request")}>
           {bags.map((x, i) => <button key={x.id} type="button" aria-pressed={x.id === current.id} onClick={() => x.id !== current.id && choose(x.id)}>{tx("كيس", "Bag")} {i + 1}</button>)}

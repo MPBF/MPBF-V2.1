@@ -144,6 +144,17 @@ function Bag({ d, config, play }: { d: Design; config: StudioConfig; play: BagPl
   </group>;
 }
 
+/** Zooms out on tall, narrow stages so a wide bag stays whole. */
+function FitWidth({ width }: { width: number }) {
+  const { camera, size, invalidate } = useThree();
+  useEffect(() => {
+    camera.zoom = Math.min(1, (12.4 * size.width) / size.height / (width * 1.12));
+    camera.updateProjectionMatrix();
+    invalidate();
+  }, [camera, size.width, size.height, width, invalidate]);
+  return null;
+}
+
 export type Snapshot = (transparent: boolean) => string;
 
 function Capture({ onReady, background }: { onReady: (capture: Snapshot) => void; background: string }) {
@@ -183,6 +194,7 @@ export default function BagScene({ design, config, lighting, background, resetKe
         <Lightformer intensity={lighting.fill * 0.5} position={[-6, 1, 3]} scale={[2, 8, 1]} color={color} />
         <Lightformer intensity={lighting.back * 0.5} position={[0, 2, -7]} scale={[8, 6, 1]} color={color} />
       </Environment>
+      <FitWidth width={design.width * bagScale(design)} />
       <Bag d={design} config={config} play={play} />
       <ContactShadows position={[0, floor, 0]} opacity={lighting.shadow ?? 0.3} scale={16} blur={2.4} far={6} />
       <OrbitControls makeDefault enableDamping={false} minDistance={5} maxDistance={40} />
