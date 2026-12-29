@@ -15,7 +15,7 @@ import "./RolesAdmin.css";
 
 const permissionGroups = [
   { label: "النظام والإدارة", items: [["admin","مدير النظام"],["manage_users","إدارة المستخدمين"],["manage_roles","إدارة الأدوار والصلاحيات"],["manage_sections","إدارة الأقسام"],["manage_settings","إدارة الإعدادات"],["approve_official_holidays","اعتماد تقويم العطل الرسمية"],["manage_definitions","إدارة التعريفات"],["manage_api_integrations","إدارة مفاتيح الربط والتكاملات API"],["view_system_monitoring","مراقبة النظام"],["view_system_health","صحة النظام"]] },
-  { label: "العملاء والطلبات والجودة", items: [["view_customers","عرض العملاء ومنتجاتهم"],["manage_customers","إدارة العملاء"],["view_erp","عرض عملاء ERP وكشف الحساب"],["view_orders","عرض الطلبات"],["manage_orders","إدارة الطلبات"],["view_my_orders","طلباتي (بوابة المناديب)"],["update_order_status","تحديث حالة الطلب"],["manage_quality","إدارة الجودة"],["manage_quality_settings","إعدادات الجودة"],["create_quality_inspections","إنشاء فحوص الجودة"],["view_quality","عرض الجودة"],["view_quality_reports","تقارير الجودة"],["view_quality_control_reports","تقارير ضبط الجودة"]] },
+  { label: "العملاء والطلبات والجودة", items: [["view_customers","عرض العملاء ومنتجاتهم"],["manage_customers","إدارة العملاء"],["view_erp","عرض عملاء ERP وكشف الحساب"],["view_orders","عرض الطلبات"],["manage_orders","إدارة الطلبات"],["view_my_orders","طلباتي (بوابة المناديب)"],["sales_representative","مندوب مبيعات (يُسند إليه العملاء)"],["update_order_status","تحديث حالة الطلب"],["manage_quality","إدارة الجودة"],["manage_quality_settings","إعدادات الجودة"],["create_quality_inspections","إنشاء فحوص الجودة"],["view_quality","عرض الجودة"],["view_quality_reports","تقارير الجودة"],["view_quality_control_reports","تقارير ضبط الجودة"]] },
   { label: "التخطيط والإنتاج والتشغيل", items: [["view_planning","عرض التخطيط والمراقبة"],["manage_planning","إدارة التخطيط والطوابير"],["manage_production","إدارة الإنتاج"],["view_production","عرض الإنتاج"],["operate_film","تشغيل الفيلم"],["operate_printing","تشغيل الطباعة"],["operate_cutting","تشغيل القص"],["view_film_dashboard","لوحة الفيلم"],["view_printing_dashboard","لوحة الطباعة"],["view_cutting_dashboard","لوحة القص"],["manage_mixing","إدارة الخلط"],["view_mixing","عرض الخلط"],["view_production_hall","عرض صالة الإنتاج"],["manage_production_hall","إدارة صالة الإنتاج"],["delete_production","حذف سجلات الإنتاج"],["view_production_monitoring","مراقبة الإنتاج"],["view_production_reports","تقارير الإنتاج"],["view_today_production","إنتاج اليوم"]] },
   finishedGoodsPermissionGroup,
   { label: "مسير الرواتب الشهري", items: [["view_payroll", "عرض مسير الرواتب"], ["manage_payroll", "تحرير مسير الرواتب"], ["approve_payroll", "اعتماد وإقفال مسير الرواتب"], ["reopen_payroll", "إعادة فتح مسير معتمد"]] },
@@ -37,6 +37,7 @@ const permissionPageHints: Record<string, string> = {
   view_orders: "يُظهر صفحة الطلبات",
   manage_orders: "يُظهر صفحة الطلبات مع الإنشاء والتعديل",
   view_my_orders: "يُظهر صفحة طلباتي الخاصة بالمناديب",
+  sales_representative: "يُدرج مستخدمي الدور في قائمة مندوبي المبيعات",
   view_planning: "يُظهر صفحة التخطيط والمراقبة",
   manage_planning: "يُظهر صفحة التخطيط مع تعديل الطوابير",
   view_tools: "يُظهر صفحة الأدوات",

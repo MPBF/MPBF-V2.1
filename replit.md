@@ -140,6 +140,9 @@ Signed webhook reception is independent of the outbound enabled switch.
 
 - `orders.archived_at` (`migrations/0048_order_archive.sql`, applied to development only) hides an order, its production orders, rolls, stock and vouchers, and stops all work on them; status is left untouched so restoring is exact. Archiving removes its machine-queue entries. Any new query over orders, production orders or rolls must filter archived ones (`server/order-archive.ts`).
 - `npx tsx scripts/test-order-archive.ts` runs inside a rolled-back development transaction.
+## Sales representatives
+
+- The `sales_representative` role permission decides who can be assigned to customers (`shared/sales-representative.ts`). Until some role has it ticked, the old role names still apply.
 ## ERP mirror
 
 - `/customers` tabs "ERP customers" and "ERP statement" need `view_erp` or `admin`; importing and linking stay admin-only. Served by `server/erp/`. An import replaces both `erp_accounts` and `erp_transactions` (`migrations/0044_erp_accounts.sql`). They are excluded from in-app backups and data transfer because the source CSV files are the master copy.
