@@ -143,6 +143,9 @@ Signed webhook reception is independent of the outbound enabled switch.
 ## Sales representatives
 
 - The `sales_representative` role permission decides who can be assigned to customers (`shared/sales-representative.ts`). Until some role has it ticked, the old role names still apply.
+## Roles page
+
+- Only permissions that something checks are offered; the rest are listed in `shared/retired-permissions.ts` (stored values are kept). `npx tsx scripts/test-retired-permissions.ts` fails if code starts checking a hidden key.
 ## ERP mirror
 
 - `/customers` tabs "ERP customers" and "ERP statement" need `view_erp` or `admin`; importing and linking stay admin-only. Served by `server/erp/`. An import replaces both `erp_accounts` and `erp_transactions` (`migrations/0044_erp_accounts.sql`). They are excluded from in-app backups and data transfer because the source CSV files are the master copy.
