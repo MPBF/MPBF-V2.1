@@ -74,6 +74,8 @@ html[dir="rtl"] .dz-brand small { text-align: right; }
 .dz .dz-nav .dz-next { flex: 1; background: var(--accent); border-color: var(--accent); color: #fff; }
 .dz .dz-nav .dz-whatsapp { flex: 1; background: #0d6b52; border-color: #0d6b52; color: #fff; }
 
+.dz .dz-fold { display: none; }
+
 /* Phones held upright: preview on top, controls in a bottom sheet. */
 @media (max-width: 899px) {
   .dz .dz-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(200px, 40%) minmax(0, 1fr); gap: 0; padding: 0; }
@@ -83,6 +85,10 @@ html[dir="rtl"] .dz-brand small { text-align: right; }
   .dz-panel h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .dz-tools { gap: 6px; }
   .dz-tools button { width: 44px; height: 44px; }
+  .dz .dz-fold { flex: none; align-self: center; display: flex; align-items: center; gap: 6px; min-height: 36px; margin-block: -6px -2px; padding: 0 18px; border: 0; border-radius: 99px; background: var(--paper); color: var(--ink); font-size: 12px; font-weight: 700; }
+  .dz .dz-main.dz-folded { grid-template-rows: minmax(0, 1fr) auto; }
+  .dz-folded .dz-panel > :not(.dz-fold) { display: none; }
+  .dz .dz-folded .dz-fold { margin-block: 0; }
 }
 /* Phones turned sideways: side by side again, with tighter chrome. */
 @media (max-width: 999px) and (max-height: 540px) and (orientation: landscape) {
@@ -95,4 +101,8 @@ html[dir="rtl"] .dz-brand small { text-align: right; }
   .dz-steps button { min-height: 44px; }
   .dz-steps span { display: none; }
   .dz-nav > * { min-height: 42px; }
+  .dz .dz-fold { flex: none; align-self: center; display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 14px; border: 0; border-radius: 99px; background: var(--paper); color: var(--ink); font-size: 12px; font-weight: 700; }
+  .dz .dz-main.dz-folded { grid-template-columns: auto minmax(0, 1fr); }
+  .dz-folded .dz-panel { justify-content: center; }
+  .dz-folded .dz-panel > :not(.dz-fold) { display: none; }
 }
