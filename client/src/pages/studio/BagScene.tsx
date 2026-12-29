@@ -1,9 +1,10 @@
 import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
-import { useEffect, useMemo, useState } from "react";
-import { CanvasTexture, DoubleSide, SRGBColorSpace, type Texture } from "three";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CanvasTexture, DoubleSide, SRGBColorSpace, type Group, type Texture } from "three";
 import { contentBase, contentsFit, filmOpacity, itemSize, type Design, type StudioConfig } from "../../../../shared/studio";
 import { buildBag } from "./bag-geometry";
+import { BagPlay, BagPlayControls, useBagPlay, type BagPlayState } from "./bag-interaction";
 import { cutPath, renderPrint } from "./util";
 
 export type Lighting = { key: number; fill: number; back: number; ambient: number; angle: number; kelvin: number; shadow?: number };
@@ -116,9 +117,11 @@ function ContentsMeshes({ d }: { d: Design }) {
 /** The bag is fitted into 10 scene units on its longest side and centred vertically. */
 const bagScale = (d: Design) => 10 / Math.max(d.length, d.width);
 
-function Bag({ d, config }: { d: Design; config: StudioConfig }) {
+function Bag({ d, config, play }: { d: Design; config: StudioConfig; play: BagPlayState }) {
   const bag = useMemo(() => buildBag(d), [d.type, d.resin, d.width, d.length, d.gussetLeft, d.gussetRight, d.cutWidth, d.cutDepth, d.cutTop, d.contents]);
   useEffect(() => () => [...bag.front, ...bag.back, ...bag.folds].forEach(g => g.dispose()), [bag]);
+  const geometries = useMemo(() => [...bag.front, ...bag.back, ...bag.folds], [bag]);
+  const contents = useRef<Group>(null);
   const front = usePrint(d, "front"), back = usePrint(d, "back");
   const { mask, speckle } = useSurfaceMaps(d);
   const opacity = filmOpacity(d, config);
@@ -129,13 +132,15 @@ function Bag({ d, config }: { d: Design; config: StudioConfig }) {
     roughness={roughness} metalness={0} side={DoubleSide} depthWrite={false} polygonOffset polygonOffsetFactor={-4} />;
   const scale = bagScale(d);
   return <group scale={scale} position={[0, -(d.length * scale) / 2, 0]}>
-    <ContentsMeshes d={d} />
+    <BagPlay design={d} geometries={geometries} scale={scale} play={play} contents={contents}>
+    <group ref={contents}><ContentsMeshes d={d} /></group>
     {[{ parts: bag.front, print: front }, { parts: bag.back, print: back }].map((face, side) => face.parts.map((geometry, i) =>
       <group key={`${side}-${i}`}>
         <mesh geometry={geometry} renderOrder={side ? 1 : 3}>{film(mask)}</mesh>
         {face.print && <mesh geometry={geometry} renderOrder={side ? 2 : 4}>{ink(face.print)}</mesh>}
       </group>))}
     {bag.folds.map((geometry, i) => <mesh key={i} geometry={geometry} renderOrder={2}>{film(null)}</mesh>)}
+    </BagPlay>
   </group>;
 }
 
@@ -159,13 +164,14 @@ function Capture({ onReady, background }: { onReady: (capture: Snapshot) => void
   return null;
 }
 
-export default function BagScene({ design, config, lighting, background, resetKey, onReady }: {
-  design: Design; config: StudioConfig; lighting: Lighting; background: string; resetKey: number; onReady: (capture: Snapshot) => void;
+export default function BagScene({ design, config, lighting, background, resetKey, onReady, interactive = false }: {
+  interactive?: boolean; design: Design; config: StudioConfig; lighting: Lighting; background: string; resetKey: number; onReady: (capture: Snapshot) => void;
 }) {
   const color = kelvinColor(lighting.kelvin), angle = (lighting.angle * Math.PI) / 180;
   // The shadow follows the bag's bottom edge; a wide, short bag would otherwise float above it.
   const floor = -(design.length * bagScale(design)) / 2 - 0.4;
-  return <div className="studio-stage" style={{ background }}>
+  const play = useBagPlay();
+  return <div className="studio-stage" style={{ background, position: "relative" }}>
     <Canvas key={resetKey} frameloop="demand" dpr={[1, 2]} camera={{ position: [3, 1.5, 17], fov: 40 }}
       gl={{ preserveDrawingBuffer: true, alpha: true, antialias: true }}>
       <ambientLight intensity={lighting.ambient} color={color} />
@@ -177,10 +183,11 @@ export default function BagScene({ design, config, lighting, background, resetKe
         <Lightformer intensity={lighting.fill * 0.5} position={[-6, 1, 3]} scale={[2, 8, 1]} color={color} />
         <Lightformer intensity={lighting.back * 0.5} position={[0, 2, -7]} scale={[8, 6, 1]} color={color} />
       </Environment>
-      <Bag d={design} config={config} />
+      <Bag d={design} config={config} play={play} />
       <ContactShadows position={[0, floor, 0]} opacity={lighting.shadow ?? 0.3} scale={16} blur={2.4} far={6} />
       <OrbitControls makeDefault enableDamping={false} minDistance={5} maxDistance={40} />
       <Capture onReady={onReady} background={background} />
     </Canvas>
+    {interactive && <BagPlayControls play={play} design={design} />}
   </div>;
 }

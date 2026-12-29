@@ -208,7 +208,7 @@ export default function PublicDesignPage({ branding, onLanguage }: { branding: B
     <main className="dz-main">
       <section className="dz-view" aria-label={tx("المعاينة", "Preview")}>
         {geometry.length ? <div className="studio-stage studio-invalid">{geometry.map(p => <p key={p[1]}>{pick(p)}</p>)}</div>
-          : <BagScene design={design} config={boot.config} lighting={lighting} background={background} resetKey={resetKey} onReady={onReady} />}
+          : <BagScene interactive design={design} config={boot.config} lighting={lighting} background={background} resetKey={resetKey} onReady={onReady} />}
         <div className="dz-tools">
           <button type="button" title={tx("إعادة ضبط المنظر", "Reset view")} aria-label={tx("إعادة ضبط المنظر", "Reset view")} onClick={() => setResetKey(k => k + 1)}><RotateCcw size={20} /></button>
           <button type="button" title={tx("تنزيل الصورة", "Download image")} aria-label={tx("تنزيل الصورة", "Download image")} onClick={download} disabled={geometry.length > 0}><Download size={20} /></button>
