@@ -1,3 +1,5 @@
+import { effectivePermissions } from "./retired-permissions";
+
 /** Current warehouse grants, separate from general production access. */
 export const warehouseWorkPermissions = [
   "view_production_hall", "receive_production", "view_finished_inventory",
@@ -23,7 +25,8 @@ export function warehouseKeeperPermissions(previous: readonly string[]): string[
 
 /** Permission-based: no hard-coded role ID, localized name or admin-preview bypass. */
 export function isWarehouseOnlyAccount(user: { permissions?: readonly string[] | null }): boolean {
-  const permissions = user.permissions ?? [];
+  // Hidden keys cannot be unticked in the roles page, so they must not decide anything.
+  const permissions = effectivePermissions(user.permissions);
   return warehouseWorkPermissions.some(permission => permissions.includes(permission)) &&
     permissions.every(permission => warehouseAccountPermissions.has(permission));
 }

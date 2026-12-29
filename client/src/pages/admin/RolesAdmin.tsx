@@ -9,11 +9,12 @@ import { initialPlanningPath } from "../../lib/planning-navigation";
 import { initialProductionPath } from "../../lib/production-navigation";
 import { useDialogReturnFocus } from "../../lib/use-dialog-return-focus";
 import { initialWarehousePath } from "../../lib/warehouse-navigation";
+import { RETIRED_PERMISSIONS, effectivePermissions } from "../../../../shared/retired-permissions";
 import { NOTIFICATION_PERMISSIONS } from "../../../../shared/notifications";
 import { isWarehouseOnlyAccount } from "../../../../shared/warehouse-access";
 import "./RolesAdmin.css";
 
-const permissionGroups = [
+const allGroups = [
   { label: "النظام والإدارة", items: [["admin","مدير النظام"],["manage_users","إدارة المستخدمين"],["manage_roles","إدارة الأدوار والصلاحيات"],["manage_sections","إدارة الأقسام"],["manage_settings","إدارة الإعدادات"],["approve_official_holidays","اعتماد تقويم العطل الرسمية"],["manage_definitions","إدارة التعريفات"],["manage_api_integrations","إدارة مفاتيح الربط والتكاملات API"],["view_system_monitoring","مراقبة النظام"],["view_system_health","صحة النظام"]] },
   { label: "العملاء والطلبات والجودة", items: [["view_customers","عرض العملاء ومنتجاتهم"],["manage_customers","إدارة العملاء"],["view_erp","عرض عملاء ERP وكشف الحساب"],["view_orders","عرض الطلبات"],["manage_orders","إدارة الطلبات"],["view_my_orders","طلباتي (بوابة المناديب)"],["sales_representative","مندوب مبيعات (يُسند إليه العملاء)"],["update_order_status","تحديث حالة الطلب"],["manage_quality","إدارة الجودة"],["manage_quality_settings","إعدادات الجودة"],["create_quality_inspections","إنشاء فحوص الجودة"],["view_quality","عرض الجودة"],["view_quality_reports","تقارير الجودة"],["view_quality_control_reports","تقارير ضبط الجودة"]] },
   { label: "التخطيط والإنتاج والتشغيل", items: [["view_planning","عرض التخطيط والمراقبة"],["manage_planning","إدارة التخطيط والطوابير"],["manage_production","إدارة الإنتاج"],["view_production","عرض الإنتاج"],["operate_film","تشغيل الفيلم"],["operate_printing","تشغيل الطباعة"],["operate_cutting","تشغيل القص"],["view_film_dashboard","لوحة الفيلم"],["view_printing_dashboard","لوحة الطباعة"],["view_cutting_dashboard","لوحة القص"],["manage_mixing","إدارة الخلط"],["view_mixing","عرض الخلط"],["view_production_hall","عرض صالة الإنتاج"],["manage_production_hall","إدارة صالة الإنتاج"],["delete_production","حذف سجلات الإنتاج"],["view_production_monitoring","مراقبة الإنتاج"],["view_production_reports","تقارير الإنتاج"],["view_today_production","إنتاج اليوم"]] },
@@ -26,6 +27,11 @@ const permissionGroups = [
   { label: "استوديو مودرن", items: [["view_studio","استخدام استوديو مودرن"],["handle_studio_quotes","متابعة طلبات أسعار الاستوديو"],["manage_studio","إدارة إعدادات الاستوديو"]] },
   { label: "الأدوات والذكاء والتكاملات", items: [["view_tools","عرض الأدوات"],["view_legacy_database","عرض قاعدة البيانات القديمة"],["manage_legacy_database","إدارة قاعدة البيانات القديمة"],["manage_master_batch","إدارة الماستر باتش"],["view_bag_configurator","مهيئ الأكياس"],["manage_ai_agent","إدارة وكيل الذكاء"],["use_ai_agent","استخدام وكيل الذكاء"],["view_ai_agent","عرض وكيل الذكاء"],["manage_factory_simulation","إدارة محاكاة المصنع"],["view_factory_simulation","عرض محاكاة المصنع"]] },
 ] as const;
+
+// Only permissions that actually control something are offered.
+const permissionGroups = allGroups
+  .map(group => ({ ...group, items: (group.items as readonly (readonly [string, string])[]).filter(([key]) => !RETIRED_PERMISSIONS.has(key)) }))
+  .filter(group => group.items.length);
 
 const allPermissionLabels = new Map<string, string>(permissionGroups.flatMap((group) => group.items as readonly (readonly [string, string])[]));
 
@@ -139,7 +145,7 @@ function RoleModal({ row, user, onClose, onSaved }: { row: Row; user: Row; onClo
         </div>
       </div>
       <div className="permission-summary">
-        <KeyRound size={17} /> <strong>{form.permissions.length}</strong>{" "}{translate("صلاحية محددة")}
+        <KeyRound size={17} /> <strong>{effectivePermissions(form.permissions).length}</strong>{" "}{translate("صلاحية محددة")}
         <div className="permission-search-box">
           <Search size={14} aria-hidden="true" />
           <input
@@ -178,7 +184,7 @@ function RoleModal({ row, user, onClose, onSaved }: { row: Row; user: Row; onClo
             })}</div>
           </section>;
         })}
-        {existing.filter((p: string) => !allPermissionLabels.has(p)).length > 0 && <div className="unknown-permissions"><strong>{translate("صلاحيات محفوظة أخرى")}</strong><div>{existing.filter((p: string) => !allPermissionLabels.has(p)).map((p: string) => <span className="tag" key={p}>{p}</span>)}</div></div>}
+        {effectivePermissions(existing).filter((p: string) => !allPermissionLabels.has(p)).length > 0 && <div className="unknown-permissions"><strong>{translate("صلاحيات محفوظة أخرى")}</strong><div>{effectivePermissions(existing).filter((p: string) => !allPermissionLabels.has(p)).map((p: string) => <span className="tag" key={p}>{p}</span>)}</div></div>}
       </div>
       <footer><button disabled={saving} className="btn btn-primary"><Check size={16} />{saving ? translate("جارٍ الحفظ…") : translate("حفظ الدور")}</button><button disabled={saving} type="button" className="btn btn-muted" onClick={onClose}>{translate("إلغاء")}</button></footer>
     </form>
@@ -203,5 +209,5 @@ export default function RolesAdmin({ user, refreshToken = 0, writable, deletable
     return () => gate.invalidate();
   }, [load, refreshToken]);
   const remove = async (r: Row) => { if (!deletable || !confirm(translate("تأكيد حذف الدور؟"))) return; try { await api(`/roles/${r.id}`, { method: "DELETE" }); load(); } catch (e) { setError((e as Error).message); } };
-  return <>{writable && <div className="page-heading"><button className="btn btn-primary" onClick={() => setEdit({ permissions: [] })}><Plus size={17} />{" "}{translate("إضافة دور")}</button></div>}{error && <div className="error" role="alert">{error}</div>}<div className="role-cards">{rows.map((r) => <article className="role-card" key={r.id}><div className="role-icon"><Shield size={19} /></div><div className="role-card-main"><strong>{localizedName(r.name_ar, r.name, String(r.id))}</strong><span className="cell-sub">{localizedName("", r.name, "")}</span><div className="role-count">{Array.isArray(r.permissions) ? r.permissions.length : 0}{" "}{translate("صلاحية")}</div></div><div className="actions">{writable && <button aria-label={`${translate("تعديل")} ${translate("دور")} ${localizedName(r.name_ar, r.name, String(r.id))}`} title={translate("تعديل")} className="btn btn-plain" onClick={() => setEdit(r)}><Pencil size={16} /></button>}{deletable && <button aria-label={`${translate("حذف")} ${translate("دور")} ${localizedName(r.name_ar, r.name, String(r.id))}`} title={translate("حذف")} className="btn btn-plain" onClick={() => remove(r)}><Trash2 size={16} /></button>}</div></article>)}{!rows.length && <div className="empty panel"><strong>{translate("لا توجد أدوار")}</strong>{writable ? translate("أنشئ أول سياسة وصول للنظام.") : translate("لا توجد أدوار مسجلة.")}</div>}</div>{edit && writable && <RoleModal row={edit} user={user} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); }} />}</>;
+  return <>{writable && <div className="page-heading"><button className="btn btn-primary" onClick={() => setEdit({ permissions: [] })}><Plus size={17} />{" "}{translate("إضافة دور")}</button></div>}{error && <div className="error" role="alert">{error}</div>}<div className="role-cards">{rows.map((r) => <article className="role-card" key={r.id}><div className="role-icon"><Shield size={19} /></div><div className="role-card-main"><strong>{localizedName(r.name_ar, r.name, String(r.id))}</strong><span className="cell-sub">{localizedName("", r.name, "")}</span><div className="role-count">{effectivePermissions(r.permissions).length}{" "}{translate("صلاحية")}</div></div><div className="actions">{writable && <button aria-label={`${translate("تعديل")} ${translate("دور")} ${localizedName(r.name_ar, r.name, String(r.id))}`} title={translate("تعديل")} className="btn btn-plain" onClick={() => setEdit(r)}><Pencil size={16} /></button>}{deletable && <button aria-label={`${translate("حذف")} ${translate("دور")} ${localizedName(r.name_ar, r.name, String(r.id))}`} title={translate("حذف")} className="btn btn-plain" onClick={() => remove(r)}><Trash2 size={16} /></button>}</div></article>)}{!rows.length && <div className="empty panel"><strong>{translate("لا توجد أدوار")}</strong>{writable ? translate("أنشئ أول سياسة وصول للنظام.") : translate("لا توجد أدوار مسجلة.")}</div>}</div>{edit && writable && <RoleModal row={edit} user={user} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); }} />}</>;
 }
