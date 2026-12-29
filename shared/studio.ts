@@ -243,8 +243,8 @@ export function itemSize(c: Contents) {
 /** Waste is a single heap; its count only changes how many lumps are drawn. */
 export const stackHeight = (c: Contents) => itemSize(c).h * (c.kind === "trash" || c.kind === "drink" ? 1 : c.count);
 
-/** Contents rest above the bottom seal, where the film curves under them. */
-export const contentBase = (d: Design) => Math.min(d.length * 0.2, Math.max(3, d.length * 0.08 + itemSize(d.contents).d * 0.25));
+/** Contents rest just above the bottom seal, where the film curves under them. */
+export const contentBase = (d: Design) => Math.min(d.length * 0.1, Math.max(1.5, d.length * 0.025 + itemSize(d.contents).d * 0.1));
 
 /** Geometric room inside the bag; not a load test. */
 function room(d: Design) {
