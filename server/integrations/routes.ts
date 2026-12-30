@@ -184,7 +184,8 @@ export function createIntegrationRouter(db: Database = pool as unknown as Databa
     const input = z.object({
       name: z.string().trim().min(1).max(100),
       description: z.preprocess((v) => (v === "" ? null : v), z.string().trim().max(240).nullable().optional()),
-      scopes: z.array(z.enum(INTEGRATION_SCOPES)).min(1).max(INTEGRATION_SCOPES.length).refine((v) => new Set(v).size === v.length),
+      scopes: z.array(z.enum(INTEGRATION_SCOPES)).min(1).max(INTEGRATION_SCOPES.length).refine((v) => new Set(v).size === v.length)
+        .refine((v) => v.length === 1 || !v.includes("erp:sync"), "The ERP sync scope needs its own key"),
       rate_limit_per_min: z.coerce.number().int().min(10).max(1000).default(120),
       allowed_ips: z.preprocess((v) => (v === "" ? null : v), z.string().trim().max(500).nullable().optional()),
       expires_at: z.string().datetime({ offset: true }).refine((v) => {
