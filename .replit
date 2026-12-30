@@ -104,10 +104,12 @@ WHATSAPP_ARCHIVE_SYNC_ENABLED = "false"
 PUBLIC_BASE_URL = "https://v2.mpbf.net"
 TWILIO_ALLOWED_NUMBERS = "+966550609050,+966539911985"
 WHATSAPP_PRIMARY_URL = "https://v2.mpbf.net"
+ERP_SYNC_ENABLED = "true"
 
 [userenv.production]
 PUBLIC_BASE_URL = "https://v2.mpbf.net"
 TWILIO_ALLOWED_NUMBERS = "+966550609050,+966539911985"
+ERP_SYNC_ENABLED = "true"
 
 [postMerge]
 path = "scripts/post-merge.sh"
