@@ -45,6 +45,8 @@ export const batchSchema = z.object({
 export const commitSchema = z.object({
   expected_movements: z.number().int().min(0),
   expected_accounts: z.number().int().min(0),
+  // Sums of the movements sent in this run; the server compares them with what it staged.
+  control_totals: z.object({ debit: z.string().regex(/^-?\d{1,20}\.\d{4}$/), credit: z.string().regex(/^-?\d{1,20}\.\d{4}$/) }).strict(),
   // Incremental only: keys the source no longer returns. They are flagged, never deleted.
   missing_movements: z.array(z.object({ source_database: z.string().min(1).max(200), entry_item_guid: uuid }).strict())
     .max(ERP_SYNC_LIMITS.missingKeys).default([]),

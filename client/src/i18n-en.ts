@@ -161,6 +161,7 @@ const english: Record<string, string> = {
   "الإجراء": "Action",
   "الإدارة": "Administration",
   "إدارة بيانات القاعدة": "Database data management",
+  "مزامنة ERP": "ERP sync",
   "الإعدادات الأساسية": "Basic settings",
   "الاستمرار في الحفظ": "Continue saving",
   "الاسم": "Name",

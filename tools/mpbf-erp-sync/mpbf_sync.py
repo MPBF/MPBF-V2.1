@@ -286,6 +286,10 @@ class Lock:
 
 # ---------------------------------------------------------------- the run
 
+def total(records, side):
+    value = sum((decimal.Decimal(r[side] or "0") for r in records), decimal.Decimal(0))
+    return format(value.quantize(decimal.Decimal("0.0001")), "f")
+
 def run_sync(source, api, state, dry_run=False, full=False, batch_size=500, full_every_days=7, now=time.time):
     movements = index((to_record(row, MOVEMENT_COLUMNS) for row in source.movements()), movement_key, "movements")
     accounts = index((to_record(row, ACCOUNT_COLUMNS) for row in source.accounts()), account_key, "accounts")
@@ -332,6 +336,7 @@ def run_sync(source, api, state, dry_run=False, full=False, batch_size=500, full
             rejected += api.call("POST", f"/runs/{run_id}/batches", {"kind": kind, "seq": seq, "rows": rows})["rejected"]
     result = api.call("POST", f"/runs/{run_id}/commit", {
         "expected_movements": len(send_movements), "expected_accounts": len(send_accounts),
+        "control_totals": {side: total(send_movements, side) for side in ("debit", "credit")},
         "missing_movements": missing_movements, "missing_accounts": missing_accounts})
 
     if result["status"] != "committed":

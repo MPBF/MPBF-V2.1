@@ -164,11 +164,14 @@ async function commit(db: Database, runId: string, keyId: number, input: z.infer
     const { rows: [staged] } = await tx.query(
       `SELECT (SELECT count(*)::int FROM erp_sync_staging_movements WHERE run_id=$1) movements,
         (SELECT count(*)::int FROM erp_sync_staging_accounts WHERE run_id=$1) accounts,
+        (SELECT COALESCE(sum(debit),0)::numeric(30,4)::text FROM erp_sync_staging_movements WHERE run_id=$1) debit,
+        (SELECT COALESCE(sum(credit),0)::numeric(30,4)::text FROM erp_sync_staging_movements WHERE run_id=$1) credit,
         EXISTS (SELECT 1 FROM erp_sync_movements) has_movements, EXISTS (SELECT 1 FROM erp_sync_accounts) has_accounts`, [runId]);
     // All or nothing: a partial or faulty run never reaches the reporting tables.
     if (run.rejected) return close("failed", { reason: "rows_rejected", rejected: run.rejected });
     if (staged.movements !== input.expected_movements || staged.accounts !== input.expected_accounts)
       return close("failed", { reason: "count_mismatch", staged: { movements: staged.movements, accounts: staged.accounts } });
+    if (staged.debit !== input.control_totals.debit || staged.credit !== input.control_totals.credit) return close("failed", { reason: "totals_mismatch" });
     if (run.mode === "full" && ((!staged.movements && staged.has_movements) || (!staged.accounts && staged.has_accounts)))
       return close("failed", { reason: "empty_source" });
     if (run.mode === "incremental" && run.base_run_id !== await lastCommitted(tx)) return close("failed", { reason: "full_required" });
