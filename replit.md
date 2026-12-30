@@ -150,6 +150,12 @@ Signed webhook reception is independent of the outbound enabled switch.
 
 - `/customers` tabs "ERP customers" and "ERP statement" need `view_erp` or `admin`; importing and linking stay admin-only. Served by `server/erp/`. An import replaces both `erp_accounts` and `erp_transactions` (`migrations/0044_erp_accounts.sql`). They are excluded from in-app backups and data transfer because the source CSV files are the master copy.
 - "Link ERP accounts" (same admin guard) stores `erp_account_links` (`migrations/0045_erp_account_links.sql`). Suggestions in `server/erp/match.ts` are never saved without approval. The customer add/edit form also links accounts optionally (admin only). Links are included in backups and have no FK to `erp_accounts`, so they survive re-imports.
+## Local ERP sync (development only, not activated)
+
+- `tools/mpbf-erp-sync/` (Windows, SELECT only) sends to `/api/integration/v1/erp-sync` (`server/erp-sync/`, contract in `shared/erp-sync.ts`). README there covers trial and activation.
+- Off unless `ERP_SYNC_ENABLED=true`; needs a key holding only `erp:sync`. Writes only `erp_sync_*` (`migrations/0050_erp_sync.sql`, development only), never deletes, and is separate from the CSV mirror below.
+- `npx tsx scripts/test-erp-sync-isolated.ts` runs receiver and client against a throwaway PostgreSQL.
+
 ## MCP data tools
 
 - Extra read-only MCP tools live in `server/integrations/mcp-data-tools.ts`. Product tools need `products:read`, ERP tools need `erp:read`; keys keep the scopes they were created with. Scopes are also enforced by a DB check (`migrations/0046_integration_key_scopes.sql`, applied to development only).

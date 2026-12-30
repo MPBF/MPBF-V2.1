@@ -6,7 +6,7 @@ export const MAX_ROWS = 150_000;
 export const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 export const hash = (value: unknown) => createHash("sha256").update(Buffer.isBuffer(value) ? value : JSON.stringify(value)).digest("hex");
 export const privateKeyPattern = /password|passwd|secret|token|credential|api.?key|private.?key|connection.?string/i;
-const skippedNames = /^(?:sessions?|data_transfer_.*|database_backup_.*|oauth_.*|.*_tokens?|.*credentials.*|.*secrets.*|__drizzle_migrations|erp_accounts|erp_transactions)$/i;
+const skippedNames = /^(?:sessions?|data_transfer_.*|database_backup_.*|oauth_.*|.*_tokens?|.*credentials.*|.*secrets.*|__drizzle_migrations|erp_accounts|erp_transactions|erp_sync_.*)$/i;
 export type Column = { name: string; type: string; generated: boolean; identity: boolean };
 export type Table = { name: string; columns: Column[]; privateKeyColumn: string | null };
 type ForeignKey = { table: string; name: string; definition: string; target: string; columns: string[]; targets: string[] };

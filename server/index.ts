@@ -14,6 +14,7 @@ import { createWhatsAppWebhook, startNotificationWorker } from "./notifications/
 import { createSmsWebhook } from "./notifications/sms";
 import { createWhatsAppBridge, startWhatsAppArchiveWorker } from "./notifications/bridge";
 import { createMcpServerRouter } from "./integrations/mcp-server";
+import { createErpSyncRouter } from "./erp-sync/routes";
 import type { Database } from "./integrations/common";
 import { setWebhookDatabase } from "./integrations/events";
 import { apiErrorHandler } from "./middleware/api-error-handler";
@@ -33,6 +34,8 @@ app.use("/api/notifications/webhook", express.raw({ type: "application/json", li
   createWhatsAppWebhook(pool as unknown as Database));
 app.use("/api/notifications/sms/webhook", express.json({ limit: "256kb" }), express.urlencoded({ extended: false, limit: "256kb" }),
   createSmsWebhook(pool as unknown as Database));
+// Key-only, no session; authenticates before reading its own small body.
+app.use("/api/integration/v1/erp-sync", createErpSyncRouter(pool as unknown as Database));
 app.use("/api/mcp", express.json({ limit: "2mb" }), createMcpServerRouter(pool as unknown as Database));
 app.use((req, res, next) => {
   if (/^\/shared\/orders\/[^/]+\/print\/?$/.test(req.path)) {
