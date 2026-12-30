@@ -154,6 +154,7 @@ Signed webhook reception is independent of the outbound enabled switch.
 
 - `tools/mpbf-erp-sync/` (Windows, SELECT only) sends to `/api/integration/v1/erp-sync` (`server/erp-sync/`, contract in `shared/erp-sync.ts`). README there covers trial and activation.
 - Off unless `ERP_SYNC_ENABLED=true`; needs a key holding only `erp:sync`. Writes only `erp_sync_*` (`migrations/0050_erp_sync.sql`, development only), never deletes, and is separate from the CSV mirror below.
+- Admin ← «مزامنة ERP» (`server/erp-sync/admin.ts`, effective `admin` only): status, preview, manual customer linking, reports, statement. It only inserts new rows into the shared `erp_account_links`; never replaces a link or links by name.
 - `npx tsx scripts/test-erp-sync-isolated.ts` runs receiver and client against a throwaway PostgreSQL.
 
 ## MCP data tools

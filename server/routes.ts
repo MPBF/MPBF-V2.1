@@ -82,6 +82,7 @@ import { createMyOrdersRouter } from "./my-orders/routes";
 import { createNotificationsRouter } from "./notifications/routes";
 import legacyRouter from "./legacy-routes";
 import erpRouter from "./erp/routes";
+import { createErpSyncAdminRouter } from "./erp-sync/admin";
 
 const router = Router();
 router.use(createPublicOrderPrintRouter(getOrderDetails));
@@ -684,6 +685,7 @@ router.use("/", createToolsRouter());
 router.use("/", createStudioRouter());
 router.use("/legacy", legacyRouter);
 router.use("/erp", erpRouter);
+router.use("/erp-sync-admin", requirePermission("admin"), createErpSyncAdminRouter(pool));
 type PublicBrandingPayload = {
   companyNameAr: string;
   companyNameEn: string;
