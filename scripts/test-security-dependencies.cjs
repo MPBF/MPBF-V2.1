@@ -10,8 +10,9 @@ const root = path.resolve(__dirname, "..");
 const blocked = {
   dompurify: new Set(["3.4.17", "3.4.18"]),
   minimatch: new Set(["11.0.4", "11.0.10"]),
-  ws: new Set(["8.21.1", "8.21.3"]),
-  glob: new Set(["7.2.3", "14.0.3"]),
+  ws: new Set(["8.21.1", "8.21.3", "8.23.1"]),
+  glob: new Set(["7.2.3", "14.0.3", "14.0.7"]),
+  "js-yaml": new Set(["3.15.2", "4.3.2"]),
   "cross-spawn": new Set(["7.0.6"]),
   "fast-xml-parser": new Set(["5.12.0"]),
 };
@@ -192,7 +193,7 @@ test("glob adapter archive matches reviewed source and pins patched upstream", (
     assert.deepEqual(execFileSync("tar", ["-xOf", archive, `package/${file}`]),
       fs.readFileSync(path.join(root, "packages/glob-legacy", file)));
   }
-  assert.equal(require("../packages/glob-legacy/package.json").dependencies.glob, "14.0.7");
+  assert.equal(require("../packages/glob-legacy/package.json").dependencies.glob, "15.0.20");
 });
 
 test("absolute ignores remain effective in brace-containing roots for sync, callback and Promise calls", async () => {
