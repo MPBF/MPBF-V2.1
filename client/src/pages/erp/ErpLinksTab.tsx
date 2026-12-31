@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, Printer, Unlink } from "lucide-react";
 import { api } from "../../lib/app-api";
 import { count, printReport, searchKey, tx } from "./erp-shared";
+import ErpSourceNote, { useErpSource } from "./ErpSourceNote";
 import "./erp.css";
 
 type Suggestion = { customer_id: string; score: number; by: "tax" | "name" };
@@ -14,6 +15,7 @@ const PREFILL = 0.6;
 
 export default function ErpLinksTab({ refreshToken }: { refreshToken: number }) {
   const [data, setData] = useState<{ accounts: Account[]; customers: Customer[] } | null>(null);
+  const source = useErpSource(refreshToken);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
@@ -107,6 +109,7 @@ export default function ErpLinksTab({ refreshToken }: { refreshToken: number }) 
   const pageSelected = visible.length > 0 && visible.every(a => selected.has(a.account_key));
   const linkedChosen = chosen.filter(a => a.customer_id);
   return <section className="panel erp-panel">
+    <ErpSourceNote info={source} />
     <div className="erp-toolbar">
       <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder={tx("بحث بالحساب أو العميل", "Search account or customer")} aria-label={tx("بحث بالحساب أو العميل", "Search account or customer")} />
       <select value={status} onChange={e => setStatus(e.target.value)} aria-label={tx("حالة الربط", "Link status")}>

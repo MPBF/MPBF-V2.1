@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Printer } from "lucide-react";
 import { api } from "../../lib/app-api";
 import { amount, balanceText, count, printReport, searchKey, tx, type ErpAccount } from "./erp-shared";
+import ErpSourceNote, { useErpSource } from "./ErpSourceNote";
 import "./erp.css";
 
 type Move = {
@@ -15,6 +16,7 @@ const label = (a: { name: string; account_key: number }) => `${a.name.trim()} �
 export default function ErpStatementTab({ refreshToken, accountKey, onAccount }: {
   refreshToken: number; accountKey: number | null; onAccount: (key: number | null) => void;
 }) {
+  const source = useErpSource(refreshToken);
   const thisYear = new Date().getFullYear();
   const [accounts, setAccounts] = useState<ErpAccount[]>([]);
   const [text, setText] = useState("");
@@ -89,6 +91,7 @@ export default function ErpStatementTab({ refreshToken, accountKey, onAccount }:
   }).catch(reason => setError(reason.message));
 
   return <section className="panel erp-panel">
+    <ErpSourceNote info={source} />
     <div className="erp-toolbar">
       <label className="erp-grow">{tx("الحساب", "Account")}
         <input type="search" list="erp-accounts" value={text} placeholder={tx("اكتب الاسم أو الرقم ثم اختر", "Type a name or number, then pick")}

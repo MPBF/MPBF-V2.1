@@ -1,18 +1,21 @@
+import { erpSource } from "./source";
+
 import type { Queryable } from "../integrations/common";
 
 /** Ledger of one ERP account. One statement so opening balance, movements and totals share a snapshot. */
 export async function readErpStatement(db: Queryable, account: number, from?: string, to?: string) {
-  const found = (await db.query("SELECT account_key, name FROM erp_accounts WHERE account_key=$1", [account])).rows[0];
+  const source = await erpSource(db);
+  const found = (await db.query(`SELECT account_key, name FROM ${source.accounts} a WHERE account_key=$1`, [account])).rows[0];
   if (!found) return null;
   const { rows: [result] } = await db.query(`
-    WITH opening AS (
-      SELECT COALESCE(sum(debit-credit),0) balance FROM erp_transactions
-      WHERE account_key=$1 AND $2::date IS NOT NULL AND transaction_date < $2::date
+    WITH tx AS (SELECT * FROM ${source.transactions} t WHERE account_key=$1),
+    opening AS (
+      SELECT COALESCE(sum(debit-credit),0) balance FROM tx
+      WHERE $2::date IS NOT NULL AND transaction_date < $2::date
     ), moves AS (
       SELECT id, transaction_date, transaction_type, voucher_no, description, opposite_account, debit, credit,
         sum(debit-credit) OVER (ORDER BY transaction_date, id) running
-      FROM erp_transactions WHERE account_key=$1
-        AND ($2::date IS NULL OR transaction_date >= $2::date) AND ($3::date IS NULL OR transaction_date <= $3::date)
+      FROM tx WHERE ($2::date IS NULL OR transaction_date >= $2::date) AND ($3::date IS NULL OR transaction_date <= $3::date)
     )
     SELECT o.balance::float8 opening,
       (SELECT COALESCE(sum(debit),0)::float8 FROM moves) debit,

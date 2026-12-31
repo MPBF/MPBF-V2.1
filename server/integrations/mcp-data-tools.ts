@@ -2,6 +2,7 @@ import { activeProduction } from "../order-archive";
 import { z, type ZodRawShape } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { IntegrationScope, McpToolSummary } from "../../shared/notifications";
+import { erpSource } from "../erp/source";
 import { readErpStatement } from "../erp/statement";
 import type { Database } from "./common";
 
@@ -71,7 +72,10 @@ const TOOLS: DataTool[] = [
         FROM customers c LEFT JOIN users u ON u.id=c.sales_rep_id WHERE c.id=$1`, [a.customer_id])).rows[0];
       if (!customer) return { found: false };
       if (!has("erp:read")) return { found: true, customer };
-      const { rows } = await db.query("SELECT account_key, account_name FROM erp_account_links WHERE customer_id=$1 ORDER BY account_key", [a.customer_id]);
+      const source = await erpSource(db);
+      // A link whose account now carries another name is not trusted until an administrator reviews it.
+      const { rows } = await db.query(`SELECT l.account_key, l.account_name, a.name IS DISTINCT FROM l.account_name needs_review
+        FROM erp_account_links l LEFT JOIN ${source.accounts} a USING (account_key) WHERE l.customer_id=$1 ORDER BY l.account_key`, [a.customer_id]);
       return { found: true, customer, erp_accounts: rows };
     },
   },
@@ -161,21 +165,23 @@ const TOOLS: DataTool[] = [
   },
   {
     name: "mpbf_list_erp_accounts", scope: "erp:read", title: "List ERP Accounts and Balances",
-    description: "Imported ERP accounts with debit, credit, balance (positive is debit) and linked customer. Data is as of the last CSV import.",
+    description: "ERP accounts with debit, credit, balance (positive is debit) and linked customer. Data is as of the last applied sync, or the last CSV import before the first sync.",
     input: { search: text.optional(), customer_id: text.optional(), linked: z.enum(["all", "linked", "unlinked"]).default("all"), ...page() },
     async run(db, a) {
       const f = filters(a.limit, a.offset);
       f.add(like(["a.name"]), a.search);
       f.add(p => `l.customer_id=${p}`, a.customer_id);
       if (a.linked !== "all") f.push(`l.customer_id IS ${a.linked === "linked" ? "NOT " : ""}NULL`);
+      const source = await erpSource(db);
       const { rows } = await db.query(`SELECT a.account_key, a.name, a.is_active, l.customer_id,
+          EXISTS (SELECT 1 FROM erp_account_links x WHERE x.account_key=a.account_key AND x.account_name<>a.name) needs_review,
           c.name customer_name, c.name_ar customer_name_ar, COALESCE(t.debit,0)::float8 debit,
           COALESCE(t.credit,0)::float8 credit, COALESCE(t.debit-t.credit,0)::float8 balance,
           t.last_date::text last_movement, count(*) OVER ()::int total_matches
-        FROM erp_accounts a LEFT JOIN erp_account_links l USING (account_key)
+        FROM ${source.accounts} a LEFT JOIN erp_account_links l ON l.account_key=a.account_key AND l.account_name=a.name
           LEFT JOIN customers c ON c.id=l.customer_id
           LEFT JOIN (SELECT account_key, sum(debit) debit, sum(credit) credit, max(transaction_date) last_date
-            FROM erp_transactions GROUP BY account_key) t USING (account_key)
+            FROM ${source.transactions} m GROUP BY account_key) t ON t.account_key=a.account_key
         ${f.where()} ORDER BY a.name, a.account_key ${f.page()}`, f.params);
       return { rows };
     },

@@ -1,29 +1,20 @@
-import { Link2, Printer } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Printer } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { api } from "../../lib/app-api";
-import { amount, balanceText, count, printReport, searchKey, tx } from "../erp/erp-shared";
+import { amount, count, printReport, searchKey, tx } from "../erp/erp-shared";
 import "../erp/erp.css";
 
 type Counts = { inserted: number; updated: number; missing: number };
 type Run = { id: string; mode: string; dry_run: boolean; status: string; received: number; rejected: number; summary: { reason?: string; movements?: Counts } | null; started_at: string };
 type PreviewRow = { change: string; source_database: string; entry_item_guid: string; date: string | null; account_name: string | null; voucher_no: string | null; debit: number | null; credit: number | null; old_debit: number | null; old_credit: number | null };
 type Reconciliation = { source_database: string; data_year: number | null; movements: number; debit: number; credit: number; opening_rows: number; unkeyed: number; missing: number };
-type Move = { id: number; date: string | null; type: string | null; voucher: string | null; description: string | null; opposite: string | null; debit: number; credit: number; balance: number };
-type Statement = { opening: number; debit: number; credit: number; closing: number; rows: Move[] };
 type Status = {
   schema_ready: boolean; enabled: boolean;
   keys: { id: number; name: string; prefix: string; expires_at: string; revoked_at: string | null; last_used_at: string | null; ip_restricted: boolean }[];
   runs: Run[]; totals: { movements: number; accounts: number; missing_movements: number; last_applied_at: string | null };
   errors: { kind: string; row_ref: string | null; code: string; field: string | null; created_at: string }[];
 };
-type Account = {
-  account_key: number; name: string | null; missing: boolean; opening: number; debit: number; credit: number; balance: number; movements: number;
-  customer_id: string | null; conflict: boolean; imported_balance: number | null; synced_total: number | null;
-  suggestions: { customer_id: string; score: number; by: "tax" | "name" }[];
-};
-type Accounts = { unkeyed_movements: number; customers: { id: string; name: string | null; name_ar: string | null }[]; accounts: Account[] };
-
 const when = (value: string | null) => value ? new Intl.DateTimeFormat("ar-SA-u-nu-latn", { calendar: "gregory", dateStyle: "short", timeStyle: "short", timeZone: "Asia/Riyadh" }).format(new Date(value)) : "—";
 const PAGE = 100;
 
@@ -40,11 +31,11 @@ function useLoad<T>(path: string | null, refresh: number) {
 }
 
 /** Search, filter, selection, paging and A4 printing shared by every table on this tab. */
-function DataTable<T>({ title, rows, id, columns, filters, search, extra, totals, meta = [] }: {
-  title: string; rows: T[]; id: (row: T) => string; meta?: [string, string][];
+function DataTable<T>({ title, rows, id, columns, filters, search, totals }: {
+  title: string; rows: T[]; id: (row: T) => string;
   columns: { label: string; width: string; numeric?: boolean; value: (row: T) => string }[];
   filters?: [string, string, (row: T) => boolean][]; search: (row: T) => string;
-  extra?: { label: string; cell: (row: T) => ReactNode }; totals?: (rows: T[]) => [string, string][];
+  totals?: (rows: T[]) => [string, string][];
 }) {
   const [term, setTerm] = useState("");
   const [filter, setFilter] = useState(filters?.[0]?.[0] ?? "");
@@ -58,7 +49,7 @@ function DataTable<T>({ title, rows, id, columns, filters, search, extra, totals
   const chosen = selected.size ? filtered.filter(row => selected.has(id(row))) : filtered;
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE)), current = Math.min(page, pages - 1);
   const print = () => printReport({
-    title, meta: [...meta, [tx("عدد السجلات", "Rows"), count(chosen.length)]],
+    title, meta: [[tx("عدد السجلات", "Rows"), count(chosen.length)]],
     columns: columns.map(c => ({ label: c.label, width: c.width, numeric: c.numeric })),
     rows: chosen.map(row => columns.map(c => c.value(row))), totals: totals?.(chosen) ?? [],
   }).catch(reason => setError(reason.message));
@@ -75,12 +66,12 @@ function DataTable<T>({ title, rows, id, columns, filters, search, extra, totals
       <thead><tr>
         <th><input type="checkbox" aria-label={tx("تحديد كل النتائج", "Select all results")} checked={selected.size === filtered.length}
           onChange={() => setSelected(selected.size === filtered.length ? new Set() : new Set(filtered.map(id)))} /></th>
-        {columns.map(c => <th key={c.label}>{c.label}</th>)}{extra && <th>{extra.label}</th>}
+        {columns.map(c => <th key={c.label}>{c.label}</th>)}
       </tr></thead>
       <tbody>{filtered.slice(current * PAGE, (current + 1) * PAGE).map(row => <tr key={id(row)}>
         <td><input type="checkbox" aria-label={tx("تحديد الصف", "Select row")} checked={selected.has(id(row))}
           onChange={() => setSelected(previous => { const next = new Set(previous); if (!next.delete(id(row))) next.add(id(row)); return next; })} /></td>
-        {columns.map(c => <td key={c.label} className={c.numeric ? "erp-num" : ""}>{c.value(row)}</td>)}{extra && <td>{extra.cell(row)}</td>}
+        {columns.map(c => <td key={c.label} className={c.numeric ? "erp-num" : ""}>{c.value(row)}</td>)}
       </tr>)}</tbody>
     </table></div>}
     {totals && filtered.length > 0 && <dl className="erp-totals">{totals(chosen).map(([k, v]) => <div key={k}><dt>{k}</dt><dd><bdi>{v}</bdi></dd></div>)}</dl>}
@@ -158,161 +149,35 @@ function PreviewView({ refresh }: { refresh: number }) {
   </>;
 }
 
-const customerNames = (data: Accounts) => new Map(data.customers.map(c => [c.id, `${(tx(c.name_ar ?? "", c.name ?? "") || c.name || c.name_ar || "").trim()} — ${c.id}`]));
-
-/** One account at a time: the administrator picks the customer, then confirms. */
-function LinkCell({ account, names, onLinked }: { account: Account; names: Map<string, string>; onLinked: () => void }) {
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const id = [...names].find(([, label]) => label === text)?.[0];
-  const save = async () => {
-    if (!id || !window.confirm(`${tx("ربط الحساب", "Link account")}: ${account.name}\n${tx("بالعميل", "to customer")}: ${text}؟`)) return;
-    setBusy(true); setError("");
-    try {
-      await api("/erp-sync-admin/links", { method: "POST", body: JSON.stringify({ account_key: account.account_key, customer_id: id }) });
-      onLinked();
-    } catch (reason) { setError((reason as Error).message); }
-    finally { setBusy(false); }
-  };
-  if (account.conflict) return <span className="erp-error">{tx("اختلاف اسم، راجعه في العملاء", "Name differs, review in Customers")}</span>;
-  if (account.account_key <= 0) return <>—</>;
-  return <div className="erp-pick">
-    {account.suggestions.length > 0 && <select value={id ?? ""} aria-label={`${tx("اقتراحات", "Suggestions for")} ${account.name}`} onChange={e => setText(names.get(e.target.value) ?? "")}>
-      <option value="">{tx("اقتراحات للمراجعة…", "Suggestions to review…")}</option>
-      {account.suggestions.map(s => <option key={s.customer_id} value={s.customer_id}>{names.get(s.customer_id)} · {s.by === "tax" ? tx("رقم ضريبي", "tax no.") : `${tx("اسم", "name")} ${Math.round(s.score * 100)}%`}</option>)}
-    </select>}
-    <div className="erp-toolbar">
-      <input list="erp-sync-customers" value={text} onChange={e => setText(e.target.value)} placeholder={tx("ابحث عن عميل", "Find a customer")} aria-label={`${tx("عميل الحساب", "Customer for")} ${account.name}`} />
-      <button type="button" className="btn btn-plain" disabled={!id || busy} onClick={() => void save()} title={tx("اعتماد الربط", "Approve link")} aria-label={`${tx("اعتماد ربط", "Approve link for")} ${account.name}`}><Link2 size={18} /></button>
-    </div>
-    {error && <span role="alert" className="erp-error">{error}</span>}
-  </div>;
-}
-
-function LinksView({ refresh }: { refresh: number }) {
-  const [linked, setLinked] = useState(0);
-  const { data, error } = useLoad<Accounts>("/erp-sync-admin/accounts", refresh + linked);
+function ReconciliationView({ refresh }: { refresh: number }) {
+  const { data, error } = useLoad<{ rows: Reconciliation[] }>("/erp-sync-admin/reconciliation", refresh);
   if (error) return <p role="alert" className="erp-error">{error}</p>;
-  if (!data) return <p className="empty" role="status">{tx("جارٍ تحليل الحسابات…", "Matching accounts…")}</p>;
-  const names = customerNames(data);
-  const open = data.accounts.filter(a => !a.customer_id);
+  if (!data) return <p className="empty" role="status">{tx("جارٍ التحميل…", "Loading…")}</p>;
+  const openingYears = new Set(data.rows.filter(r => r.opening_rows).map(r => r.data_year));
+  const sum = (rows: Reconciliation[], key: "movements" | "debit" | "credit") => rows.reduce((total, row) => total + row[key], 0);
   return <>
-    <p>{tx("غير المرتبطة", "Unlinked")}: {count(open.length)} — {tx("لا يُحفظ أي ربط دون اعتمادك", "Nothing is linked without your approval")}</p>
-    <datalist id="erp-sync-customers">{[...names.values()].map(label => <option key={label} value={label} />)}</datalist>
-    <DataTable title={tx("حسابات غير مرتبطة", "Unlinked accounts")} rows={open} id={a => String(a.account_key)} search={a => `${a.name} ${a.account_key}`}
-      filters={[["all", tx("الكل", "All"), () => true], ["tax", tx("تطابق ضريبي", "Tax match"), a => a.suggestions[0]?.by === "tax"],
-        ["balance", tx("برصيد", "With balance"), a => Math.abs(a.balance) >= 0.005], ["conflict", tx("اختلاف اسم", "Name conflict"), a => a.conflict]]}
-      columns={[{ label: tx("رقم الحساب", "Account no."), width: "14%", value: a => String(a.account_key) },
-        { label: tx("حساب ERP", "ERP account"), width: "66%", value: a => a.name ?? "—" },
-        { label: tx("الرصيد", "Balance"), width: "20%", numeric: true, value: a => balanceText(a.balance) }]}
-      extra={{ label: tx("العميل", "Customer"), cell: a => <LinkCell key={a.account_key} account={a} names={names} onLinked={() => setLinked(n => n + 1)} /> }} />
-  </>;
-}
-
-function Period({ from, to, set }: { from: string; to: string; set: (from: string, to: string) => void }) {
-  return <div className="erp-toolbar">
-    <label>{tx("من", "From")}<input type="date" value={from} onChange={e => set(e.target.value, to)} /></label>
-    <label>{tx("إلى", "To")}<input type="date" value={to} onChange={e => set(from, e.target.value)} /></label>
-    {from && to && from > to && <span role="alert" className="erp-error">{tx("تاريخ البداية بعد النهاية", "Start date is after end date")}</span>}
-  </div>;
-}
-const periodQuery = (from: string, to: string) => new URLSearchParams({ ...(from && { from }), ...(to && { to }) }).toString();
-const periodMeta = (from: string, to: string): [string, string][] => [[tx("من", "From"), from || tx("بداية السجل", "Beginning")], [tx("إلى", "To"), to || tx("آخر حركة", "Latest")]];
-
-function ReportsView({ refresh }: { refresh: number }) {
-  const year = new Date().getFullYear();
-  const [range, setRange] = useState({ from: `${year}-01-01`, to: `${year}-12-31` });
-  const invalid = Boolean(range.from && range.to && range.from > range.to);
-  const balances = useLoad<Accounts>(invalid ? null : `/erp-sync-admin/accounts?${periodQuery(range.from, range.to)}`, refresh);
-  const reconciliation = useLoad<{ rows: Reconciliation[] }>("/erp-sync-admin/reconciliation", refresh);
-  const names = useMemo(() => balances.data ? customerNames(balances.data) : new Map<string, string>(), [balances.data]);
-  const differs = (a: Account) => a.imported_balance !== null && Math.abs(a.imported_balance - (a.synced_total ?? 0)) >= 0.005;
-  const openingYears = new Set((reconciliation.data?.rows ?? []).filter(r => r.opening_rows).map(r => r.data_year));
-  const sum = <T,>(rows: T[], key: keyof T) => rows.reduce((total, row) => total + Number(row[key] ?? 0), 0);
-  return <>
-    <h3>{tx("أرصدة الحسابات", "Account balances")}</h3>
-    <Period from={range.from} to={range.to} set={(from, to) => setRange({ from, to })} />
-    {balances.error && <p role="alert" className="erp-error">{balances.error}</p>}
     {openingYears.size > 1 && <p role="alert" className="erp-error">{tx("توجد أرصدة افتتاحية في أكثر من سنة؛ تأكد أنها غير مكررة قبل الاعتماد على الأرصدة.", "Opening balances exist in several years; confirm they are not repeated before relying on balances.")}</p>}
-    {Boolean(balances.data?.unkeyed_movements) && <p className="erp-error">{tx("حركات بلا رقم حساب (غير محسوبة)", "Movements without an account number (excluded)")}: {count(balances.data!.unkeyed_movements)}</p>}
-    {balances.data && <DataTable title={tx("أرصدة حسابات ERP", "ERP account balances")} rows={balances.data.accounts} id={a => String(a.account_key)} meta={periodMeta(range.from, range.to)}
-      search={a => `${a.name} ${a.account_key} ${a.customer_id ? names.get(a.customer_id) : ""}`}
-      filters={[["balance", tx("برصيد أو حركة", "With balance or movement"), a => a.movements > 0 || Math.abs(a.balance) >= 0.005], ["all", tx("الكل", "All"), () => true],
-        ["linked", tx("المرتبطة بعملاء", "Linked"), a => Boolean(a.customer_id)], ["differs", tx("تختلف عن الاستيراد اليدوي", "Differs from manual import"), differs]]}
-      columns={[{ label: tx("الحساب", "Account"), width: "24%", value: a => `${a.name ?? "—"} (${a.account_key})` },
-        { label: tx("العميل", "Customer"), width: "20%", value: a => a.customer_id ? names.get(a.customer_id) ?? a.customer_id : "—" },
-        { label: tx("سابق", "Opening"), width: "11%", numeric: true, value: a => balanceText(a.opening) },
-        { label: tx("مدين", "Debit"), width: "11%", numeric: true, value: a => amount(a.debit) },
-        { label: tx("دائن", "Credit"), width: "11%", numeric: true, value: a => amount(a.credit) },
-        { label: tx("الرصيد", "Balance"), width: "12%", numeric: true, value: a => balanceText(a.balance) },
-        { label: tx("الاستيراد اليدوي (كامل)", "Manual import (all time)"), width: "11%", numeric: true, value: a => a.imported_balance === null ? "—" : balanceText(a.imported_balance) }]}
-      totals={rows => [[tx("مدين", "Debit"), amount(sum(rows, "debit"))], [tx("دائن", "Credit"), amount(sum(rows, "credit"))], [tx("صافي الرصيد", "Net balance"), balanceText(sum(rows, "balance"))]]} />}
-    <h3>{tx("المطابقة مع المصدر", "Reconciliation with source")}</h3>
-    {reconciliation.data && <DataTable title={tx("مطابقة مزامنة ERP", "ERP sync reconciliation")} rows={reconciliation.data.rows} id={r => `${r.source_database}/${r.data_year}`}
+    <DataTable title={tx("مطابقة مزامنة ERP", "ERP sync reconciliation")} rows={data.rows} id={r => `${r.source_database}/${r.data_year}`}
       search={r => `${r.source_database} ${r.data_year}`}
       columns={[{ label: tx("القاعدة", "Database"), width: "22%", value: r => r.source_database }, { label: tx("السنة", "Year"), width: "9%", value: r => String(r.data_year ?? "—") },
         { label: tx("الحركات", "Movements"), width: "11%", numeric: true, value: r => count(r.movements) },
         { label: tx("مدين", "Debit"), width: "17%", numeric: true, value: r => amount(r.debit) }, { label: tx("دائن", "Credit"), width: "17%", numeric: true, value: r => amount(r.credit) },
         { label: tx("افتتاحية", "Openings"), width: "8%", numeric: true, value: r => count(r.opening_rows) },
-        { label: tx("بلا حساب", "No account"), width: "8%", numeric: true, value: r => count(r.unkeyed) }, { label: tx("مختفية", "Missing"), width: "8%", numeric: true, value: r => count(r.missing) }]}
-      totals={rows => [[tx("الحركات", "Movements"), count(sum(rows, "movements"))], [tx("مدين", "Debit"), amount(sum(rows, "debit"))], [tx("دائن", "Credit"), amount(sum(rows, "credit"))]]} />}
+        { label: tx("بلا حساب أو تاريخ", "No account or date"), width: "8%", numeric: true, value: r => count(r.unkeyed) }, { label: tx("مختفية", "Missing"), width: "8%", numeric: true, value: r => count(r.missing) }]}
+      totals={rows => [[tx("الحركات", "Movements"), count(sum(rows, "movements"))], [tx("مدين", "Debit"), amount(sum(rows, "debit"))], [tx("دائن", "Credit"), amount(sum(rows, "credit"))]]} />
   </>;
 }
 
-function StatementView({ refresh }: { refresh: number }) {
-  const year = new Date().getFullYear();
-  const [range, setRange] = useState({ from: `${year}-01-01`, to: `${year}-12-31` });
-  const [text, setText] = useState("");
-  const list = useLoad<Accounts>("/erp-sync-admin/accounts", refresh);
-  const options = useMemo(() => {
-    const result = new Map<string, string>();
-    if (!list.data) return result;
-    const names = customerNames(list.data);
-    for (const id of new Set(list.data.accounts.filter(a => a.customer_id && !a.conflict).map(a => a.customer_id!)))
-      result.set(`${tx("عميل", "Customer")}: ${names.get(id) ?? id}`, `customer=${encodeURIComponent(id)}`);
-    for (const a of list.data.accounts) result.set(`${tx("حساب", "Account")}: ${a.name ?? ""} — ${a.account_key}`, `account=${a.account_key}`);
-    return result;
-  }, [list.data]);
-  const target = options.get(text);
-  const invalid = Boolean(range.from && range.to && range.from > range.to);
-  const { data, error } = useLoad<Statement>(target && !invalid ? `/erp-sync-admin/statement?${target}&${periodQuery(range.from, range.to)}` : null, refresh);
-  const totals: [string, string][] = data ? [[tx("الرصيد السابق", "Opening"), balanceText(data.opening)], [tx("مدين", "Debit"), amount(data.debit)],
-    [tx("دائن", "Credit"), amount(data.credit)], [tx("الرصيد الختامي", "Closing"), balanceText(data.closing)]] : [];
-  return <>
-    <div className="erp-toolbar">
-      <label className="erp-grow">{tx("العميل أو الحساب", "Customer or account")}
-        <input type="search" list="erp-sync-statement" value={text} onChange={e => setText(e.target.value)} placeholder={tx("اكتب ثم اختر", "Type, then pick")} />
-        <datalist id="erp-sync-statement">{[...options.keys()].map(label => <option key={label} value={label} />)}</datalist>
-      </label>
-    </div>
-    <Period from={range.from} to={range.to} set={(from, to) => setRange({ from, to })} />
-    {(list.error || error) && <p role="alert" className="erp-error">{list.error || error}</p>}
-    {!target && <p className="empty">{tx("اختر العميل أو الحساب", "Pick a customer or an account")}</p>}
-    {data && <>
-      <dl className="erp-totals">{totals.map(([k, v]) => <div key={k}><dt>{k}</dt><dd><bdi>{v}</bdi></dd></div>)}</dl>
-      <DataTable title={tx("كشف حساب (مزامنة)", "Account statement (synced)")} rows={data.rows} id={r => String(r.id)}
-        meta={[[tx("الاختيار", "Selection"), text], ...periodMeta(range.from, range.to), [tx("الرصيد السابق", "Opening"), balanceText(data.opening)], [tx("الرصيد الختامي", "Closing"), balanceText(data.closing)]]}
-        search={r => `${r.voucher} ${r.type} ${r.opposite} ${r.date} ${r.description}`}
-        columns={[{ label: tx("التاريخ", "Date"), width: "11%", value: r => r.date ?? "—" }, { label: tx("رقم السند", "Voucher"), width: "10%", value: r => r.voucher ?? "—" },
-          { label: tx("النوع", "Type"), width: "12%", value: r => r.type ?? "—" }, { label: tx("البيان", "Description"), width: "31%", value: r => r.description ?? r.opposite ?? "—" },
-          { label: tx("مدين", "Debit"), width: "11%", numeric: true, value: r => amount(r.debit) }, { label: tx("دائن", "Credit"), width: "11%", numeric: true, value: r => amount(r.credit) },
-          { label: tx("الرصيد", "Balance"), width: "14%", numeric: true, value: r => balanceText(r.balance) }]}
-        totals={rows => [[tx("مدين المعروض", "Shown debit"), amount(rows.reduce((s, r) => s + r.debit, 0))], [tx("دائن المعروض", "Shown credit"), amount(rows.reduce((s, r) => s + r.credit, 0))]]} />
-    </>}
-  </>;
-}
-
-const VIEWS = [["status", "الحالة والإعداد", "Status and setup"], ["preview", "المعاينة", "Preview"], ["links", "ربط العملاء", "Customer links"],
-  ["reports", "التقارير المالية", "Financial reports"], ["statement", "كشف الحساب", "Statement"]] as const;
+const VIEWS = [["status", "الحالة والإعداد", "Status and setup"], ["preview", "المعاينة", "Preview"], ["reconciliation", "المطابقة", "Reconciliation"]] as const;
 
 export default function ErpSyncAdmin({ refreshToken = 0 }: { refreshToken?: number }) {
   const [view, setView] = useState<typeof VIEWS[number][0]>("status");
-  const Current = { status: StatusView, preview: PreviewView, links: LinksView, reports: ReportsView, statement: StatementView }[view];
+  const Current = { status: StatusView, preview: PreviewView, reconciliation: ReconciliationView }[view];
   return <section className="panel erp-panel">
     <div className="customer-tabs" role="tablist" aria-label={tx("أقسام مزامنة ERP", "ERP sync sections")}>
       {VIEWS.map(([key, ar, en]) => <button key={key} type="button" role="tab" aria-selected={view === key} className={view === key ? "active" : ""} onClick={() => setView(key)}>{tx(ar, en)}</button>)}
     </div>
+    <p>{tx("الحسابات والكشوف والربط في", "Accounts, statements and links are in")} <a className="text-button" href="/customers?tab=erp-customers">{tx("العملاء ← عملاء نظام ERP", "Customers → ERP customers")}</a></p>
     <Current refresh={refreshToken} />
   </section>;
 }
