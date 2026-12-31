@@ -7,6 +7,11 @@ const money = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximum
 export const amount = (value: number) => money.format(Math.abs(value) < 0.005 ? 0 : value);
 export const balanceText = (value: number) =>
   Math.abs(value) < 0.005 ? "0.00" : value > 0 ? money.format(value) : `${money.format(-value)} ${tx("دائن", "Cr")}`;
+/** Statement balances: riyals, with a credit (negative) balance in parentheses. */
+export const statementBalance = (value: number) => {
+  const digits = money.format(Math.abs(value) < 0.005 ? 0 : Math.abs(value));
+  return `${value <= -0.005 ? `(${digits})` : digits} ${tx("ريال", "SAR")}`;
+};
 export const count = (value: number) => value.toLocaleString("en-US");
 export const searchKey = (value: string) =>
   value.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/\s+/g, " ").trim();

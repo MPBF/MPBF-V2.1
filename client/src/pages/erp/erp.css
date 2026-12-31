@@ -32,3 +32,13 @@
 .erp-preview-dialog .erp-toolbar { align-items: center; }
 .erp-preview-close { margin-inline-start: auto; }
 .erp-preview-dialog iframe { flex: 1; width: 100%; border: 0; }
+.erp-table .erp-voucher { min-width: 130px; white-space: nowrap; }
+.erp-table .erp-opposite { width: 1%; min-width: 120px; overflow-wrap: anywhere; }
+.erp-table td.erp-num { padding-inline: 6px; }
+/* Fits a desktop panel with the sidebar open; phones keep scrolling. */
+@media (min-width: 1000px) {
+  .erp-table.erp-ledger { min-width: 0; width: 100%; font-size: 12px; }
+  .erp-ledger th, .erp-ledger td, .erp-ledger td.erp-num { padding: 7px 4px; }
+  .erp-table.erp-ledger .erp-voucher { min-width: 105px; }
+  .erp-table.erp-ledger .erp-opposite { min-width: 80px; }
+}

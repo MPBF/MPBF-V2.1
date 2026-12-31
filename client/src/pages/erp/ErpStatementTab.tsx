@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../../lib/app-api";
 
-import { amount, balanceText, count, searchKey, tx, type ErpAccount } from "./erp-shared";
+import { amount, count, searchKey, statementBalance, tx, type ErpAccount } from "./erp-shared";
 import ErpSourceNote, { useErpSource } from "./ErpSourceNote";
 import ErpStatementPreview from "./ErpStatementPreview";
 import { MAX_ACCOUNTS, customerName, downloadStatements, prepareStatements, type Move, type PreparedStatements, type Statement } from "./statement-document";
@@ -122,7 +122,7 @@ export default function ErpStatementTab({ refreshToken, accountKeys, onAccounts 
   const headers = [tx("التاريخ", "Date"), tx("رقم السند", "Voucher"), tx("النوع", "Type"),
     tx("الحساب المقابل", "Opposite account"), tx("مدين", "Debit"), tx("دائن", "Credit"), tx("الرصيد", "Balance")];
   const cells = (r: Move) => [r.date, r.voucher ?? "—", r.type ?? "—", r.opposite ?? "—",
-    amount(r.debit), amount(r.credit), balanceText(r.balance)];
+    amount(r.debit), amount(r.credit), statementBalance(r.balance)];
 
   return <section className="panel erp-panel">
     <ErpSourceNote info={source} />
@@ -174,16 +174,16 @@ export default function ErpStatementTab({ refreshToken, accountKeys, onAccounts 
         <tbody>{listed.map(s => <tr key={s.account.account_key}>
           <td><input type="checkbox" aria-label={`${tx("تحديد", "Select")} ${customerName(s)}`} checked={selected.has(s.account.account_key)} onChange={() => toggle(s.account.account_key)} /></td>
           <td className="erp-red">{customerName(s)}</td><td className="erp-num">{s.account.account_key}</td>
-          <td className="erp-num">{balanceText(s.opening)}</td><td className="erp-num">{amount(s.debit)}</td><td className="erp-num">{amount(s.credit)}</td>
-          <td className="erp-num erp-red">{balanceText(s.closing)}</td>
+          <td className="erp-num">{statementBalance(s.opening)}</td><td className="erp-num">{amount(s.debit)}</td><td className="erp-num">{amount(s.credit)}</td>
+          <td className="erp-num erp-red">{statementBalance(s.closing)}</td>
         </tr>)}</tbody>
       </table></div>}
     </>}
     {statement && <>
       <p className="erp-customer"><span>{tx("اسم العميل", "Customer")}:</span> <strong className="erp-red">{customerName(statement)}</strong></p>
       <dl className="erp-totals">
-        {([[tx("الرصيد الافتتاحي", "Opening balance"), balanceText(statement.opening)], [tx("مدين", "Debit"), amount(statement.debit)],
-          [tx("دائن", "Credit"), amount(statement.credit)], [tx("الرصيد الختامي", "Closing balance"), balanceText(statement.closing), "erp-red"]]).map(([k, v, tone]) =>
+        {([[tx("الرصيد الافتتاحي", "Opening balance"), statementBalance(statement.opening)], [tx("مدين", "Debit"), amount(statement.debit)],
+          [tx("دائن", "Credit"), amount(statement.credit)], [tx("الرصيد الختامي", "Closing balance"), statementBalance(statement.closing), "erp-red"]]).map(([k, v, tone]) =>
           <div key={k}><dt>{k}</dt><dd className={tone}><bdi>{v}</bdi></dd></div>)}
       </dl>
       <div className="erp-toolbar">
@@ -193,16 +193,16 @@ export default function ErpStatementTab({ refreshToken, accountKeys, onAccounts 
         </select>
         {actions}
       </div>
-      {!filtered.length ? <p className="empty">{tx("لا توجد حركات", "No movements")}</p> : <div className="erp-scroll"><table className="erp-table">
+      {!filtered.length ? <p className="empty">{tx("لا توجد حركات", "No movements")}</p> : <div className="erp-scroll"><table className="erp-table erp-ledger">
         <thead><tr>
           <th><input type="checkbox" aria-label={tx("تحديد كل النتائج", "Select all results")} checked={selected.size === filtered.length}
             onChange={() => setSelected(selected.size === filtered.length ? new Set() : new Set(filtered.map(r => r.id)))} /></th>
-          {headers.map((h, i) => <th key={h} className={i === 1 ? "erp-left" : ""}>{h}</th>)}
+          {headers.map((h, i) => <th key={h} className={i === 1 ? "erp-left erp-voucher" : i === 3 ? "erp-opposite" : ""}>{h}</th>)}
         </tr></thead>
         <tbody>{filtered.slice(page * PAGE, (page + 1) * PAGE).map(r => <tr key={r.id}>
           <td><input type="checkbox" aria-label={`${tx("تحديد", "Select")} ${r.date} ${r.voucher ?? ""}`} checked={selected.has(r.id)}
             onChange={() => toggle(r.id)} /></td>
-          {cells(r).map((value, i) => <td key={i} className={i === 1 ? "erp-left" : i === 6 ? "erp-num erp-red" : i === 0 || i >= 4 ? "erp-num" : ""}>{value}</td>)}
+          {cells(r).map((value, i) => <td key={i} className={i === 1 ? "erp-left erp-voucher" : i === 3 ? "erp-opposite" : i === 6 ? "erp-num erp-red" : i === 0 || i >= 4 ? "erp-num" : ""}>{value}</td>)}
         </tr>)}</tbody>
       </table></div>}
       {pages > 1 && <nav className="erp-pager" aria-label={tx("صفحات الجدول", "Table pages")}>
