@@ -133,7 +133,10 @@ router.get("/statement", handle(async (req, res) => {
   }).refine(q => !q.from || !q.to || q.from <= q.to).parse(req.query);
   const result = await readErpStatement(db, account, from, to);
   if (!result) return res.status(404).json({ message: "الحساب غير موجود", message_en: "Account not found" });
-  res.json(result);
+  // A link saved under another account name is not trusted until reviewed.
+  const { rows: [customer] } = await db.query(`SELECT c.id, c.name, c.name_ar FROM erp_account_links l
+    JOIN customers c ON c.id=l.customer_id WHERE l.account_key=$1 AND l.account_name=$2`, [account, result.account.name]);
+  res.json({ ...result, customer: customer ?? null });
 }));
 
 // The browser gzips both files so large exports stay under the hosting request limit.
