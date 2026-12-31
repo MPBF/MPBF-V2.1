@@ -9,7 +9,7 @@ const { test } = require("node:test");
 const root = path.resolve(__dirname, "..");
 const blocked = {
   dompurify: new Set(["3.4.17", "3.4.18"]),
-  minimatch: new Set(["11.0.4"]),
+  minimatch: new Set(["11.0.4", "11.0.10"]),
   ws: new Set(["8.21.1", "8.21.3"]),
   glob: new Set(["7.2.3", "14.0.3"]),
   "cross-spawn": new Set(["7.0.6"]),
@@ -18,6 +18,8 @@ const blocked = {
 const pruned = new Set([
   "node_modules", ".git", "vendor", ".venv", "venv", "target",
   "dist", "build", ".next", ".cache",
+  // Ignored, untracked platform caches: never installed by the app or merged.
+  ".local",
 ]);
 function manifests(dir = root, result = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -156,8 +158,8 @@ test("local security archive contains the reviewed source and patched matcher pi
     assert.deepEqual(archived, fs.readFileSync(path.join(root, "packages/minimatch-legacy", file)));
   }
   const source = JSON.parse(fs.readFileSync(path.join(root, "packages/minimatch-legacy/package.json")));
-  assert.equal(source.dependencies.minimatch, "11.0.10");
-  assert.ok(!fs.existsSync(path.join(root, "packages/mpbf-minimatch-legacy-1.0.2.tgz")));
+  assert.equal(source.dependencies.minimatch, "11.0.31");
+  assert.ok(!fs.existsSync(path.join(root, "packages/mpbf-minimatch-legacy-1.0.3.tgz")));
 });
 
 test("legacy and modern glob consumers traverse real files with the patched matcher", async () => {

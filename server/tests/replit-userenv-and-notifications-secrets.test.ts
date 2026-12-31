@@ -21,7 +21,7 @@ jest.mock("../auth", () => {
       req.user?.permissions?.some((key: string) => keys.includes(key))
         ? next()
         : res.status(403).json({ message: "Forbidden" });
-  return { requireAnyPermission: permit };
+  return { requireAnyPermission: permit, requirePermission: permit };
 });
 
 import {

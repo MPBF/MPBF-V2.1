@@ -21,7 +21,7 @@ overrides:
   body-parser@2: 2.4.0
   brace-expansion@1: 1.1.21
   brace-expansion@2: 2.1.7
-  brace-expansion@5: 5.0.12
+  brace-expansion@5: 5.1.6
   braces: npm:@dieub/braces-depth-guard@3.0.3-pn.3
   browserslist: 4.28.9
   cross-spawn@7: 7.1.2
@@ -37,11 +37,11 @@ overrides:
   js-yaml@3: 3.15.2
   js-yaml@4: 4.3.2
   jspdf>fflate: 0.8.3
-  minimatch@10: 11.0.10
-  minimatch@11: 11.0.10
-  minimatch@3: file:packages/mpbf-minimatch-legacy-1.0.3.tgz
-  minimatch@5: file:packages/mpbf-minimatch-legacy-1.0.3.tgz
-  minimatch@9: 11.0.10
+  minimatch@10: 11.0.31
+  minimatch@11: 11.0.31
+  minimatch@3: file:packages/mpbf-minimatch-legacy-1.0.4.tgz
+  minimatch@5: file:packages/mpbf-minimatch-legacy-1.0.4.tgz
+  minimatch@9: 11.0.31
   parse5: 8.1.1
   picomatch: 4.0.5
   postcss-selector-parser: 7.1.8
@@ -140,8 +140,8 @@ importers:
         specifier: ^0.453.0
         version: 0.453.0(react@18.3.1)
       minimatch:
-        specifier: file:packages/mpbf-minimatch-legacy-1.0.3.tgz
-        version: '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.3.tgz'
+        specifier: file:packages/mpbf-minimatch-legacy-1.0.4.tgz
+        version: '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.4.tgz'
       multer:
         specifier: ^2.5.0
         version: 2.5.0
@@ -846,8 +846,8 @@ packages:
     resolution: {integrity: sha512-bV0Tgo9K4hfPCek+aMAn81RppFKv2ySDQeMoSZuvTASywNTnVJCArCZE2FWqpvIatKu7VMRLWlR1EazvVhDyhQ==}
     engines: {node: '>=18.18'}
 
-  '@isaacs/nonrecursive-glob-match@1.1.0':
-    resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
+  '@isaacs/nonrecursive-glob-match@1.1.14':
+    resolution: {integrity: sha512-eqjzNmPw1AyLqUOgS+CPLPCYk05vmZ1yXZeUg+Mv0Fg2YTCtPWVT87/Mf9Ybmhdvp4MSpUQofsme45w6pj+p9Q==}
 
   '@istanbuljs/load-nyc-config@1.1.0':
     resolution: {integrity: sha512-VjeHSlIzpv/NyD3N0YuHfXOPDIixcA1q2ZV98wsMqcYlPmv2n3Yb2lYP9XMElnaFVXg5A7YLTeLu6V84uQDjmQ==}
@@ -981,9 +981,9 @@ packages:
     resolution: {integrity: sha512-IF87ZuhOeKpzZNkJ9T59zrozfX8ZlE9Rl8qRoUJqy1v6XrBfUUipg01uU/LG9AhX5y4PGMBUQLV3U5rWN80CbQ==, tarball: file:packages/mpbf-glob-legacy-1.0.0.tgz}
     version: 1.0.0
 
-  '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.3.tgz':
-    resolution: {integrity: sha512-/7AzyJn9knTnQmwEPZRhbPFeBdrItrRYHAvWmqJIDBSsSUv8S0FBuH2IJhYIj4EBW56VkdVjniZ2tsXHdn1xYQ==, tarball: file:packages/mpbf-minimatch-legacy-1.0.3.tgz}
-    version: 1.0.3
+  '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.4.tgz':
+    resolution: {integrity: sha512-fYlvuzIjbgPneBEFUQOn1Zki00U1PPT4OkxHVxPyurlG3QrTtOFnJq2GvW2j2tr6/aJ/ghHbndUIrDG1MPxuXw==, tarball: file:packages/mpbf-minimatch-legacy-1.0.4.tgz}
+    version: 1.0.4
 
   '@neondatabase/serverless@1.2.0':
     resolution: {integrity: sha512-tnaqgixUengZQNd9ZrS3ytQfamJzLKY8QxgqWQTNHHtB+KrFQWk77JTbbpg4RD+J3qE4eO2lVytvGDX5Kj6FdQ==}
@@ -2210,8 +2210,8 @@ packages:
     resolution: {integrity: sha512-Ifk1KcLrxaGt1occQagQNFNNOqRt1LFuehEnHHzB8Z6cRgIxRU1TBaiIsUiCdA+gy5PL7Y1IX31DNKkRmxtXjQ==}
     engines: {node: '>=18'}
 
-  brace-expansion@5.0.12:
-    resolution: {integrity: sha512-YovQ3rzhaLMIrDjNDMkNS01tea93qhEhG5xy8f6+R0l+dw3Ki+5sCoIoI942iuLZTHWogWktgwVDhU09iNEimQ==}
+  brace-expansion@5.1.6:
+    resolution: {integrity: sha512-5lEFQ+l0ycwynRkc7f9Cny32Pe2tmBvE2G7qtlXR+bFo270j9N0v5pUDuJQDzbzFPwVjEEijs70FMeAnv4bsSw==}
     engines: {node: 20 || >=22}
 
   browserslist@4.28.9:
@@ -3930,8 +3930,8 @@ packages:
     resolution: {integrity: sha512-z0yWI+4FDrrweS8Zmt4Ej5HdJmky15+L2e6Wgn3+iK5fWzb6T3fhNFq2+MeTRb064c6Wr4N/wv0DzQTjNzHNGQ==}
     engines: {node: '>=10'}
 
-  minimatch@11.0.10:
-    resolution: {integrity: sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==}
+  minimatch@11.0.31:
+    resolution: {integrity: sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA==}
     engines: {node: 20 || >=22}
 
   minimist@1.2.8:
@@ -5790,7 +5790,7 @@ snapshots:
     dependencies:
       '@eslint/object-schema': 2.1.7
       debug: 4.4.3
-      minimatch: '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.3.tgz'
+      minimatch: '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.4.tgz'
     transitivePeerDependencies:
       - supports-color
 
@@ -5811,7 +5811,7 @@ snapshots:
       ignore: 5.3.2
       import-fresh: 3.3.1
       js-yaml: 5.4.1
-      minimatch: '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.3.tgz'
+      minimatch: '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.4.tgz'
       strip-json-comments: 3.1.1
     transitivePeerDependencies:
       - supports-color
@@ -5911,7 +5911,7 @@ snapshots:
 
   '@humanwhocodes/retry@0.4.3': {}
 
-  '@isaacs/nonrecursive-glob-match@1.1.0': {}
+  '@isaacs/nonrecursive-glob-match@1.1.14': {}
 
   '@istanbuljs/load-nyc-config@1.1.0':
     dependencies:
@@ -6156,9 +6156,9 @@ snapshots:
     dependencies:
       glob: 14.0.7
 
-  '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.3.tgz':
+  '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.4.tgz':
     dependencies:
-      minimatch: 11.0.10
+      minimatch: 11.0.31
 
   '@neondatabase/serverless@1.2.0': {}
 
@@ -6974,7 +6974,7 @@ snapshots:
       '@typescript-eslint/types': 8.58.2
       '@typescript-eslint/visitor-keys': 8.58.2
       debug: 4.4.3
-      minimatch: 11.0.10
+      minimatch: 11.0.31
       semver: 7.8.6
       tinyglobby: 0.2.16
       ts-api-utils: 2.5.0(typescript@5.6.3)
@@ -7405,7 +7405,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  brace-expansion@5.0.12:
+  brace-expansion@5.1.6:
     dependencies:
       balanced-match: 4.0.4
 
@@ -7972,7 +7972,7 @@ snapshots:
       hasown: 2.0.4
       is-core-module: 2.16.1
       is-glob: 4.0.3
-      minimatch: '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.3.tgz'
+      minimatch: '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.4.tgz'
       object.fromentries: 2.0.8
       object.groupby: 1.0.3
       object.values: 1.2.1
@@ -8008,7 +8008,7 @@ snapshots:
       estraverse: 5.3.0
       hasown: 2.0.4
       jsx-ast-utils: 3.3.5
-      minimatch: '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.3.tgz'
+      minimatch: '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.4.tgz'
       object.entries: 1.1.9
       object.fromentries: 2.0.8
       object.values: 1.2.1
@@ -8062,7 +8062,7 @@ snapshots:
       is-glob: 4.0.3
       json-stable-stringify-without-jsonify: 1.0.1
       lodash.merge: 4.6.2
-      minimatch: '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.3.tgz'
+      minimatch: '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.4.tgz'
       natural-compare: 1.4.0
       optionator: 0.9.4
     optionalDependencies:
@@ -8459,7 +8459,7 @@ snapshots:
 
   glob@14.0.7:
     dependencies:
-      minimatch: 11.0.10
+      minimatch: 11.0.31
       minipass: 7.1.3
       path-scurry: 3.0.0
 
@@ -9444,10 +9444,10 @@ snapshots:
   mimic-response@3.1.0:
     optional: true
 
-  minimatch@11.0.10:
+  minimatch@11.0.31:
     dependencies:
-      '@isaacs/nonrecursive-glob-match': 1.1.0
-      brace-expansion: 5.0.12
+      '@isaacs/nonrecursive-glob-match': 1.1.14
+      brace-expansion: 5.1.6
 
   minimist@1.2.8: {}
 
@@ -9997,7 +9997,7 @@ snapshots:
 
   readdir-glob@1.1.3:
     dependencies:
-      minimatch: '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.3.tgz'
+      minimatch: '@mpbf/minimatch-legacy@file:packages/mpbf-minimatch-legacy-1.0.4.tgz'
 
   readdirp@3.6.0:
     dependencies:
@@ -10532,7 +10532,7 @@ snapshots:
     dependencies:
       '@istanbuljs/schema': 0.1.6
       glob: 14.0.7
-      minimatch: 11.0.10
+      minimatch: 11.0.31
 
   text-segmentation@1.0.3:
     dependencies:
