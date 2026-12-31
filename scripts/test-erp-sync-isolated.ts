@@ -47,6 +47,11 @@ async function main() {
   app.set("trust proxy", 1);
   app.use("/admin", express.json(), (req, _res, next) => { req.user = { id: 1 } as NonNullable<typeof req.user>; next(); }, createErpSyncAdminRouter(db as unknown as Database));
   app.use("/api/integration/v1/erp-sync", createErpSyncRouter(db as unknown as Database));
+  // server/db needs a URL to load; it is pointed at the fixture and never used by these routers.
+  process.env.DATABASE_URL = `postgresql://fixture@127.0.0.1:${port}/postgres`;
+  const { createErpRouter } = await import("../server/erp/routes");
+  const { registerDataTools } = await import("../server/integrations/mcp-data-tools");
+  app.use("/erp", express.json(), (req, _res, next) => { req.user = { id: 1, permissions: ["admin"] } as unknown as NonNullable<typeof req.user>; next(); }, createErpRouter(db as unknown as Database));
   const onError: express.ErrorRequestHandler = (error, _req, res, _next) => { if (!error.status) console.error(error); res.status(error.status ?? 500).json({}); };
   app.use(onError);
   const server = app.listen(0, "127.0.0.1");
@@ -71,6 +76,14 @@ async function main() {
     assert.ok(!text.includes("secret-value"), "parser message must not echo the body");
     assert.equal((await call(sync, { path: "/runs", body: JSON.stringify({ x: "y".repeat(3 * 1024 * 1024) }) }))[0], 413);
 
+    const erp = async (route: string, body?: object) => {
+      const response = await fetch(`${url}/erp${route}`, { method: body ? "POST" : "GET", headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+      return { status: response.status, data: await response.json() };
+    };
+    await db.query("INSERT INTO erp_accounts(account_key,name) VALUES(1,'حساب CSV')");
+    assert.equal((await erp("/source")).data.source, "csv", "CSV stays until a real sync is applied");
+    assert.equal((await erp("/accounts")).data[0].name, "حساب CSV");
+
     const { stdout } = await promisify(execFile)("python3", ["-B", "e2e_driver.py", url, sync], { cwd: "tools/mpbf-erp-sync" });
     console.log(stdout.trim());
     const one = async (sql: string) => (await db.query(sql)).rows[0];
@@ -79,30 +92,40 @@ async function main() {
     assert.equal((await one("SELECT count(*)::int n FROM erp_sync_errors WHERE row_ref LIKE '%xxx%'")).n, 0);
     console.log("receiver isolation checks: OK");
 
-    const admin = async (route: string, body?: object) => {
-      const response = await fetch(`${url}/admin${route}`, { method: body ? "POST" : "GET", headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+    const admin = async (route: string) => {
+      const response = await fetch(`${url}/admin${route}`);
       return { status: response.status, data: await response.json() };
     };
-    const before = (await admin("/accounts")).data.accounts[0];
+    assert.equal((await erp("/source")).data.source, "sync");
+    const account = (await erp("/accounts")).data[0];
+    assert.equal(account.name, "حساب تجريبي");
+    assert.equal(account.movements, 7, "rows missing at source are excluded");
+    const before = (await erp("/links")).data.accounts[0];
     assert.equal(before.customer_id, null, "a matching name alone never links");
     assert.equal(before.suggestions[0].customer_id, "C1");
-    assert.equal((await admin("/links", { account_key: 1, customer_id: "C1" })).status, 201);
-    assert.equal((await admin("/links", { account_key: 1, customer_id: "C2" })).status, 409, "existing links are not replaced");
-    assert.equal((await one("SELECT customer_id FROM erp_account_links")).customer_id, "C1");
-    assert.equal((await one("SELECT count(*)::int n FROM integration_audit")).n, 1);
-    const statement = (await admin("/statement?customer=C1&from=2020-01-01")).data;
+    assert.equal((await erp("/links", { items: [{ account_key: 1, customer_id: "C1" }] })).status, 200);
+    assert.equal((await erp("/link-options?customer=C1")).data[0].linked, true);
+    const statement = (await erp("/statement?account=1&from=2020-01-01")).data;
+    assert.equal(statement.rows.length, 7);
     assert.equal(statement.closing, statement.rows.at(-1).balance);
-    assert.equal(statement.rows.length, 7, "rows missing at source are excluded");
-    assert.equal((await admin("/statement?customer=C2")).status, 404);
-    assert.equal((await admin("/statement?account=1&customer=C1")).status, 400);
+    assert.equal(statement.closing, account.balance);
+    assert.equal((await erp("/import", {})).status, 409, "CSV import is off once sync is the source");
+
+    const tools: Record<string, (args: object) => Promise<{ content: { text: string }[] }>> = {};
+    registerDataTools({ registerTool: (name: string, _config: unknown, run: (typeof tools)[string]) => { tools[name] = run; } } as never, db as unknown as Database, () => true);
+    const tool = async (name: string, args: object) => JSON.parse((await tools[name](args)).content[0].text);
+    const listed = await tool("mpbf_list_erp_accounts", { linked: "all", limit: 10, offset: 0 });
+    assert.equal(listed.rows[0].customer_id, "C1");
+    assert.equal(listed.rows[0].balance, account.balance);
+    assert.equal((await tool("mpbf_erp_account_statement", { account_key: 1, limit: 100, offset: 0 })).total_movements, 7);
+    // A link saved under another name for this account number is flagged, not used.
+    await db.query("UPDATE erp_account_links SET account_name='اسم مختلف'");
+    assert.equal((await erp("/links")).data.accounts[0].renamed, true);
+    assert.equal((await tool("mpbf_list_erp_accounts", { linked: "all", limit: 10, offset: 0 })).rows[0].customer_id, null);
     assert.ok((await admin("/status")).data.runs.length > 0);
     assert.ok(Array.isArray((await admin("/preview")).data.rows));
     assert.equal((await admin("/reconciliation")).data.rows[0].movements, 7);
-    // A link saved under another name for this account number is flagged, not used.
-    await db.query("UPDATE erp_account_links SET account_name='اسم مختلف'");
-    assert.equal((await admin("/accounts")).data.accounts[0].conflict, true);
-    assert.equal((await admin("/statement?customer=C1")).status, 404);
-    console.log("administrator views: OK");
+    console.log("customers page, MCP tools and administrator views: OK");
   } finally { server.close(); }
 }
 main().catch(error => { console.error(error.stderr || error); process.exitCode = 1; }).finally(async () => {

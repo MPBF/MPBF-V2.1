@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { FileText, Printer } from "lucide-react";
 import { api } from "../../lib/app-api";
 import ErpImportPanel from "./ErpImportPanel";
+import ErpSourceNote, { useErpSource } from "./ErpSourceNote";
 import { amount, balanceText, count, printReport, searchKey, tx, type ErpAccount } from "./erp-shared";
 import "./erp.css";
 
@@ -9,6 +10,7 @@ const PAGE = 100;
 
 export default function ErpCustomersTab({ refreshToken, onStatement, canImport }: { refreshToken: number; onStatement: (key: number) => void; canImport: boolean }) {
   const [accounts, setAccounts] = useState<ErpAccount[] | null>(null);
+  const source = useErpSource(refreshToken);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
   const [search, setSearch] = useState("");
@@ -57,7 +59,8 @@ export default function ErpCustomersTab({ refreshToken, onStatement, canImport }
   }).catch(reason => setError(reason.message));
 
   return <section className="panel erp-panel">
-    {canImport && <ErpImportPanel empty={accounts?.length === 0} onImported={() => setReload(n => n + 1)} />}
+    <ErpSourceNote info={source} />
+    {canImport && source?.source === "csv" && <ErpImportPanel empty={accounts?.length === 0} onImported={() => setReload(n => n + 1)} />}
     <div className="erp-toolbar">
       <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder={tx("بحث بالاسم أو الرقم", "Search name or number")} aria-label={tx("بحث بالاسم أو الرقم", "Search name or number")} />
       <select value={balance} onChange={e => setBalance(e.target.value)} aria-label={tx("الرصيد", "Balance")}>
@@ -74,7 +77,7 @@ export default function ErpCustomersTab({ refreshToken, onStatement, canImport }
     </div>
     {error && <p role="alert" className="erp-error">{error}</p>}
     {!accounts ? !error && <p className="empty" role="status">{tx("جارٍ التحميل…", "Loading…")}</p> : !filtered.length
-      ? <p className="empty">{accounts.length ? tx("لا توجد نتائج", "No results") : tx("لم تُستورد بيانات ERP بعد", "No ERP data imported yet")}</p>
+      ? <p className="empty">{accounts.length ? tx("لا توجد نتائج", "No results") : tx("لا توجد بيانات ERP بعد", "No ERP data yet")}</p>
       : <div className="table-wrap"><table className="erp-table">
         <thead><tr>
           <th><input type="checkbox" aria-label={tx("تحديد كل النتائج", "Select all results")} checked={selected.size === filtered.length}

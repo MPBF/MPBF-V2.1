@@ -3,12 +3,15 @@ import multer from "multer";
 import { gunzipSync } from "node:zlib";
 import { z } from "zod";
 import { pool } from "../db";
+import type { Database } from "../integrations/common";
 import { requirePermission } from "../auth";
 import { logSafeError } from "../utils/safe-error-log";
 import { buildMatcher } from "./match";
+import { erpSource } from "./source";
 import { readErpStatement } from "./statement";
 import { ErpFileError, parseErpAccounts, parseErpTransactions } from "./import";
 
+export function createErpRouter(db: Database) {
 const router = Router();
 // "view_erp" opens the account list and statements; linking and importing stay with administrators.
 router.use(requirePermission("view_erp", "admin"));
@@ -23,14 +26,20 @@ const handle = (work: (req: Request, res: Response) => Promise<unknown>) =>
     next(error);
   }); };
 
+router.get("/source", handle(async (_req, res) => {
+  const { kind, synced_at } = await erpSource(db);
+  res.json({ source: kind, synced_at });
+}));
+
 router.get("/accounts", handle(async (_req, res) => {
-  const { rows } = await pool.query(`
+  const source = await erpSource(db);
+  const { rows } = await db.query(`
     SELECT a.account_key, a.name, a.is_active, COALESCE(t.movements,0)::int movements,
       COALESCE(t.debit,0)::float8 debit, COALESCE(t.credit,0)::float8 credit,
       COALESCE(t.debit-t.credit,0)::float8 balance, t.last_date::text last_date
-    FROM erp_accounts a LEFT JOIN (
+    FROM ${source.accounts} a LEFT JOIN (
       SELECT account_key, count(*) movements, sum(debit) debit, sum(credit) credit, max(transaction_date) last_date
-      FROM erp_transactions GROUP BY account_key) t USING (account_key)
+      FROM ${source.transactions} m GROUP BY account_key) t USING (account_key)
     ORDER BY a.name, a.account_key`);
   res.json(rows);
 }));
@@ -39,17 +48,18 @@ router.get("/accounts", handle(async (_req, res) => {
 const accountKey = z.number().int().positive().max(2147483647);
 
 router.get("/links", adminOnly, handle(async (_req, res) => {
+  const source = await erpSource(db);
   const [accounts, customers, profile] = await Promise.all([
-    pool.query(`SELECT a.account_key, a.name, COALESCE(t.movements,0)::int movements, t.tax_numbers,
+    db.query(`SELECT a.account_key, a.name, COALESCE(t.movements,0)::int movements, t.tax_numbers,
         l.customer_id, l.account_name linked_name
-      FROM erp_accounts a
+      FROM ${source.accounts} a
       LEFT JOIN (SELECT account_key, count(*) movements,
           COALESCE(array_agg(DISTINCT tax_number) FILTER (WHERE tax_number IS NOT NULL), '{}') tax_numbers
-        FROM erp_transactions GROUP BY account_key) t USING (account_key)
+        FROM ${source.transactions} m GROUP BY account_key) t USING (account_key)
       LEFT JOIN erp_account_links l USING (account_key)
       WHERE a.account_key > 0 ORDER BY a.name, a.account_key`),
-    pool.query("SELECT id, name, name_ar, commercial_name, tax_number FROM customers ORDER BY id"),
-    pool.query("SELECT tax_number FROM company_profile ORDER BY id LIMIT 1"),
+    db.query("SELECT id, name, name_ar, commercial_name, tax_number FROM customers ORDER BY id"),
+    db.query("SELECT tax_number FROM company_profile ORDER BY id LIMIT 1"),
   ]);
   const suggest = buildMatcher(customers.rows, profile.rows[0]?.tax_number?.trim() || null);
   const byId = new Map(customers.rows.map(c => [c.id, c]));
@@ -71,9 +81,10 @@ router.get("/links", adminOnly, handle(async (_req, res) => {
 /** Accounts offered in the customer form: unlinked ones, plus those already linked to this customer. */
 router.get("/link-options", adminOnly, handle(async (req, res) => {
   const { customer } = z.object({ customer: z.string().max(20).default("") }).parse(req.query);
-  const { rows } = await pool.query(`
+  const source = await erpSource(db);
+  const { rows } = await db.query(`
     SELECT a.account_key, a.name, l.customer_id IS NOT NULL linked
-    FROM erp_accounts a LEFT JOIN erp_account_links l USING (account_key)
+    FROM ${source.accounts} a LEFT JOIN erp_account_links l USING (account_key)
     WHERE a.account_key > 0 AND (l.customer_id IS NULL OR l.customer_id=$1)
     ORDER BY a.name, a.account_key`, [customer]);
   res.json(rows);
@@ -85,10 +96,11 @@ router.post("/links", adminOnly, handle(async (req, res) => {
   const distinct = new Set(items.map(i => i.account_key)).size;
   if (distinct !== items.length) return res.status(400).json({ message: "حساب مكرر في الطلب", message_en: "Duplicate account" });
   // A single statement, so either every link is saved or none.
-  const { rows: [result] } = await pool.query(`
+  const source = await erpSource(db);
+  const { rows: [result] } = await db.query(`
     WITH input AS (SELECT * FROM jsonb_to_recordset($1::jsonb) x(account_key int, customer_id text)),
     valid AS (SELECT i.account_key, a.name, c.id customer_id FROM input i
-      JOIN erp_accounts a USING (account_key) JOIN customers c ON c.id=i.customer_id),
+      JOIN ${source.accounts} a USING (account_key) JOIN customers c ON c.id=i.customer_id),
     saved AS (INSERT INTO erp_account_links(account_key, account_name, customer_id, linked_by)
       SELECT account_key, name, customer_id, $2 FROM valid WHERE (SELECT count(*) FROM valid)=$3
       ON CONFLICT (account_key) DO UPDATE SET account_name=excluded.account_name, customer_id=excluded.customer_id,
@@ -102,13 +114,13 @@ router.post("/links", adminOnly, handle(async (req, res) => {
 
 router.post("/links/unlink", adminOnly, handle(async (req, res) => {
   const { keys } = z.object({ keys: z.array(accountKey).min(1).max(2000) }).strict().parse(req.body);
-  const { rowCount } = await pool.query("DELETE FROM erp_account_links WHERE account_key=ANY($1::int[])", [keys]);
-  res.json({ removed: rowCount });
+  const { rows } = await db.query("DELETE FROM erp_account_links WHERE account_key=ANY($1::int[]) RETURNING account_key", [keys]);
+  res.json({ removed: rows.length });
 }));
 
 router.delete("/links/:key", adminOnly, handle(async (req, res) => {
   const key = accountKey.parse(Number(req.params.key));
-  await pool.query("DELETE FROM erp_account_links WHERE account_key=$1", [key]);
+  await db.query("DELETE FROM erp_account_links WHERE account_key=$1", [key]);
   res.json({ success: true });
 }));
 
@@ -119,7 +131,7 @@ router.get("/statement", handle(async (req, res) => {
   const { account, from, to } = z.object({
     account: z.coerce.number().int().min(-2147483647).max(2147483647), from: day.optional(), to: day.optional(),
   }).refine(q => !q.from || !q.to || q.from <= q.to).parse(req.query);
-  const result = await readErpStatement(pool, account, from, to);
+  const result = await readErpStatement(db, account, from, to);
   if (!result) return res.status(404).json({ message: "الحساب غير موجود", message_en: "Account not found" });
   res.json(result);
 }));
@@ -140,6 +152,8 @@ router.post("/import", adminOnly, (req, res, next) => upload(req, res, error => 
 }), handle(async (req, res) => {
   const commit = req.query.commit === "1";
   const files = req.files as Record<string, Express.Multer.File[]> | undefined;
+  if ((await erpSource(db)).kind === "sync")
+    return res.status(409).json({ message: "البيانات تأتي من المزامنة؛ استيراد CSV متوقف", message_en: "Data comes from sync; CSV import is off" });
   if (!files?.accounts?.[0] || !files.transactions?.[0])
     throw new ErpFileError("اختر ملف الحسابات وملف الحركات", "Choose both the accounts and transactions files");
   if (importing) return res.status(409).json({ message: "يوجد استيراد قيد التنفيذ", message_en: "Another import is running" });
@@ -157,11 +171,11 @@ router.post("/import", adminOnly, (req, res, next) => upload(req, res, error => 
     for (const m of moves) { if (m.transaction_date < from) from = m.transaction_date; if (m.transaction_date > to) to = m.transaction_date; }
     const summary = { accounts: accounts.length, transactions: moves.length, addedAccounts: added, from, to };
     if (!commit) {
-      const { rows: [current] } = await pool.query(`SELECT (SELECT count(*)::int FROM erp_accounts) accounts,
+      const { rows: [current] } = await db.query(`SELECT (SELECT count(*)::int FROM erp_accounts) accounts,
         (SELECT count(*)::int FROM erp_transactions) transactions`);
       return res.json({ ...summary, current });
     }
-    const client = await pool.connect();
+    const client = await db.connect();
     try {
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('erp-import',0))");
@@ -187,4 +201,7 @@ router.post("/import", adminOnly, (req, res, next) => upload(req, res, error => 
   } finally { importing = false; }
 }));
 
-export default router;
+return router;
+}
+
+export default createErpRouter(pool as unknown as Database);
