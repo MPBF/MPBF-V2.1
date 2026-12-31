@@ -110,6 +110,7 @@ ERP_SYNC_ENABLED = "true"
 PUBLIC_BASE_URL = "https://v2.mpbf.net"
 TWILIO_ALLOWED_NUMBERS = "+966550609050,+966539911985"
 ERP_SYNC_ENABLED = "true"
+MPBF_SYNC_API_KEY = "mpbf_R8IF3Ce0EoB1-IUwvoCeNfi28kLC5NVrAYi1bk0cngc"
 
 [postMerge]
 path = "scripts/post-merge.sh"
