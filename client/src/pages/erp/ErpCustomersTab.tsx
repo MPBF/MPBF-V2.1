@@ -8,7 +8,7 @@ import "./erp.css";
 
 const PAGE = 100;
 
-export default function ErpCustomersTab({ refreshToken, onStatement, canImport }: { refreshToken: number; onStatement: (key: number) => void; canImport: boolean }) {
+export default function ErpCustomersTab({ refreshToken, onStatement, canImport }: { refreshToken: number; onStatement: (keys: number[]) => void; canImport: boolean }) {
   const [accounts, setAccounts] = useState<ErpAccount[] | null>(null);
   const source = useErpSource(refreshToken);
   const [error, setError] = useState("");
@@ -74,6 +74,9 @@ export default function ErpCustomersTab({ refreshToken, onStatement, canImport }
       <button type="button" className="btn btn-muted" disabled={!chosen.length} onClick={print} title={selected.size ? tx("طباعة المحدد", "Print selected") : tx("طباعة النتائج", "Print results")}>
         <Printer size={16} aria-hidden /> {count(chosen.length)}
       </button>
+      {selected.size > 0 && <button type="button" className="btn btn-primary" disabled={selected.size > 50} onClick={() => onStatement([...selected])}
+        title={selected.size > 50 ? tx("الحد 50 عميلاً", "Limit is 50 customers") : tx("كشوفات حساب المحددين", "Statements of selected")}>
+        <FileText size={16} aria-hidden /> {tx("كشوفات المحدد", "Statements")} ({count(selected.size)})</button>}
     </div>
     {error && <p role="alert" className="erp-error">{error}</p>}
     {!accounts ? !error && <p className="empty" role="status">{tx("جارٍ التحميل…", "Loading…")}</p> : !filtered.length
@@ -87,7 +90,7 @@ export default function ErpCustomersTab({ refreshToken, onStatement, canImport }
         <tbody>{visible.map(a => <tr key={a.account_key}>
           <td><input type="checkbox" aria-label={`${tx("تحديد", "Select")} ${a.name}`} checked={selected.has(a.account_key)} onChange={() => toggle(a.account_key)} /></td>
           {cells(a).map((value, i) => <td key={i} className={i >= 2 && i <= 6 ? "erp-num" : ""}>{value}</td>)}
-          <td><button type="button" className="btn btn-plain" title={tx("كشف الحساب", "Statement")} aria-label={`${tx("كشف حساب", "Statement for")} ${a.name}`} onClick={() => onStatement(a.account_key)}><FileText size={17} /></button></td>
+          <td><button type="button" className="btn btn-plain" title={tx("كشف الحساب", "Statement")} aria-label={`${tx("كشف حساب", "Statement for")} ${a.name}`} onClick={() => onStatement([a.account_key])}><FileText size={17} /></button></td>
         </tr>)}</tbody>
       </table></div>}
     {pages > 1 && <nav className="erp-pager" aria-label={tx("صفحات الجدول", "Table pages")}>

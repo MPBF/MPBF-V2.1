@@ -988,14 +988,14 @@ function CustomersPage({ user }: { user: Row }) {
               : canViewErp
                 ? "erp-customers"
                 : "customers";
-  const erpAccount = Number(searchParams.get("account")) || null;
-  const selectTab = (next: CustomerTab, account?: number | null) => {
+  const erpAccounts = [...new Set((searchParams.get("account") ?? "").split(",").map(Number).filter(key => Number.isInteger(key) && key !== 0))];
+  const selectTab = (next: CustomerTab, accounts?: number[]) => {
     setSearchParams((previous) => {
       const updated = new URLSearchParams(previous);
       if (next === "customers") updated.delete("tab");
       else updated.set("tab", next);
-      if (account !== undefined) {
-        if (account) updated.set("account", String(account));
+      if (accounts !== undefined) {
+        if (accounts.length) updated.set("account", accounts.join(","));
         else updated.delete("account");
       }
       return updated;
@@ -1014,9 +1014,9 @@ function CustomersPage({ user }: { user: Row }) {
     </div>
     <div id={`customer-panel-${tab}`} role="tabpanel" aria-labelledby={`customer-tab-${tab}`}>
       {tab === "erp-customers" ? (
-        <DeferredContent><ErpCustomersTab refreshToken={refreshToken} canImport={canManageErp} onStatement={(key) => selectTab("erp-statement", key)} /></DeferredContent>
+        <DeferredContent><ErpCustomersTab refreshToken={refreshToken} canImport={canManageErp} onStatement={(keys) => selectTab("erp-statement", keys)} /></DeferredContent>
       ) : tab === "erp-statement" ? (
-        <DeferredContent><ErpStatementTab refreshToken={refreshToken} accountKey={erpAccount} onAccount={(key) => selectTab("erp-statement", key)} /></DeferredContent>
+        <DeferredContent><ErpStatementTab refreshToken={refreshToken} accountKeys={erpAccounts} onAccounts={(keys) => selectTab("erp-statement", keys)} /></DeferredContent>
       ) : tab === "erp-links" ? (
         <DeferredContent><ErpLinksTab refreshToken={refreshToken} /></DeferredContent>
       ) : tab === "legacy" ? (

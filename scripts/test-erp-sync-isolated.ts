@@ -109,6 +109,7 @@ async function main() {
     assert.equal(statement.rows.length, 7);
     assert.equal(statement.closing, statement.rows.at(-1).balance);
     assert.equal(statement.closing, account.balance);
+    assert.equal(statement.customer.id, "C1");
     assert.equal((await erp("/import", {})).status, 409, "CSV import is off once sync is the source");
 
     const tools: Record<string, (args: object) => Promise<{ content: { text: string }[] }>> = {};
@@ -121,6 +122,7 @@ async function main() {
     // A link saved under another name for this account number is flagged, not used.
     await db.query("UPDATE erp_account_links SET account_name='اسم مختلف'");
     assert.equal((await erp("/links")).data.accounts[0].renamed, true);
+    assert.equal((await erp("/statement?account=1")).data.customer, null);
     assert.equal((await tool("mpbf_list_erp_accounts", { linked: "all", limit: 10, offset: 0 })).rows[0].customer_id, null);
     assert.ok((await admin("/status")).data.runs.length > 0);
     assert.ok(Array.isArray((await admin("/preview")).data.rows));
