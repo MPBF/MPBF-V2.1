@@ -1,7 +1,7 @@
 # Legacy glob calls on patched upstream
 
 This adapter delegates all filesystem traversal, matching, and ignore handling
-to `glob@14.0.7` (patched for GHSA-c6wh-w8c3-cv3g). No glob 7 implementation is
+to `glob@15.0.20` (patched for GHSA-c6wh-w8c3-cv3g). No glob 7 implementation is
 included. The installed legacy consumers use synchronous calls or error-first
 callbacks; both are supported, as are modern Promise calls and named exports.
 

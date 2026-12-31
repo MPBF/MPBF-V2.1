@@ -12,6 +12,12 @@ supports older error-first callback consumers. All matching, traversal and
 ignore handling delegate to upstream 14.0.7; no glob 7 implementation remains.
 The adapter intentionally does not emulate the old event-emitter interface.
 
+## Later update: glob 15
+
+Later traversal advisories (including GHSA-w4g8-mp59-hhc3, first patched in
+15.0.14) moved modern consumers and the adapter from 14.0.7 to 15.0.20. The
+adapter's contract is unchanged. The sections below record the original fix.
+
 ## Manifest inventory and automatic fixes
 
 Before editing, a real filesystem walk from the workspace root enumerated

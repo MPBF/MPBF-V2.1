@@ -33,12 +33,12 @@ overrides:
   esbuild: ^0.25.12
   fast-xml-parser: 5.12.1
   follow-redirects@1: 1.16.2
-  glob@>=9 <15: 14.0.7
-  glob@7: file:packages/mpbf-glob-legacy-1.0.0.tgz
+  glob@>=9 <16: 15.0.20
+  glob@7: file:packages/mpbf-glob-legacy-1.0.1.tgz
   hono: 4.13.28
   ip-address: 10.7.4
-  js-yaml@3: 3.15.2
-  js-yaml@4: 4.3.2
+  js-yaml@3: 3.15.3
+  js-yaml@4: 4.3.3
   jspdf>fflate: 0.8.3
   minimatch@10: 11.0.31
   minimatch@11: 11.0.31
@@ -58,4 +58,4 @@ overrides:
   three-stdlib>fflate: 0.6.11
   unzipper: 0.12.5
   uuid: 14.0.2
-  ws@8: 8.23.1
+  ws@8: 8.23.4
