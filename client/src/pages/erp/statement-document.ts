@@ -6,7 +6,7 @@ import i18n from "../../i18n";
 import { api } from "../../lib/app-api";
 import { loadReportBranding } from "../../lib/report-branding";
 
-import { amount, balanceText, tx } from "./erp-shared";
+import { amount, statementBalance, tx } from "./erp-shared";
 
 export type Move = {
   id: number; date: string; type: string | null; voucher: string | null; description: string | null;
@@ -29,11 +29,11 @@ export const customerName = (s: Statement) =>
 
 const escape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-/** Numbers keep their own direction inside the Arabic page; the credit mark is separate text. */
+/** Numbers keep their own direction inside the Arabic page; the currency is separate text. */
 const number = (value: string) => `<span dir="ltr">${escape(value)}</span>`;
 const balance = (value: number) => {
-  const [digits, mark] = balanceText(value).split(" ");
-  return mark ? `${number(digits)} <span>${escape(mark)}</span>` : number(digits);
+  const [digits, unit] = statementBalance(value).split(" ");
+  return `${number(digits)} <span>${escape(unit)}</span>`;
 };
 
 const css = `
@@ -67,8 +67,8 @@ tr.strong td{font-weight:700;background:rgb(237,243,240)}
 footer{position:absolute;bottom:0;left:0;right:0;display:flex;justify-content:space-between;border-top:1px solid rgb(170,190,182);padding-top:4px;font-size:9px;color:rgb(85,100,95)}
 `;
 
-const columns: [string, string, string][] = [["التاريخ", "Date", "11%"], ["رقم السند", "Voucher", "9%"], ["النوع", "Type", "12%"],
-  ["الحساب المقابل", "Opposite account", "23%"], ["مدين", "Debit", "13%"], ["دائن", "Credit", "13%"], ["الرصيد", "Balance", "19%"]];
+const columns: [string, string, string][] = [["التاريخ", "Date", "11%"], ["رقم السند", "Voucher", "16%"], ["النوع", "Type", "12%"],
+  ["الحساب المقابل", "Opposite account", "16%"], ["مدين", "Debit", "13%"], ["دائن", "Credit", "13%"], ["الرصيد", "Balance", "19%"]];
 
 export type PreparedStatements = { frame: HTMLIFrameElement; pages: HTMLElement[]; html: string; dispose: () => void };
 
