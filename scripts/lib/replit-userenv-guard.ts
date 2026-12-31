@@ -29,6 +29,7 @@ export const ALLOWED_ENV_KEYS: ReadonlySet<string> = new Set([
  * must live in Replit Secrets, never in `.replit`.
  */
 export const ALLOWED_USERENV_KEYS: ReadonlySet<string> = new Set([
+  "ERP_SYNC_ENABLED",
   "PUBLIC_BASE_URL",
   "TAQNYAT_SENDER_NAME",
   "TWILIO_ALLOWED_NUMBERS",

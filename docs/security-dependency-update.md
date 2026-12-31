@@ -1,5 +1,9 @@
 # Dependency security update — 2026-12-02
 
+> 2026-12-31: minimatch is now 11.0.31 (GHSA-p9q2-3w37-w9wr), with
+> brace-expansion 5.1.6 and local adapter 1.0.4. Versions below are historical.
+> The regression walk now skips the ignored `.local` cache.
+
 No deployment, database changes, permission changes, or real message sends were
 performed.
 
