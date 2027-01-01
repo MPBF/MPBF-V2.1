@@ -390,6 +390,7 @@ async function createCustomerProductInTransaction(
     oldBatchId?: string | null;
     previousFrontImage?: unknown;
     previousBackImage?: unknown;
+    createdBy?: number;
   } = {},
 ) {
   const product = normalizeCustomerProductInput(
@@ -412,6 +413,7 @@ async function createCustomerProductInTransaction(
     ...product,
     ...fields,
     status: product.status ?? "active",
+    created_by: options.createdBy ?? null,
   }).returning();
 }
 
@@ -1163,7 +1165,7 @@ router.post("/orders/with-items", ordersWrite, async (req, res, next) => {
       for (const [index, line] of input.items.entries()) {
         let productId = line.customer_product_id;
         if (line.new_product) {
-          const [created] = await createCustomerProductInTransaction(tx, line.new_product, input.customer_id);
+          const [created] = await createCustomerProductInTransaction(tx, line.new_product, input.customer_id, { createdBy: req.user!.id });
           productId = created.id;
         } else {
           const [existing] = await tx.select({ id: customer_products.id }).from(customer_products)
@@ -1353,7 +1355,7 @@ router.put("/orders/:id/with-items", ordersWrite, async (req, res, next) => {
       for (const line of input.items) {
         let productId = line.customer_product_id;
         if (line.new_product) {
-          const [created] = await createCustomerProductInTransaction(tx, line.new_product, order.customer_id);
+          const [created] = await createCustomerProductInTransaction(tx, line.new_product, order.customer_id, { createdBy: req.user!.id });
           productId = created.id;
         } else {
           const [product] = await tx.select({ id: customer_products.id }).from(customer_products)
@@ -1491,15 +1493,18 @@ router.get("/customer-products/form-options", customerProductsRead, async (_req,
 
 router.get("/customer-products/filter-options", customerProductsRead, async (_req, res, next) => {
   try {
-    const [itemRows, weightRows] = await Promise.all([
+    const [itemRows, weightRows, creators] = await Promise.all([
       db.selectDistinct({ id: items.id, name: items.name, name_ar: items.name_ar })
         .from(customer_products).innerJoin(items, eq(customer_products.item_id, items.id))
         .orderBy(asc(items.name_ar), asc(items.id)),
       db.selectDistinct({ weight: customer_products.package_weight_kg }).from(customer_products)
         .where(isNotNull(customer_products.package_weight_kg))
         .orderBy(asc(customer_products.package_weight_kg)),
+      db.selectDistinct({ id: users.id, name: users.display_name, name_ar: users.display_name_ar, username: users.username })
+        .from(customer_products).innerJoin(users, eq(customer_products.created_by, users.id))
+        .orderBy(asc(users.display_name_ar), asc(users.id)),
     ]);
-    res.json({ items: itemRows, package_weights: weightRows.map((row) => row.weight) });
+    res.json({ items: itemRows, package_weights: weightRows.map((row) => row.weight), creators });
   } catch (error) { next(error); }
 });
 
@@ -1547,6 +1552,7 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
         ].map((column) => ilike(column, term));
         const itemId = parsed(z.string().trim().max(20).optional(), req.query.item_id);
         const packageWeight = parsed(z.string().regex(/^\d{1,6}(\.\d{1,2})?$/).optional(), req.query.package_weight);
+        const createdBy = parsed(z.string().regex(/^(unknown|[1-9]\d{0,8})$/).optional(), req.query.created_by);
         rows = await db.select({
           ...getTableColumns(customer_products),
           customer_name: customers.name,
@@ -1566,6 +1572,8 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
           .where(and(
             itemId ? eq(customer_products.item_id, itemId) : undefined,
             packageWeight ? eq(customer_products.package_weight_kg, packageWeight) : undefined,
+            createdBy === "unknown" ? isNull(customer_products.created_by)
+              : createdBy ? eq(customer_products.created_by, Number(createdBy)) : undefined,
             search ? or(...conditions) : undefined,
           ))
           .orderBy(desc(customer_products.id)).limit(limit).offset(offset);
@@ -1719,6 +1727,7 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
             oldBatchId: cloneSource?.master_batch_id,
             previousFrontImage: cloneSource?.cliche_front_design,
             previousBackImage: cloneSource?.cliche_back_design,
+            createdBy: req.user!.id,
           });
         });
         return res.status(201).json(row[0]);
