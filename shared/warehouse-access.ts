@@ -9,6 +9,8 @@ export const warehouseWorkPermissions = [
 const warehouseAccountPermissions = new Set<string>([
   ...warehouseWorkPermissions,
   "view_home", "view_user_dashboard", "view_notifications",
+  // Granted only by hand, but a keeper holding it is still a warehouse-only account.
+  "receive_unrecorded_production",
   // Retain existing warehouse grants for legacy warehouse endpoints.
   "view_warehouse", "manage_inventory", "view_inventory", "manage_warehouse",
   "view_warehouse_vouchers", "manage_production_hall", "view_warehouse_reports",

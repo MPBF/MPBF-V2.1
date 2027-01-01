@@ -57,10 +57,10 @@ export const orderSelect = `SELECT p.id,p.order_id,p.production_order_number,p.c
      ELSE ${displayedProduct} END product,
   e.started_at,e.film_closed_at,e.completed_at,e.stage,COALESCE(e.is_printed,cp.is_printed,false) is_printed,
   COALESCE(e.is_roll_product,false) is_roll_product,
-  COALESCE(r.produced,0)::text produced_kg,COALESCE(r.ready,0)::text ready_kg,COALESCE(r.waste,0)::text waste_kg,
+  COALESCE(r.produced,0)::text produced_kg,COALESCE(r.ready,0)::text ready_kg,(COALESCE(r.waste,0)+COALESCE(closure.waste_kg,0))::text waste_kg,
   COALESCE(r.roll_count,0)::int roll_count,
   COALESCE(r.film_durations,'[]'::jsonb) film_durations,
-  COALESCE(received.quantity,0)::text received_kg,(COALESCE(r.ready,0)-COALESCE(received.quantity,0))::text remaining_kg
+  COALESCE(received.quantity,0)::text received_kg,(CASE WHEN closure.production_order_id IS NULL THEN GREATEST(COALESCE(r.ready,0)-COALESCE(received.quantity,0),0) ELSE 0 END)::text remaining_kg
   FROM selected s JOIN production_orders p ON p.id=s.id JOIN orders o ON o.id=p.order_id
   LEFT JOIN factory_execution e ON e.production_order_id=p.id
   LEFT JOIN customer_products cp ON cp.id=p.customer_product_id LEFT JOIN items i ON i.id=cp.item_id
@@ -71,6 +71,7 @@ export const orderSelect = `SELECT p.id,p.order_id,p.production_order_number,p.c
     jsonb_agg(${filmDurationJSON} ORDER BY g.first_roll_at,g.machine_id) film_durations
     FROM (${filmMachineGroups("p.id")}) g) r ON true
   LEFT JOIN LATERAL (SELECT sum(quantity_kg) quantity FROM factory_receipt_items WHERE production_order_id=p.id) received ON true
+  LEFT JOIN factory_order_closures closure ON closure.production_order_id=p.id
   ORDER BY p.id DESC`;
 export const rollSelect = `SELECT r.*,p.production_order_number,p.batch_number,p.status production_order_status,
   o.order_number,o.status order_status,e.stage production_stage,${snapshotWithDisplayThickness} product,e.is_printed,e.is_roll_product,

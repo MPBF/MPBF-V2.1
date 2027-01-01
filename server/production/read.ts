@@ -46,6 +46,7 @@ export class ProductionReadService {
         ), outstanding AS (
           SELECT ready.production_order_id id FROM ready LEFT JOIN received USING(production_order_id)
           WHERE ready.quantity>COALESCE(received.quantity,0)
+            AND NOT EXISTS(SELECT 1 FROM factory_order_closures oc WHERE oc.production_order_id=ready.production_order_id)
         ),` : ""} selected AS MATERIALIZED (
           ${outstanding ? `
           SELECT id FROM outstanding

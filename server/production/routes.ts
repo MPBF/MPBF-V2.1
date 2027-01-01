@@ -7,6 +7,7 @@ import { kgHundredths } from "../../shared/production";
 import { permission, ProductionError, type ConnectionPool } from "./core";
 import { ProductionExecutionService } from "./execution";
 import { ProductionWarehouseService } from "./warehouse";
+import { StockIntakeService } from "./intake";
 import { FinishedDeliveryService } from "./delivery";
 import { ProductionReadService } from "./read";
 import { RawMixingService } from "./mixing";
@@ -49,6 +50,7 @@ router.use(requireAuth);
 const execution = new ProductionExecutionService(connectionPool);
 const warehouse = new ProductionWarehouseService(connectionPool);
 const delivery = new FinishedDeliveryService(connectionPool);
+const intake = new StockIntakeService(connectionPool);
 const read = new ProductionReadService(connectionPool);
 const mixing = new RawMixingService(connectionPool);
 const monitoring = new ProductionMonitoringService(connectionPool);
@@ -206,6 +208,28 @@ const deliveryFilters = z.object({
   before: id.optional(), limit: z.coerce.number().int().min(1).max(100).optional(),
   search: safeText(120).optional(),
 }).strict();
+router.get("/intake/orders", handler(async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json(await intake.orders(req.user!, safeText(120).parse(req.query.search ?? "")));
+}));
+router.post("/intake/direct-receipts", handler(async (req, res) => {
+  res.json(await intake.receive(req.user!, request.extend({
+    production_order_id: id, quantity_kg: weight.optional(), reason: safeText(500), close: z.boolean(),
+  }).strict().parse(req.body)));
+}));
+router.get("/intake/products", handler(async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json(await intake.products(req.user!, safeText(120).parse(req.query.search ?? "")));
+}));
+router.get("/intake/openings", handler(async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json(await intake.openings(req.user!));
+}));
+router.post("/intake/openings", handler(async (req, res) => {
+  res.json(await intake.addOpenings(req.user!, request.extend({ notes: safeText(2000).optional(),
+    items: z.array(z.object({ customer_product_id: id, quantity_kg: weight }).strict()).min(1).max(100) }).strict().parse(req.body)));
+}));
+router.post("/intake/openings/:id/void", handler(async (req, res) => { res.json(await intake.voidOpening(req.user!, id.parse(req.params.id), request.parse(req.body))); }));
 router.get("/delivery-stock", handler(async (req, res) => {
   res.setHeader("Cache-Control", "private, no-store");
   res.json(await delivery.stock(req.user!, deliveryFilters.parse(req.query)));
@@ -216,7 +240,8 @@ router.get("/deliveries", handler(async (req, res) => {
 }));
 router.get("/customer-deliveries", handler(async (req, res) => {
   res.setHeader("Cache-Control", "private, no-store");
-  res.json(await delivery.customerDeliveries(req.user!, deliveryFilters.parse(req.query)));
+  // Opening-balance groups have negative keys, so the cursor may be negative here.
+  res.json(await delivery.customerDeliveries(req.user!, deliveryFilters.extend({ before: z.coerce.number().int().optional() }).parse(req.query)));
 }));
 router.post("/deliveries", handler(async (req, res) => {
   const input = request.extend({ notes: safeText(2000).optional(), items: z.array(z.object({

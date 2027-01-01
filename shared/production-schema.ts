@@ -68,6 +68,7 @@ export const factory_receipts = pgTable("factory_receipts", {
   id: serial("id").primaryKey(), voucher_number: varchar("voucher_number", { length: 50 }).notNull().unique(),
   created_at: timestamp("created_at", { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
   created_by: integer("created_by").references(() => users.id, { onDelete: "set null" }), notes: text("notes"),
+  is_direct: boolean("is_direct").notNull().default(false),
 });
 export const factory_receipt_items = pgTable("factory_receipt_items", {
   id: serial("id").primaryKey(),
@@ -85,8 +86,8 @@ export const factory_receipt_items = pgTable("factory_receipt_items", {
   check("factory_receipt_items_line_check", sql`${t.line_number} IS NULL OR ${t.line_number}>0`),
 ]);
 export const factory_inventory = pgTable("factory_inventory", {
-  id: serial("id").primaryKey(), production_order_id: integer("production_order_id").notNull(),
-  customer_product_id: integer("customer_product_id").notNull(), item_id: varchar("item_id", { length: 20 }).notNull(),
+  id: serial("id").primaryKey(), production_order_id: integer("production_order_id"),
+  customer_product_id: integer("customer_product_id").notNull().references(() => customer_products.id, { onDelete: "restrict" }), item_id: varchar("item_id", { length: 20 }).notNull(),
   location_id: integer("location_id").notNull().references(() => factory_locations.id, { onDelete: "restrict" }),
   quantity_kg: decimal("quantity_kg", { precision: 14, scale: 2 }).notNull(),
 }, t => [
@@ -119,7 +120,7 @@ export const factory_deliveries = pgTable("factory_deliveries", {
 export const factory_delivery_items = pgTable("factory_delivery_items", {
   id: serial("id").primaryKey(), delivery_id: integer("delivery_id").notNull().references(()=>factory_deliveries.id,{onDelete:"restrict"}),
   inventory_id: integer("inventory_id").notNull().references(()=>factory_inventory.id,{onDelete:"restrict"}),
-  production_order_id: integer("production_order_id").notNull().references(()=>factory_execution.production_order_id,{onDelete:"restrict"}),
+  production_order_id: integer("production_order_id").references(()=>factory_execution.production_order_id,{onDelete:"restrict"}),
   production_order_number: varchar("production_order_number",{length:50}).notNull(), item_id: varchar("item_id",{length:20}).notNull(),
   product: jsonb("product").$type<ProductSnapshot>().notNull(), quantity_kg: decimal("quantity_kg",{precision:14,scale:2}).notNull(),
 },t=>[unique().on(t.delivery_id,t.inventory_id),check("factory_delivery_items_quantity_kg_check",sql`${t.quantity_kg}>0`),
@@ -131,3 +132,20 @@ export const factory_delivery_movements = pgTable("factory_delivery_movements", 
   created_at: timestamp("created_at",{withTimezone:true}).notNull().default(sql`clock_timestamp()`),
 },t=>[check("factory_delivery_movements_quantity_kg_check",sql`${t.quantity_kg}>0`),
   index("factory_delivery_movements_inventory").on(t.inventory_id,t.id)]);
+export const factory_opening_balances = pgTable("factory_opening_balances", {
+  id: serial("id").primaryKey(), voucher_number: varchar("voucher_number", { length: 50 }).notNull().unique(),
+  inventory_id: integer("inventory_id").notNull().unique().references(() => factory_inventory.id, { onDelete: "restrict" }),
+  quantity_kg: decimal("quantity_kg", { precision: 14, scale: 2 }).notNull(), notes: text("notes"),
+  created_at: timestamp("created_at", { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+  created_by: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  voided_at: timestamp("voided_at", { withTimezone: true }),
+  voided_by: integer("voided_by").references(() => users.id, { onDelete: "set null" }),
+}, t => [check("factory_opening_balances_quantity_kg_check", sql`${t.quantity_kg} > 0`)]);
+export const factory_order_closures = pgTable("factory_order_closures", {
+  production_order_id: integer("production_order_id").primaryKey().references(() => factory_execution.production_order_id, { onDelete: "cascade" }),
+  basis: varchar("basis", { length: 20 }).notNull(), basis_kg: decimal("basis_kg", { precision: 14, scale: 2 }).notNull(),
+  received_kg: decimal("received_kg", { precision: 14, scale: 2 }).notNull(), waste_kg: decimal("waste_kg", { precision: 14, scale: 2 }).notNull(),
+  reason: text("reason").notNull(),
+  closed_at: timestamp("closed_at", { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
+  closed_by: integer("closed_by").references(() => users.id, { onDelete: "set null" }),
+});

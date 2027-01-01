@@ -512,6 +512,8 @@ async function assertProductCanTransfer(tx: any, productId: number, customerId: 
       sql`${orders.customer_id} IS DISTINCT FROM ${customerId}`,
     )).limit(1);
   if (conflict) throw orderError("لا يمكن نقل المنتج؛ فهو مرتبط بطلب إنتاج لعميل آخر", 409);
+  const opening = await tx.execute(sql`SELECT 1 FROM factory_inventory WHERE customer_product_id=${productId} AND production_order_id IS NULL AND quantity_kg>0 LIMIT 1`);
+  if (opening.rows.length) throw orderError("لا يمكن نقل المنتج؛ له رصيد افتتاحي في المستودع", 409);
 }
 
 async function validateUserRoleGrant(

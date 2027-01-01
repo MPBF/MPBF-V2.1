@@ -102,14 +102,7 @@ export class ProductionExecutionService {
         throw new ProductionError("أمر الإنتاج مكتمل أو مغلق مسبقاً", "This production order is already completed or closed.");
       if (["cancelled", "archived"].includes(order.order_status))
         throw new ProductionError("لا يمكن إقفال أمر إنتاج لطلب ملغي أو مؤرشف", "Cannot force-complete a production order on a cancelled or archived order.");
-      const closed_rolls = await forceCompleteLockedProductionOrder(tx, order, actor.id);
-      const parentDone = await rows<{ id: number }>(tx, `UPDATE orders SET status='completed'
-        WHERE id=$1 AND status IN ('for_production','in_production','waiting','on_hold','paused')
-          AND NOT EXISTS(SELECT 1 FROM production_orders WHERE order_id=$1 AND status NOT IN ('completed','cancelled','archived'))
-        RETURNING id`, [order.order_id]);
-      if (parentDone.length)
-        queueEvent(tx, "order.status_changed", { order_id: order.order_id, previous_status: order.order_status, status: "completed" });
-      return { production_order_id: id, completed: true, closed_rolls, parent_order_completed: parentDone.length > 0 };
+      return { production_order_id: id, completed: true, ...await closeProductionOrder(tx, order, actor.id) };
     });
   }
   forceCompleteCustomerOrder(actor: ProductionUser, id: number, input: { request_id: string }) {
@@ -275,6 +268,17 @@ async function forceCompleteLockedProductionOrder(tx: Connection, order: LockedO
   }
   await tx.query("DELETE FROM factory_queues WHERE production_order_id=$1", [order.id]);
   return closedRolls;
+}
+/** Force-closes one locked production order and completes its customer order when nothing else is open. */
+export async function closeProductionOrder(tx: Connection, order: LockedOrder, actorId: number) {
+  const closed_rolls = await forceCompleteLockedProductionOrder(tx, order, actorId);
+  const parentDone = await rows<{ id: number }>(tx, `UPDATE orders SET status='completed'
+    WHERE id=$1 AND status IN ('for_production','in_production','waiting','on_hold','paused')
+      AND NOT EXISTS(SELECT 1 FROM production_orders WHERE order_id=$1 AND status NOT IN ('completed','cancelled','archived'))
+    RETURNING id`, [order.order_id]);
+  if (parentDone.length)
+    queueEvent(tx, "order.status_changed", { order_id: order.order_id, previous_status: order.order_status, status: "completed" });
+  return { closed_rolls, parent_order_completed: parentDone.length > 0 };
 }
 async function recompute(tx: Connection, order: LockedOrder) {
   const exec = await execution(tx, order.id);
