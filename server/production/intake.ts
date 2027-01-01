@@ -1,5 +1,5 @@
 import { isPlasticRoll, kgHundredths, kgString, type ProductionUser } from "../../shared/production";
-import { completedStage, type DirectReceiptResult, type IntakeOrder, type IntakeProduct, type OpeningBalance, type StageTotals } from "../../shared/stock-intake";
+import { completedStage, type DirectReceiptResult, type IntakeCustomer, type IntakeOrder, type IntakeProduct, type OpeningBalance, type StageTotals } from "../../shared/stock-intake";
 import { execution, lockOrders, mutate, one, permission, productSnapshot, ProductionError, queueEvent, rows,
   type Connection, type ConnectionPool, type LockedOrder } from "./core";
 import { closeProductionOrder } from "./execution";
@@ -22,7 +22,13 @@ const stageTotals = `
 export type DirectReceiptInput = {
   request_id: string; production_order_id: number; quantity_kg?: string; reason: string; close: boolean;
 };
-export type OpeningInput = { request_id: string; notes?: string; items: { customer_product_id: number; quantity_kg: string }[] };
+export type OpeningInput = { request_id: string; date: string; notes?: string; items: { customer_product_id: number; quantity_kg: string }[] };
+
+async function nextVoucher(tx: Connection) {
+  const { next } = await one<{ next: number }>(tx, `SELECT (COALESCE(MAX(substring(voucher_number FROM '^SB-([0-9]+)$')::bigint),0)+1)::int "next"
+    FROM factory_opening_balances`);
+  return `SB-${String(next).padStart(3, "0")}`;
+}
 
 export class StockIntakeService {
   constructor(readonly pool: ConnectionPool) {}
@@ -89,37 +95,51 @@ export class StockIntakeService {
     }
   }
 
-  products(actor: ProductionUser, search = "") {
+  customers(actor: ProductionUser) {
     permission(actor, "manage_finished_warehouse");
-    return this.read(tx => rows<IntakeProduct>(tx, `SELECT cp.id,c.name customer_name,c.name_ar customer_name_ar,
-      i.name item_name,i.name_ar item_name_ar,cp.size_caption,
+    return this.read(tx => rows<IntakeCustomer>(tx, `SELECT c.id,c.name,c.name_ar FROM customers c
+      WHERE EXISTS(SELECT 1 FROM customer_products cp WHERE cp.customer_id=c.id AND cp.item_id IS NOT NULL)
+      ORDER BY c.name_ar,c.name,c.id`));
+  }
+
+  products(actor: ProductionUser, customerId: string) {
+    permission(actor, "manage_finished_warehouse");
+    return this.read(tx => rows<IntakeProduct>(tx, `SELECT cp.id,i.name item_name,i.name_ar item_name_ar,cp.size_caption,
+      cp.thickness::text,mb.name color,mb.name_ar color_ar,
       (SELECT count(*)::int FROM production_orders p JOIN orders o ON o.id=p.order_id WHERE p.customer_product_id=cp.id
         AND p.status IN ('pending','active') AND o.archived_at IS NULL AND o.status IN ('for_production','in_production')) open_orders
-      FROM customer_products cp JOIN customers c ON c.id=cp.customer_id JOIN items i ON i.id=cp.item_id
-      WHERE $1='' OR concat_ws(' ',c.id,c.name,c.name_ar,i.name,i.name_ar,cp.size_caption,cp.id::text) ILIKE $2
-      ORDER BY c.name_ar,c.name,cp.id LIMIT 30`, [search, like(search)]));
+      FROM customer_products cp JOIN items i ON i.id=cp.item_id LEFT JOIN master_batch_colors mb ON mb.id=cp.master_batch_id
+      WHERE cp.customer_id=$1 ORDER BY i.name_ar,i.name,cp.size_caption,cp.id`, [customerId]));
+  }
+
+  nextOpeningNumber(actor: ProductionUser) {
+    permission(actor, "manage_finished_warehouse");
+    return this.read(async tx => ({ voucher_number: await nextVoucher(tx) }));
   }
 
   openings(actor: ProductionUser) {
     permission(actor, "view_finished_inventory", "manage_finished_warehouse");
-    return this.read(tx => rows<OpeningBalance>(tx, `SELECT ob.id,ob.voucher_number,ob.quantity_kg::text,ob.notes,ob.created_at,ob.voided_at,
-      c.name customer_name,c.name_ar customer_name_ar,i.name item_name,i.name_ar item_name_ar,cp.size_caption,
+    return this.read(tx => rows<OpeningBalance>(tx, `SELECT ob.id,ob.voucher_number,ob.line_number,ob.voucher_date::text,ob.quantity_kg::text,
+      ob.notes,ob.created_at,ob.voided_at,COALESCE(NULLIF(u.display_name_ar,''),NULLIF(u.display_name,''),u.username) created_by_name,
+      c.id customer_id,c.name customer_name,c.name_ar customer_name_ar,i.name item_name,i.name_ar item_name_ar,cp.size_caption,
+      cp.thickness::text,mb.name color,mb.name_ar color_ar,
       ob.voided_at IS NULL AND inv.quantity_kg=ob.quantity_kg voidable
       FROM factory_opening_balances ob JOIN factory_inventory inv ON inv.id=ob.inventory_id
       JOIN customer_products cp ON cp.id=inv.customer_product_id JOIN customers c ON c.id=cp.customer_id
-      LEFT JOIN items i ON i.id=inv.item_id ORDER BY ob.id DESC LIMIT 2000`));
+      LEFT JOIN items i ON i.id=inv.item_id LEFT JOIN master_batch_colors mb ON mb.id=cp.master_batch_id
+      LEFT JOIN users u ON u.id=ob.created_by ORDER BY ob.id DESC LIMIT 5000`));
   }
 
   addOpenings(actor: ProductionUser, input: OpeningInput) {
     permission(actor, "manage_finished_warehouse");
     return mutate(this.pool, actor, "opening-balance", input, async tx => {
       if (!input.items.length || input.items.length > 100) throw new ProductionError("أضف من منتج إلى 100 منتج.", "Add 1 to 100 products.", 400);
+      const { today } = await one<{ today: string }>(tx, "SELECT (clock_timestamp() AT TIME ZONE 'Asia/Riyadh')::date::text today");
+      if (input.date > today) throw new ProductionError("تاريخ السند لا يكون في المستقبل.", "The voucher date cannot be in the future.", 400);
       const destination = await finishedHall(tx);
       // finishedHall holds the lock that also serializes the opening voucher numbers.
-      let { next } = await one<{ next: number }>(tx, `SELECT (COALESCE(MAX(substring(voucher_number FROM '^FP-Open([0-9]+)$')::bigint),0)+1)::int "next"
-        FROM factory_opening_balances`);
-      const vouchers: string[] = [];
-      for (const item of input.items) {
+      const voucher = await nextVoucher(tx);
+      for (const [index, item] of input.items.entries()) {
         const quantity = kgHundredths(item.quantity_kg);
         if (quantity <= 0n) throw new ProductionError("الكمية يجب أن تكون موجبة.", "Quantity must be positive.", 400);
         const [product] = await rows<{ item_id: string | null }>(tx,
@@ -128,12 +148,10 @@ export class StockIntakeService {
           `Product ${item.customer_product_id} has no item or customer; complete it first.`, 400);
         const balance = await one<{ id: number }>(tx, `INSERT INTO factory_inventory(production_order_id,customer_product_id,item_id,location_id,quantity_kg)
           VALUES(NULL,$1,$2,$3,$4) RETURNING id`, [item.customer_product_id, product.item_id, destination, kgString(quantity)]);
-        const voucher = `FP-Open${String(next++).padStart(4, "0")}`;
-        await tx.query("INSERT INTO factory_opening_balances(voucher_number,inventory_id,quantity_kg,notes,created_by) VALUES($1,$2,$3,$4,$5)",
-          [voucher, balance.id, kgString(quantity), input.notes?.trim() || null, actor.id]);
-        vouchers.push(voucher);
+        await tx.query(`INSERT INTO factory_opening_balances(voucher_number,line_number,voucher_date,inventory_id,quantity_kg,notes,created_by)
+          VALUES($1,$2,$3,$4,$5,$6,$7)`, [voucher, index + 1, input.date, balance.id, kgString(quantity), input.notes?.trim() || null, actor.id]);
       }
-      return { vouchers };
+      return { voucher_number: voucher };
     });
   }
 

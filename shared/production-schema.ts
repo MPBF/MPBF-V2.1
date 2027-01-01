@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, serial, integer, varchar, text, boolean, timestamp, decimal, jsonb, unique, uniqueIndex, index, check, foreignKey, uuid } from "drizzle-orm/pg-core";
+import { pgTable, serial, integer, varchar, text, boolean, timestamp, decimal, date, jsonb, unique, uniqueIndex, index, check, foreignKey, uuid } from "drizzle-orm/pg-core";
 import { customer_products, production_orders, items, machines, users, customers } from "./schema";
 import type { ProductSnapshot } from "./production";
 
@@ -133,14 +133,16 @@ export const factory_delivery_movements = pgTable("factory_delivery_movements", 
 },t=>[check("factory_delivery_movements_quantity_kg_check",sql`${t.quantity_kg}>0`),
   index("factory_delivery_movements_inventory").on(t.inventory_id,t.id)]);
 export const factory_opening_balances = pgTable("factory_opening_balances", {
-  id: serial("id").primaryKey(), voucher_number: varchar("voucher_number", { length: 50 }).notNull().unique(),
+  id: serial("id").primaryKey(), voucher_number: varchar("voucher_number", { length: 50 }).notNull(), line_number: integer("line_number").notNull().default(1),
+  voucher_date: date("voucher_date").notNull().default(sql`((clock_timestamp() AT TIME ZONE 'Asia/Riyadh')::date)`),
   inventory_id: integer("inventory_id").notNull().unique().references(() => factory_inventory.id, { onDelete: "restrict" }),
   quantity_kg: decimal("quantity_kg", { precision: 14, scale: 2 }).notNull(), notes: text("notes"),
   created_at: timestamp("created_at", { withTimezone: true }).default(sql`clock_timestamp()`).notNull(),
   created_by: integer("created_by").references(() => users.id, { onDelete: "set null" }),
   voided_at: timestamp("voided_at", { withTimezone: true }),
   voided_by: integer("voided_by").references(() => users.id, { onDelete: "set null" }),
-}, t => [check("factory_opening_balances_quantity_kg_check", sql`${t.quantity_kg} > 0`)]);
+}, t => [check("factory_opening_balances_quantity_kg_check", sql`${t.quantity_kg} > 0`),
+  uniqueIndex("factory_opening_balances_voucher_line").on(t.voucher_number, t.line_number)]);
 export const factory_order_closures = pgTable("factory_order_closures", {
   production_order_id: integer("production_order_id").primaryKey().references(() => factory_execution.production_order_id, { onDelete: "cascade" }),
   basis: varchar("basis", { length: 20 }).notNull(), basis_kg: decimal("basis_kg", { precision: 14, scale: 2 }).notNull(),
