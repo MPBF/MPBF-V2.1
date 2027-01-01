@@ -205,6 +205,8 @@ const english: Record<string, string> = {
   "الصنف": "Product item",
   "الصنف:": "Item:",
   "جميع الأصناف": "All product items",
+  "تصحيح البيانات": "Correct data",
+  "رجوع إلى الجدول": "Back to table",
   "جميع الأوزان": "All weights",
   "وزن العبوة": "Package weight",
   "غيّر البحث أو الفلاتر.": "Change the search or filters.",

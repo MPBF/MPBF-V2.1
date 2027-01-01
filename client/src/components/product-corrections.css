@@ -1,0 +1,11 @@
+.pc-panel { padding: 14px; display: grid; gap: 12px; min-width: 0; }
+.pc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pc-bar input, .pc-bar select { min-height: 44px; flex: 1 1 180px; max-width: 320px; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: var(--theme-app-field-input-surface); color: inherit; }
+.pc-scroll { overflow-x: auto; min-width: 0; }
+.pc-facings { max-height: 320px; overflow-y: auto; }
+.pc-scroll table { width: 100%; min-width: 720px; font-size: 12px; }
+.pc-scroll th, .pc-scroll td { padding: 5px 4px; text-align: center; }
+.pc-scroll small { display: block; font-size: 10px; color: var(--muted); }
+.pc-scroll td input:not([type="checkbox"]) { width: 72px; min-height: 36px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; background: var(--theme-app-field-input-surface); color: inherit; }
+.pc-done { color: var(--teal); font-weight: 700; }
+.pc-bad { color: var(--danger); font-weight: 700; }
