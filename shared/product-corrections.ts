@@ -17,3 +17,6 @@ export function packageWeightProblem(row: { unit_weight_kg?: unknown; unit_quant
   const calculated = packageWeight(row.unit_weight_kg, row.unit_quantity);
   return calculated !== null && Math.abs(calculated - saved) >= 0.005 ? "mismatch" : null;
 }
+
+/** Drops all-zero decimals from a size text (60.00X110 -> 60X110); real fractions such as 45.72 stay. */
+export const trimZeroDecimals = (size: string) => size.replace(/(\d)\.0+(?!\d)/g, "$1");
