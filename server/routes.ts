@@ -9,7 +9,7 @@ import { ORDER_PRODUCTION_RELEASE_STATUSES } from "../shared/order-production-re
 import { ORDER_ACTIVE_STATUSES, ORDER_DISPLAY_FILTERS, ORDER_DISPLAY_FOLDERS, ORDER_FILTER_STATUSES, ORDER_STATUS_FILTERS, ORDER_WORKSPACE_ACTIONS, ORDER_WORKSPACE_STATUSES } from "../shared/order-workspace";
 import { applyOrderActions, moveOrderFolders, orderFolderCounts, orderStatusCounts } from "./order-workspace";
 import { order_display_folder_assignments } from "../shared/schema";
-import { and, asc, count, desc, eq, getTableColumns, ilike, inArray, isNull, or, aliasedTable, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, ilike, inArray, isNull, isNotNull, or, aliasedTable, sql } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import { z } from "zod";
 import {
@@ -1482,6 +1482,20 @@ router.get("/customer-products/form-options", customerProductsRead, async (_req,
   } catch (error) { next(error); }
 });
 
+router.get("/customer-products/filter-options", customerProductsRead, async (_req, res, next) => {
+  try {
+    const [itemRows, weightRows] = await Promise.all([
+      db.selectDistinct({ id: items.id, name: items.name, name_ar: items.name_ar })
+        .from(customer_products).innerJoin(items, eq(customer_products.item_id, items.id))
+        .orderBy(asc(items.name_ar), asc(items.id)),
+      db.selectDistinct({ weight: customer_products.package_weight_kg }).from(customer_products)
+        .where(isNotNull(customer_products.package_weight_kg))
+        .orderBy(asc(customer_products.package_weight_kg)),
+    ]);
+    res.json({ items: itemRows, package_weights: weightRows.map((row) => row.weight) });
+  } catch (error) { next(error); }
+});
+
 // Item readers need classification labels for filtering, not category-management
 // access. Keep this lookup narrow and retain the existing category CRUD guards.
 router.get("/items/category-options", itemsRead, async (req, res, next) => {
@@ -1524,6 +1538,8 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
           customers.name, customers.name_ar, categories.name, categories.name_ar,
           items.name, items.name_ar, master_batch_colors.name, master_batch_colors.name_ar,
         ].map((column) => ilike(column, term));
+        const itemId = parsed(z.string().trim().max(20).optional(), req.query.item_id);
+        const packageWeight = parsed(z.string().regex(/^\d{1,6}(\.\d{1,2})?$/).optional(), req.query.package_weight);
         rows = await db.select({
           ...getTableColumns(customer_products),
           customer_name: customers.name,
@@ -1540,7 +1556,11 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
           .leftJoin(categories, eq(customer_products.category_id, categories.id))
           .leftJoin(items, eq(customer_products.item_id, items.id))
           .leftJoin(master_batch_colors, eq(customer_products.master_batch_id, master_batch_colors.id))
-          .where(search ? or(...conditions) : undefined)
+          .where(and(
+            itemId ? eq(customer_products.item_id, itemId) : undefined,
+            packageWeight ? eq(customer_products.package_weight_kg, packageWeight) : undefined,
+            search ? or(...conditions) : undefined,
+          ))
           .orderBy(desc(customer_products.id)).limit(limit).offset(offset);
       } else if (path === "orders") {
         const folder = z.enum(ORDER_DISPLAY_FILTERS).optional().parse(req.query.display_folder);

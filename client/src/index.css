@@ -182,6 +182,16 @@ tr:hover td { background:var(--theme-app-search-surface); }
 .color-stack span { display:block; max-width:90px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px; font-weight:600; }
 .input-with-preview { display:flex; align-items:center; gap:8px; }.input-with-preview input { flex:1; min-width:0; }.color-preview { width:28px; height:28px; flex:0 0 28px; border:1px solid var(--theme-app-color-preview-border); border-radius:50%; }
 .mobile-cards { display:none; }
+/* Keeps every product column visible beside the sidebar on desktop. */
+@media (min-width:1000px) {
+  table.products-table { min-width:0; width:100%; font-size:11px; }
+  table.products-table th, table.products-table td { min-width:0; width:auto; max-width:none; padding:6px 3px; }
+  table.products-table .compact-customer strong { font-size:12px; white-space:normal; }
+  table.products-table .cell-sub { font-size:10px; }
+  table.products-table .column-combined, table.products-table .column-numeric { white-space:normal; }
+  table.products-table .actions { flex-wrap:wrap; gap:0; justify-content:center; min-width:56px; }
+  table.products-table .actions .btn { padding:4px; min-height:28px; min-width:28px; }
+}
 .order-production-list { display:grid; gap:6px; min-width:0; }
 .order-production-item { display:flex; align-items:center; flex-wrap:wrap; gap:3px 10px; padding:6px 0; border-bottom:1px solid var(--line); font-size:12px; white-space:normal; }
 .order-production-item:last-child { border-bottom:0; }
