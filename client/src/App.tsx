@@ -431,9 +431,10 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
   const [workspaceError, setWorkspaceError] = useState("");
   const [folderCountsVersion, setFolderCountsVersion] = useState(0);
   const [itemFilter, setItemFilter] = useState("");
+  const [productCategoryFilter, setProductCategoryFilter] = useState("");
   const [weightFilter, setWeightFilter] = useState("");
   const [creatorFilter, setCreatorFilter] = useState("");
-  const [productFilters, setProductFilters] = useState<{ items: Row[]; package_weights: string[]; creators?: Row[] }>({ items: [], package_weights: [] });
+  const [productFilters, setProductFilters] = useState<{ categories?: Row[]; items: Row[]; package_weights: string[]; creators?: Row[] }>({ items: [], package_weights: [] });
   useEffect(() => {
     if (kind !== "products") return;
     let active = true;
@@ -448,7 +449,7 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
   const requestGate = useRef(createLatestRequestGate());
   const activeFolder = kind === "orders" && displayFolder !== "all" ? displayFolder : undefined;
   const activeStatus = kind === "orders" ? statusFilter : undefined;
-  const activeKey = `${cfg.path}|${search}|${page}|${activeFolder || "all"}|${activeStatus || "all"}|${activeCategoryId || "all"}|${itemFilter}|${weightFilter}|${creatorFilter}|${refreshToken}`;
+  const activeKey = `${cfg.path}|${search}|${page}|${activeFolder || "all"}|${activeStatus || "all"}|${activeCategoryId || "all"}|${productCategoryFilter}|${itemFilter}|${weightFilter}|${creatorFilter}|${refreshToken}`;
   const rows = resultKey === activeKey ? loadedRows : [];
   const busy = busyState || resultKey !== activeKey;
   const load = useCallback(() => {
@@ -457,7 +458,7 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
     setBusy(true);
     setResultKey("");
     setError("");
-    void runLatestRequest(requestGate.current, request, listPage(cfg.path, search, page * LIST_PAGE_SIZE, LIST_PAGE_SIZE, activeFolder, activeCategoryId, activeStatus, kind === "products" ? { item_id: itemFilter, package_weight: weightFilter, created_by: creatorFilter } : undefined), {
+    void runLatestRequest(requestGate.current, request, listPage(cfg.path, search, page * LIST_PAGE_SIZE, LIST_PAGE_SIZE, activeFolder, activeCategoryId, activeStatus, kind === "products" ? { category_id: productCategoryFilter, item_id: itemFilter, package_weight: weightFilter, created_by: creatorFilter } : undefined), {
       onSuccess: (value) => {
         setRows(value.map((row, index) => ({ ...row, __sequence: page * LIST_PAGE_SIZE + index + 1 })));
         setResultKey(requestKey);
@@ -469,7 +470,7 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
       },
       onSettled: () => setBusy(false),
     });
-  }, [activeKey, activeFolder, activeStatus, activeCategoryId, cfg.path, page, search, kind, itemFilter, weightFilter, creatorFilter]);
+  }, [activeKey, activeFolder, activeStatus, activeCategoryId, cfg.path, page, search, kind, productCategoryFilter, itemFilter, weightFilter, creatorFilter]);
   const latestLoad = useRef(load);
   latestLoad.current = load;
   useEffect(() => {
@@ -693,34 +694,38 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
         onDelete={deleteWorkspaceOrders}
         onArchive={archiveWorkspaceOrders}
       />}
-      {kind !== "orders" && <div className="panel-head">
+      {kind === "products" && <div className="product-filters">
+        <div className="tools product-filters__search">{searchInput}</div>
+        <label><span>{translate("التصنيف")}</span>
+          <select value={productCategoryFilter} onChange={(event) => { setProductCategoryFilter(event.target.value); setItemFilter(""); setPage(0); setEdit(null); }}>
+            <option value="">{translate("جميع التصنيفات")}</option>
+            {productFilters.categories?.map((category) => <option value={String(category.id)} key={category.id}>{localizedName(category.name_ar, category.name, String(category.id))}</option>)}
+          </select>
+        </label>
+        <label><span>{translate("الصنف")}</span>
+          <select value={itemFilter} onChange={(event) => { setItemFilter(event.target.value); setPage(0); setEdit(null); }}>
+            <option value="">{translate("جميع الأصناف")}</option>
+            {productFilters.items.filter((item) => !productCategoryFilter || item.category_ids?.includes(productCategoryFilter)).map((item) => <option value={String(item.id)} key={item.id}>{localizedName(item.name_ar, item.name, String(item.id))}</option>)}
+          </select>
+        </label>
+        <label><span>{translate("وزن العبوة")}</span>
+          <select value={weightFilter} onChange={(event) => { setWeightFilter(event.target.value); setPage(0); setEdit(null); }}>
+            <option value="">{translate("جميع الأوزان")}</option>
+            {productFilters.package_weights.map((weight) => <option value={weight} key={weight}>{fmtNumber(weight, 2, "كجم")}</option>)}
+          </select>
+        </label>
+        <label><span>{translate("أضافه")}</span>
+          <select value={creatorFilter} onChange={(event) => { setCreatorFilter(event.target.value); setPage(0); setEdit(null); }}>
+            <option value="">{translate("جميع المستخدمين")}</option>
+            <option value="system">{translate("النظام")}</option>
+            {productFilters.creators?.map((user) => <option value={String(user.id)} key={user.id}>{localizedName(user.name_ar, user.name, user.username)}</option>)}
+          </select>
+        </label>
+      </div>}
+      {kind !== "orders" && kind !== "products" && <div className="panel-head">
         <div><h3>{translate("سجل")}{" "}{cfg.title}</h3><small className="muted-text">{translate("السجلات المعروضة من البيانات المحملة")}</small></div>
-        {kind !== "orders" && <div className={kind === "items" || kind === "products" ? "tools entity-tools-categories" : "tools"}>
+        {kind !== "orders" && <div className={kind === "items" ? "tools entity-tools-categories" : "tools"}>
           {searchInput}
-          {kind === "products" && <>
-            <div className="entity-category-filter">
-              <label htmlFor="products-item-filter">{translate("الصنف")}</label>
-              <select id="products-item-filter" value={itemFilter} onChange={(event) => { setItemFilter(event.target.value); setPage(0); setEdit(null); }}>
-                <option value="">{translate("جميع الأصناف")}</option>
-                {productFilters.items.map((item) => <option value={String(item.id)} key={item.id}>{localizedName(item.name_ar, item.name, String(item.id))}</option>)}
-              </select>
-            </div>
-            <div className="entity-category-filter">
-              <label htmlFor="products-weight-filter">{translate("وزن العبوة")}</label>
-              <select id="products-weight-filter" value={weightFilter} onChange={(event) => { setWeightFilter(event.target.value); setPage(0); setEdit(null); }}>
-                <option value="">{translate("جميع الأوزان")}</option>
-                {productFilters.package_weights.map((weight) => <option value={weight} key={weight}>{fmtNumber(weight, 2, "كجم")}</option>)}
-              </select>
-            </div>
-            <div className="entity-category-filter">
-              <label htmlFor="products-creator-filter">{translate("أضافه")}</label>
-              <select id="products-creator-filter" value={creatorFilter} onChange={(event) => { setCreatorFilter(event.target.value); setPage(0); setEdit(null); }}>
-                <option value="">{translate("جميع المستخدمين")}</option>
-                {productFilters.creators?.map((user) => <option value={String(user.id)} key={user.id}>{localizedName(user.name_ar, user.name, user.username)}</option>)}
-                <option value="unknown">{translate("غير مسجل (منتجات سابقة)")}</option>
-              </select>
-            </div>
-          </>}
           {kind === "items" && <div className="entity-category-filter">
             <label htmlFor="items-category-filter">{translate("التصنيف")}</label>
             <select id="items-category-filter" value={activeCategoryId || ""} disabled={categoriesBusy || Boolean(categoriesError)} onChange={(event) => {
@@ -742,7 +747,7 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
         <span>{categoriesError}</span>
         <button className="btn btn-muted" type="button" onClick={() => setCategoriesRetry((retry) => retry + 1)}>{translate("إعادة المحاولة")}</button>
       </div>}
-      {busy ? <div style={{ padding: 20, display: "grid", gap: 12 }} aria-busy="true">{[1, 2, 3, 4].map((i) => <div className="skeleton" key={i} />)}</div> : rows.length === 0 ? <div className="empty"><strong>{translate("لا توجد سجلات مطابقة")}</strong>{translate(itemFilter || weightFilter || creatorFilter || search ? "غيّر البحث أو الفلاتر." : "ابدأ بإضافة أول سجل لهذا القسم.")}</div> : <div className="table-wrap">
+      {busy ? <div style={{ padding: 20, display: "grid", gap: 12 }} aria-busy="true">{[1, 2, 3, 4].map((i) => <div className="skeleton" key={i} />)}</div> : rows.length === 0 ? <div className="empty"><strong>{translate("لا توجد سجلات مطابقة")}</strong>{translate(productCategoryFilter || itemFilter || weightFilter || creatorFilter || search ? "غيّر البحث أو الفلاتر." : "ابدأ بإضافة أول سجل لهذا القسم.")}</div> : <div className="table-wrap">
         <table className={kind === "orders" ? "order-table" : kind === "products" ? "products-table" : undefined}>
           <thead><tr>{kind === "orders" ? <>
             <th className="order-number-column"><div className="order-heading">{writable && <OrderSelectionBox label={translate("حدد الصفحة الحالية")} checked={rows.length > 0 && rows.every((row) => selectedOrderIds.includes(Number(row.id)))} onChange={selectPageOrders} />}<span>{translate("رقم الطلب")} / {translate("العميل")}</span></div></th>
@@ -765,7 +770,7 @@ function EntityPage({ kind, user, refreshToken = 0, showHero = true }: { kind: s
           </article>;
           const primary = visibleCols.find((c) => c.priority) || visibleCols[0];
           const subtitle = primary.secondaryKey || primary.secondaryRelation ? null : visibleCols.find((c) => c !== primary && c.kind === "relation");
-          return <article className="entity-card" key={row.id ?? index}><strong>{renderCell(row, primary)}</strong><small>{primary.secondaryKey || primary.secondaryRelation ? secondaryValue(row, primary) : displayValue(row, subtitle || visibleCols.find((c) => c !== primary) || primary)}</small>{visibleCols.filter((c) => c !== primary && c !== subtitle).slice(0, cfg.mobileColumnLimit ?? 4).map((field) => <div className="card-line" key={field.key}><span>{field.label}</span><b>{renderCell(row, field)}</b></div>)}{showActions && rowActions(row, true)}</article>;
+          return <article className="entity-card" key={row.id ?? index}><strong>{renderCell(row, primary)}</strong>{!primary.topKey && <small>{primary.secondaryKey || primary.secondaryRelation ? secondaryValue(row, primary) : displayValue(row, subtitle || visibleCols.find((c) => c !== primary) || primary)}</small>}{visibleCols.filter((c) => c !== primary && c !== subtitle).slice(0, cfg.mobileColumnLimit ?? 4).map((field) => <div className="card-line" key={field.key}><span>{field.label}</span><b>{renderCell(row, field)}</b></div>)}{showActions && rowActions(row, true)}</article>;
         })}</div>
       </div>}
       {!busy && (page > 0 || rows.length === LIST_PAGE_SIZE) && <nav className="list-pagination" aria-label={`${translate("صفحات")} ${cfg.title}`}>
