@@ -460,8 +460,8 @@ export default function FinishedInventory({ user, language, refresh, reload }: P
               const checked = selected.includes(item.id);
               const allowed = selectable(item) && (checked || selected.length < 100);
               return <article className="warehouse-order-card" key={item.id}>
-                <header><div><span className="warehouse-order-number">{item.production_order_number}</span><small>{t.order}: {item.order_number}</small></div>
-                  <span className={`warehouse-order-state${complete ? " complete" : ""}`}>{item.is_opening ? (language === "en" ? "Opening" : "رصيد افتتاحي") : complete ? t.complete : t.incomplete}</span></header>
+                <header><div><span className="warehouse-order-number"><bdi>{item.production_order_number}</bdi></span>{!item.is_opening && <small>{t.order}: {item.order_number}</small>}</div>
+                  <span className={`warehouse-order-state${complete ? " complete" : ""}`}>{item.is_opening ? (language === "en" ? "Opening" : "افتتاحي") : complete ? t.complete : t.incomplete}</span></header>
                 <div className="warehouse-order-product"><strong>{nameOf(item, language)}</strong><span>{customerOfStock(item, language)}</span></div>
                 {canWrite && <label className="warehouse-order-select"><input type="checkbox" checked={checked} disabled={!allowed} onChange={event => toggle(item, event.target.checked)} /><span>{t.select}</span></label>}
                 <div className="warehouse-order-metrics">

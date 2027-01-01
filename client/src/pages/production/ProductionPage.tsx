@@ -939,10 +939,14 @@ function Hall({state,user,language,reload}:{state:ProductionState;user:Productio
 function Warehouse({state,user,language,reload}:{state:ProductionState;user:ProductionUser;language:string;reload:()=>Promise<void>}) {
   const locations=state.locations;
   return <>
-    <div className="warehouse-summary">
-      <div className="prod-grid"><Metric label={text("balances",language)} value={number(state.totals?.inventory??0,language,0)} unit={text("balanceUnits",language)}/><Metric label={text("movements",language)} value={number(state.totals?.movements??0,language,0)} unit={text("movementUnits",language)}/><Metric label={text("vouchers",language)} value={number(state.totals?.receipts??0,language,0)} unit={text("voucherUnits",language)}/></div>
-      <div className="prod-grid"><Metric label={language==="en"?"Total inventory weight":"إجمالي وزن المخزون"} value={`${number(state.totals?.inventory_kg??0,language)} kg`}/></div>
-    </div>
+    <dl className="warehouse-stat-strip">
+      {[
+        [text("balances",language), number(state.totals?.inventory??0,language,0)],
+        [language==="en"?"Total inventory weight":"إجمالي وزن المخزون", `${number(state.totals?.inventory_kg??0,language)} kg`],
+        [text("movements",language), number(state.totals?.movements??0,language,0)],
+        [text("vouchers",language), number(state.totals?.receipts??0,language,0)],
+      ].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+    </dl>
      <FinishedInventory user={user} language={language} refresh={state} reload={reload}/>
      <ProductionHistory kind="receipts" title={text("vouchers",language)} language={language} locations={locations} refresh={state} presentation="cards"/>
     <ProductionHistory kind="movements" title={text("movements",language)} language={language} locations={locations} refresh={state}/>

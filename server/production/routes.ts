@@ -219,14 +219,22 @@ router.post("/intake/direct-receipts", handler(async (req, res) => {
 }));
 router.get("/intake/products", handler(async (req, res) => {
   res.setHeader("Cache-Control", "private, no-store");
-  res.json(await intake.products(req.user!, safeText(120).parse(req.query.search ?? "")));
+  res.json(await intake.products(req.user!, z.string().trim().min(1).max(20).parse(req.query.customer_id)));
+}));
+router.get("/intake/customers", handler(async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json(await intake.customers(req.user!));
+}));
+router.get("/intake/opening-number", handler(async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json(await intake.nextOpeningNumber(req.user!));
 }));
 router.get("/intake/openings", handler(async (req, res) => {
   res.setHeader("Cache-Control", "private, no-store");
   res.json(await intake.openings(req.user!));
 }));
 router.post("/intake/openings", handler(async (req, res) => {
-  res.json(await intake.addOpenings(req.user!, request.extend({ notes: safeText(2000).optional(),
+  res.json(await intake.addOpenings(req.user!, request.extend({ date: z.string().date(), notes: safeText(2000).optional(),
     items: z.array(z.object({ customer_product_id: id, quantity_kg: weight }).strict()).min(1).max(100) }).strict().parse(req.body)));
 }));
 router.post("/intake/openings/:id/void", handler(async (req, res) => { res.json(await intake.voidOpening(req.user!, id.parse(req.params.id), request.parse(req.body))); }));

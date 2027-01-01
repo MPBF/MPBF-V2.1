@@ -20,14 +20,17 @@ export type IntakeOrder = StageTotals & {
   customer_name_ar: string | null; item_name: string | null; item_name_ar: string | null; size_caption: string | null;
   final_quantity_kg: string; received_kg: string; basis: CompletedStage; basis_kg: string;
 };
+export type IntakeCustomer = { id: string; name: string | null; name_ar: string | null };
 export type IntakeProduct = {
-  id: number; customer_name: string | null; customer_name_ar: string | null; item_name: string | null;
-  item_name_ar: string | null; size_caption: string | null; open_orders: number;
+  id: number; item_name: string | null; item_name_ar: string | null; size_caption: string | null;
+  thickness: string | null; color: string | null; color_ar: string | null; open_orders: number;
 };
 export type OpeningBalance = {
-  id: number; voucher_number: string; quantity_kg: string; notes: string | null; created_at: string; voided_at: string | null;
-  customer_name: string | null; customer_name_ar: string | null; item_name: string | null; item_name_ar: string | null;
-  size_caption: string | null; voidable: boolean;
+  id: number; voucher_number: string; line_number: number; voucher_date: string; quantity_kg: string; notes: string | null;
+  created_at: string; created_by_name: string | null; voided_at: string | null;
+  customer_id: string; customer_name: string | null; customer_name_ar: string | null; item_name: string | null;
+  item_name_ar: string | null; size_caption: string | null; thickness: string | null; color: string | null;
+  color_ar: string | null; voidable: boolean;
 };
 export type DirectReceiptResult = {
   production_order_id: number; voucher_number: string | null; closed: boolean;

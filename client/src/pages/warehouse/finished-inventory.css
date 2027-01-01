@@ -218,3 +218,19 @@
 @media (prefers-reduced-motion: reduce) {
   .production .finished-inventory-skeleton i { animation: none; }
 }
+
+/* Compact figures above the finished stock. */
+.production .warehouse-stat-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; }
+.production .warehouse-stat-strip > div {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; min-width: 0; padding: 8px 12px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+}
+.production .warehouse-stat-strip dt { color: var(--muted); font-size: 11px; }
+.production .warehouse-stat-strip dd { margin: 0; font-size: 16px; font-weight: 800; color: var(--ink); }
+@media (max-width: 760px) { .production .warehouse-stat-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Stock panel: one bordered surface with a tight toolbar. */
+.production .finished-inventory-page .warehouse-finished-view { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: color-mix(in srgb, var(--panel) 60%, transparent); }
+.production .finished-inventory-page .warehouse-finished-view .warehouse-section-kicker { display: none; }
+.production .finished-inventory-page .warehouse-finished-view .warehouse-section-heading { margin-bottom: 8px; align-items: center; }
+.production .finished-inventory-page .warehouse-finished-view .finished-inventory-search { margin-bottom: 10px; }
