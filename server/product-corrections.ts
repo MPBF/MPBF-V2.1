@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { Router } from "express";
 import { z } from "zod";
 
-import { MAX_PACKAGE_KG, MIN_PACKAGE_KG, packageWeight, packageWeightProblem } from "../shared/product-corrections";
+import { MAX_PACKAGE_KG, MIN_PACKAGE_KG, packageWeight, packageWeightProblem, trimZeroDecimals } from "../shared/product-corrections";
 import { requireAnyPermission } from "./auth";
 import { db } from "./db";
 
@@ -25,6 +25,7 @@ export async function listCorrections(executor: Executor) {
       return problem ? [{ ...row, problem }] : [];
     }),
     facings: rows.filter((row) => row.left_facing === null || row.right_facing === null),
+    sizes: rows.filter((row) => row.size_caption !== null && trimZeroDecimals(row.size_caption) !== row.size_caption),
   };
 }
 
@@ -88,6 +89,18 @@ export async function zeroFacings(executor: Executor, body: unknown) {
   return result.rows.length;
 }
 
+// Rewrites the size text only; the stored dimensions and calculated values are not touched.
+export async function trimSizes(executor: Executor, body: unknown) {
+  const parsed = facingInput.safeParse(body);
+  if (!parsed.success) throw fail("لم يتم اختيار سجلات", 400);
+  const result = await executor.execute(sql`
+    UPDATE customer_products SET size_caption = regexp_replace(size_caption, '([0-9])\\.0+(?![0-9])', '\\1', 'g')
+    WHERE id IN (${sql.join(parsed.data.ids.map((id) => sql`${id}`), sql`, `)})
+      AND size_caption ~ '[0-9]\\.0+(?![0-9])'
+    RETURNING id`);
+  return result.rows.length;
+}
+
 export const productCorrectionsRouter = Router();
 const adminOnly = requireAnyPermission("admin");
 
@@ -106,4 +119,7 @@ productCorrectionsRouter.post("/customer-products/corrections/bulk", adminOnly, 
 });
 productCorrectionsRouter.post("/customer-products/corrections/zero-facings", adminOnly, async (req, res, next) => {
   try { res.json({ updated: await zeroFacings(db, req.body) }); } catch (error) { next(error); }
+});
+productCorrectionsRouter.post("/customer-products/corrections/trim-sizes", adminOnly, async (req, res, next) => {
+  try { res.json({ updated: await trimSizes(db, req.body) }); } catch (error) { next(error); }
 });

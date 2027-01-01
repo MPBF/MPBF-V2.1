@@ -1,7 +1,7 @@
 import { Download, Printer, Save } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { MAX_PACKAGE_KG, MIN_PACKAGE_KG, packageWeight, type WeightProblem } from "../../../shared/product-corrections";
+import { MAX_PACKAGE_KG, MIN_PACKAGE_KG, packageWeight, trimZeroDecimals, type WeightProblem } from "../../../shared/product-corrections";
 import { translateError } from "../i18n";
 import { api, latinDigits } from "../lib/app-api";
 import { loadReportBranding } from "../lib/report-branding";
@@ -39,12 +39,13 @@ const downloadFacingBackup = (rows: Product[]) => downloadBackup("facings", "pro
   rows.map((r) => `${r.id},${r.left_facing ?? ""},${r.right_facing ?? ""}`));
 
 export default function ProductCorrections({ refreshToken }: { refreshToken: number }) {
-  const [data, setData] = useState<{ weights: Product[]; facings: Product[] } | null>(null);
+  const [data, setData] = useState<{ weights: Product[]; facings: Product[]; sizes: Product[] } | null>(null);
   const [drafts, setDrafts] = useState<Record<number, Draft>>({});
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [search, setSearch] = useState("");
   const [problem, setProblem] = useState("");
   const [showFacings, setShowFacings] = useState(false);
+  const [showSizes, setShowSizes] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -115,6 +116,23 @@ export default function ProductCorrections({ refreshToken }: { refreshToken: num
     finally { setBusy(false); }
   };
 
+  const backupSizes = (sizes: Product[]) => downloadBackup("sizes", "product_id,size_caption",
+    sizes.map((p) => `${p.id},"${(p.size_caption ?? "").replace(/"/g, '""')}"`));
+
+  const trim = async () => {
+    const sizes = data?.sizes ?? [];
+    if (!sizes.length || !window.confirm(`${tx("إزالة الأصفار العشرية من مقاس هذا العدد من المنتجات:", "Remove zero decimals from the size of this many products:")} ${sizes.length}`)) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      backupSizes(sizes);
+      const result = await api("/customer-products/corrections/trim-sizes", { method: "POST", body: JSON.stringify({ ids: sizes.map((p) => p.id) }) });
+      setMessage(`${tx("تم تحديث المنتجات:", "Products updated:")} ${result.updated}`);
+      setShowSizes(false);
+      await load();
+    } catch (reason) { setError(translateError((reason as Error).message)); }
+    finally { setBusy(false); }
+  };
+
   const print = async () => {
     const target = window.open("", "_blank");
     if (!target) return setError(tx("اسمح بالنوافذ المنبثقة للطباعة", "Allow pop-ups to print"));
@@ -151,6 +169,20 @@ export default function ProductCorrections({ refreshToken }: { refreshToken: num
       {showFacings && <div className="pc-scroll pc-facings"><table>
         <thead><tr><th>#</th><th>{tx("العميل", "Customer")}</th><th>{tx("الصنف", "Item")}</th><th>{tx("المقاس", "Size")}</th><th>{tx("اليمين", "Right")}</th><th>{tx("اليسار", "Left")}</th></tr></thead>
         <tbody>{data.facings.map((p) => <tr key={p.id}><td>{p.id}</td><td>{customer(p)}</td><td>{item(p)}</td><td><bdi>{p.size_caption ?? "—"}</bdi></td><td>{number(p.right_facing)}</td><td>{number(p.left_facing)}</td></tr>)}</tbody>
+      </table></div>}
+      <div className="pc-bar">
+        <strong>{tx("مقاسات بأصفار عشرية:", "Sizes with zero decimals:")} {count(data.sizes.length)}</strong>
+        {data.sizes.length > 0 && <>
+          <button type="button" className="btn btn-muted" onClick={() => setShowSizes(!showSizes)} aria-expanded={showSizes}>{showSizes ? tx("إخفاء القائمة", "Hide list") : tx("عرض المتأثرة", "Show affected")}</button>
+          {showSizes && <>
+            <button type="button" className="btn btn-muted" onClick={() => backupSizes(data.sizes)}><Download size={15} aria-hidden /> {tx("القيم الحالية", "Current values")}</button>
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void trim()}>{tx("إزالة الأصفار", "Remove zeros")}</button>
+          </>}
+        </>}
+      </div>
+      {showSizes && <div className="pc-scroll pc-facings"><table>
+        <thead><tr><th>#</th><th>{tx("العميل", "Customer")}</th><th>{tx("الصنف", "Item")}</th><th>{tx("المقاس الحالي", "Current size")}</th><th>{tx("بعد التصحيح", "Corrected")}</th></tr></thead>
+        <tbody>{data.sizes.map((p) => <tr key={p.id}><td>{p.id}</td><td>{customer(p)}</td><td>{item(p)}</td><td><bdi>{p.size_caption}</bdi></td><td className="pc-done"><bdi>{trimZeroDecimals(p.size_caption ?? "")}</bdi></td></tr>)}</tbody>
       </table></div>}
       <div className="pc-bar">
         <strong>{tx("أوزان للمراجعة:", "Weights to review:")} {count(data.weights.length)}</strong>
