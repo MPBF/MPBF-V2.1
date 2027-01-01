@@ -145,7 +145,7 @@ export default function UsersAdmin({ user, refreshToken = 0 }: { user: Row; refr
     load();
     return () => gate.invalidate();
   }, [load]);
-  const remove = async (row: Row) => { if (!confirm(translate("تأكيد حذف المستخدم؟"))) return; try { await api(`/users/${row.id}`, { method: "DELETE" }); latestLoad.current(); } catch (e) { setError((e as Error).message); } };
+  const remove = async (row: Row) => { if (!confirm(translate("حذف المستخدم نهائيًا؟ يُمسح حضوره وانصرافه وراتبه، وتبقى سجلات الإنتاج باسم النظام. لا يمكن التراجع."))) return; try { await api(`/users/${row.id}`, { method: "DELETE" }); latestLoad.current(); } catch (e) { setError((e as Error).message); } };
   const arabicName = (row: Row) => row.display_name_ar || row.full_name || row.display_name || "—";
   const englishName = (row: Row) => row.display_name || row.full_name || "—";
   return <>
