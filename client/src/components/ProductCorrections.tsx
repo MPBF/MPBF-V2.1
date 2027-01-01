@@ -26,15 +26,17 @@ const problemLabel = (problem: WeightProblem) => ({
 })[problem];
 const escapeHtml = (value: string) => value.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-function downloadFacingBackup(rows: Product[]) {
-  const csv = ["product_id,left_facing,right_facing", ...rows.map((r) => `${r.id},${r.left_facing ?? ""},${r.right_facing ?? ""}`)].join("\r\n");
+function downloadBackup(name: string, header: string, lines: string[]) {
+  const csv = [header, ...lines].join("\r\n");
   const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `facings-before-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.download = `${name}-before-${new Date().toISOString().slice(0, 10)}.csv`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+const downloadFacingBackup = (rows: Product[]) => downloadBackup("facings", "product_id,left_facing,right_facing",
+  rows.map((r) => `${r.id},${r.left_facing ?? ""},${r.right_facing ?? ""}`));
 
 export default function ProductCorrections({ refreshToken }: { refreshToken: number }) {
   const [data, setData] = useState<{ weights: Product[]; facings: Product[] } | null>(null);
@@ -59,14 +61,39 @@ export default function ProductCorrections({ refreshToken }: { refreshToken: num
   const picked = rows.filter((p) => selected.has(p.id));
   const draftOf = (p: Product): Draft => drafts[p.id] ?? { weight: p.unit_weight_kg === null ? "" : number(p.unit_weight_kg), quantity: p.unit_quantity === null ? "" : String(p.unit_quantity) };
 
-  const save = async (p: Product) => {
-    const draft = draftOf(p);
+  const validDraft = (p: Product) => {
+    const draft = draftOf(p), total = packageWeight(draft.weight, draft.quantity);
+    return total !== null && total >= MIN_PACKAGE_KG && total <= MAX_PACKAGE_KG && Number.isInteger(Number(draft.quantity));
+  };
+  const change = (p: Product) => ({
+    unit_weight_kg: draftOf(p).weight, unit_quantity: Number(draftOf(p).quantity),
+    previous: { unit_weight_kg: p.unit_weight_kg, unit_quantity: p.unit_quantity, package_weight_kg: p.package_weight_kg },
+  });
+  // Every edited line (even if filtered out of view) plus the ticked ones.
+  const pending = (data?.weights ?? []).filter((p) => drafts[p.id] || picked.includes(p));
+  const ready = pending.filter(validDraft);
+
+  const saveAll = async () => {
+    const skipped = pending.length - ready.length;
+    if (!ready.length || !window.confirm(`${tx("عدد المنتجات التي ستُحفظ:", "Products to save:")} ${ready.length}${skipped ? `\n${tx("غير مكتملة ولن تُحفظ:", "Incomplete, will not be saved:")} ${skipped}` : ""}`)) return;
     setBusy(true); setError(""); setMessage("");
     try {
-      await api(`/customer-products/corrections/${p.id}`, { method: "PATCH", body: JSON.stringify({
-        unit_weight_kg: draft.weight, unit_quantity: Number(draft.quantity),
-        previous: { unit_weight_kg: p.unit_weight_kg, unit_quantity: p.unit_quantity, package_weight_kg: p.package_weight_kg },
-      }) });
+      downloadBackup("weights", "product_id,unit_weight_kg,unit_quantity,package_weight_kg",
+        ready.map((p) => `${p.id},${p.unit_weight_kg ?? ""},${p.unit_quantity ?? ""},${p.package_weight_kg ?? ""}`));
+      const result = await api("/customer-products/corrections/bulk", { method: "POST", body: JSON.stringify({ items: ready.map((p) => ({ id: p.id, ...change(p) })) }) });
+      setMessage(`${tx("تم تحديث المنتجات:", "Products updated:")} ${result.updated}`);
+      const saved = new Set(ready.map((p) => p.id));
+      setDrafts((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !saved.has(Number(id)))));
+      setSelected(new Set());
+      await load();
+    } catch (reason) { setError(translateError((reason as Error).message)); }
+    finally { setBusy(false); }
+  };
+
+  const save = async (p: Product) => {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      await api(`/customer-products/corrections/${p.id}`, { method: "PATCH", body: JSON.stringify(change(p)) });
       setMessage(`${tx("تم حفظ المنتج", "Saved product")} ${p.id}`);
       setDrafts(({ [p.id]: _saved, ...rest }) => rest);
       await load();
@@ -132,6 +159,7 @@ export default function ProductCorrections({ refreshToken }: { refreshToken: num
           <option value="">{tx("كل المشاكل", "All problems")}</option>
           {(["high", "low", "empty", "mismatch"] as const).map((key) => <option key={key} value={key}>{problemLabel(key)}</option>)}
         </select>
+        <button type="button" className="btn btn-primary" disabled={busy || !ready.length} onClick={() => void saveAll()}><Save size={15} aria-hidden /> {tx("حفظ الكل", "Save all")} ({count(ready.length)})</button>
         <button type="button" className="btn btn-muted" disabled={!rows.length} onClick={() => void print()}><Printer size={15} aria-hidden /> {tx("طباعة", "Print")} ({count(picked.length || rows.length)})</button>
       </div>
       <datalist id="pc-weights">{PRODUCT_SELECT_VALUES.unitWeightKg.map((v) => <option key={v} value={v} />)}</datalist>

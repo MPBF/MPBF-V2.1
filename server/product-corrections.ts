@@ -53,6 +53,27 @@ export async function correctWeight(executor: Executor, id: number, body: unknow
   if (!result.rows.length) throw fail("تغيّر السجل منذ عرضه؛ حدّث القائمة ثم أعد المحاولة", 409);
 }
 
+const bulkInput = z.object({
+  items: z.array(z.object({ id: z.number().int().positive() }).passthrough()).min(1).max(2000),
+}).strict();
+
+// Call inside a transaction: one rejected row cancels the whole save.
+export async function correctWeights(executor: Executor, body: unknown) {
+  const parsed = bulkInput.safeParse(body);
+  if (!parsed.success) throw fail("لم يتم اختيار سجلات", 400);
+  // A fixed order, so two bulk saves cannot lock each other's rows in reverse.
+  const items = [...parsed.data.items].sort((a, b) => a.id - b.id);
+  for (const { id, ...input } of items) {
+    try { await correctWeight(executor, id, input); }
+    catch (error) {
+      const known = error as Error & { status?: number };
+      if (known.status) throw fail(`المنتج ${id}: ${known.message}`, known.status);
+      throw error;
+    }
+  }
+  return items.length;
+}
+
 const facingInput = z.object({ ids: z.array(z.number().int().positive()).min(1).max(10000) }).strict();
 
 // Fills empty facings only; entered values and derived fields are left as they are.
@@ -79,6 +100,9 @@ productCorrectionsRouter.patch("/customer-products/corrections/:id", adminOnly, 
     await correctWeight(db, id, req.body);
     res.json({ ok: true });
   } catch (error) { next(error); }
+});
+productCorrectionsRouter.post("/customer-products/corrections/bulk", adminOnly, async (req, res, next) => {
+  try { res.json({ updated: await db.transaction((tx) => correctWeights(tx, req.body)) }); } catch (error) { next(error); }
 });
 productCorrectionsRouter.post("/customer-products/corrections/zero-facings", adminOnly, async (req, res, next) => {
   try { res.json({ updated: await zeroFacings(db, req.body) }); } catch (error) { next(error); }
