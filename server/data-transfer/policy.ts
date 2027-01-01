@@ -27,6 +27,8 @@ export const policies: Record<string, {
   factory_receipt_items: { ar: "بنود سندات التام", en: "Finished receipt lines", group: "warehouse", write: [] },
   factory_inventory: { ar: "رصيد التام", en: "Finished balances", group: "warehouse", write: [] },
   factory_movements: { ar: "حركات التام", en: "Finished movements", group: "warehouse", write: [] },
+  factory_opening_balances: { ar: "أرصدة التام الافتتاحية", en: "Opening finished balances", group: "warehouse", write: [] },
+  factory_order_closures: { ar: "إقفالات المستودع لأوامر الإنتاج", en: "Warehouse order closures", group: "warehouse", write: [] },
   factory_deliveries: { ar: "سندات تسليم التام", en: "Finished deliveries", group: "warehouse", write: [] },
   factory_delivery_items: { ar: "بنود تسليم التام", en: "Delivery lines", group: "warehouse", write: [] },
   factory_delivery_movements: { ar: "حركات تسليم التام", en: "Delivery movements", group: "warehouse", write: [] },

@@ -38,7 +38,7 @@ export const workflowSummarySql = `
    'product_name',CASE WHEN p.product IS NOT NULL THEN p.product->>'name' ELSE i.name END,
    'product_name_ar',CASE WHEN p.product IS NOT NULL THEN p.product->>'name_ar' ELSE i.name_ar END,
    'requested_kg',p.quantity_kg::text,'planned_kg',p.final_quantity_kg::text,
-   'produced_kg',COALESCE(t.produced,0)::text,'waste_kg',COALESCE(t.waste,0)::text,
+   'produced_kg',COALESCE(t.produced,0)::text,'waste_kg',(COALESCE(t.waste,0)+COALESCE((SELECT oc.waste_kg FROM factory_order_closures oc WHERE oc.production_order_id=p.id),0))::text,
    'roll_count',COALESCE(t.roll_count,0),'completed_rolls',COALESCE(t.completed_rolls,0),
    'contributions',COALESCE((SELECT jsonb_agg(jsonb_build_object(
      'stage',g.stage,'actor',${person},'quantity_kg',COALESCE(g.quantity,0)::text,

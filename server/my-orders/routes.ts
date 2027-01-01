@@ -142,7 +142,7 @@ export function createMyOrdersRouter(db: Database = pool as unknown as Database)
           COALESCE(rolls.film_kg, 0)::numeric AS film_kg,
           COALESCE(rolls.printed_kg, 0)::numeric AS printed_kg,
           COALESCE(rolls.cut_net_kg, 0)::numeric AS cut_net_kg,
-          COALESCE(rolls.waste_kg, 0)::numeric AS waste_kg,
+          (COALESCE(rolls.waste_kg, 0) + COALESCE((SELECT oc.waste_kg FROM factory_order_closures oc WHERE oc.production_order_id = po.id), 0))::numeric AS waste_kg,
           COALESCE(rec.received_kg, 0)::numeric AS received_kg,
           COALESCE(del.delivered_kg, 0)::numeric AS delivered_kg,
           q.queue_summary

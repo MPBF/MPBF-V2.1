@@ -1,0 +1,25 @@
+.stock-intake { display: grid; gap: 10px; min-width: 0; margin-bottom: 14px; }
+.stock-intake-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.stock-intake input:not([type="checkbox"]), .stock-intake select { min-height: 44px; min-width: 0; border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; background: var(--panel); color: var(--ink); }
+.stock-intake-bar input { flex: 1 1 220px; }
+.stock-intake-search { display: flex; align-items: center; gap: 8px; }
+.stock-intake-search input { flex: 1; }
+.stock-intake-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 300px; overflow-y: auto; }
+.stock-intake-results button { width: 100%; min-height: 44px; display: grid; gap: 2px; text-align: start; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--ink); padding: 7px 10px; cursor: pointer; }
+.stock-intake-results button:disabled { opacity: 0.5; cursor: default; }
+.stock-intake small { display: block; color: var(--muted); font-size: 11px; }
+.stock-intake-empty { color: var(--muted); font-size: 12px; padding: 8px; }
+.stock-intake-form { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--panel); }
+.stock-intake-form header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.stock-intake-form dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 0; }
+.stock-intake-form dt { color: var(--muted); font-size: 11px; }
+.stock-intake-form dd { margin: 0; font-weight: 800; }
+.stock-intake-close { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.stock-intake-waste { margin: 0; color: var(--danger); font-weight: 700; }
+.stock-intake-done { margin: 0; color: var(--teal); font-weight: 700; }
+.stock-intake-line { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto; gap: 8px; align-items: center; }
+.stock-intake-scroll { overflow-x: auto; }
+.stock-intake table { width: 100%; min-width: 560px; font-size: 12px; }
+.stock-intake th, .stock-intake td { padding: 5px; text-align: center; }
+.stock-intake tr.voided { opacity: 0.5; }
+@media (max-width: 560px) { .stock-intake-line { grid-template-columns: minmax(0, 1fr) auto; } .stock-intake-line span { grid-column: 1 / -1; } }

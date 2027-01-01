@@ -33,6 +33,8 @@ const productionEnglish: Record<string, string> = {
   "عرض صالة الإنتاج": "View production hall",
   "إدارة مواقع الإنتاج التام": "Manage finished production storage locations",
   "استلام الإنتاج التام": "Receive finished production",
+  "استلام مباشر وإقفال أمر الإنتاج": "Direct receipt and production order closure",
+  "استلام كمية لم تُسجَّل مراحل إنتاجها، وإقفال أمر الإنتاج مع احتساب الفرق هدرًا.": "Receive quantity whose production stages were not recorded, and close the production order, recording the shortfall as waste.",
   "عرض مخزون الإنتاج التام": "View finished production inventory",
   "انقطع الاتصال. أعد محاولة العملية نفسها؛ لا تسجلها من جديد.": "Connection interrupted. Retry the same operation; do not enter it again.",
   "تعذر إكمال العملية.": "The operation could not be completed.",

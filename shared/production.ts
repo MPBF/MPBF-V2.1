@@ -6,6 +6,7 @@ export const productionPermissions = [
   "view_production", "manage_production", "operate_film", "operate_printing", "operate_cutting",
   "view_film_dashboard", "view_printing_dashboard", "view_cutting_dashboard",
   "view_production_hall", "receive_production", "view_finished_inventory", "manage_finished_warehouse",
+  "receive_unrecorded_production",
 ] as const;
 export const productionStageReadPermissions = {
   film: ["operate_film", "view_film_dashboard"],
@@ -113,6 +114,8 @@ export type InventoryRecord = {
 export type DeliveryStock = InventoryRecord & {
   customer_id: string; order_number: string; received_kg: string; delivered_kg: string;
   production_complete: boolean;
+  /** Opening balance: no production order; the voucher number stands in for it. */
+  is_opening?: boolean;
 };
 export type DeliveryInput = {
   request_id: string; notes?: string;

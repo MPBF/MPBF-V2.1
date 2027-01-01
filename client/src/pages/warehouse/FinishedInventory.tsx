@@ -12,6 +12,7 @@ import { analyticsFailure, trackEvent } from "../../lib/analytics";
 import { confirmedProductionRejection, ProductionRequestError, productionRequest } from "../../lib/production-api";
 import "./warehouse-cards.css";
 import "./finished-inventory.css";
+import StockIntake from "./StockIntake";
 
 type Props = { user: ProductionUser; language: string; refresh: ProductionState; reload: () => Promise<void> };
 type DraftLine = { inventoryId: string; quantity: string };
@@ -434,6 +435,10 @@ export default function FinishedInventory({ user, language, refresh, reload }: P
 
   if (!canRead) return <section className="warehouse-finished-view"><div className="prod-empty"><strong>{language === "en" ? "You do not have permission to view finished inventory." : "لا تملك صلاحية عرض المخزون التام."}</strong></div></section>;
   return <div className="finished-inventory-page">
+    <StockIntake user={user} language={language} onSaved={() => {
+      window.dispatchEvent(new Event("production-data-changed"));
+      void reload(); void loadStock(stockQuery); void loadHistory(historyQuery);
+    }} />
     <section className="warehouse-finished-view">
       <div className="warehouse-section-heading">
         <div><span className="warehouse-section-kicker" lang="en">FINISHED STOCK / CUSTOMER DELIVERY</span><h3>{t.balances}</h3></div>
@@ -456,7 +461,7 @@ export default function FinishedInventory({ user, language, refresh, reload }: P
               const allowed = selectable(item) && (checked || selected.length < 100);
               return <article className="warehouse-order-card" key={item.id}>
                 <header><div><span className="warehouse-order-number">{item.production_order_number}</span><small>{t.order}: {item.order_number}</small></div>
-                  <span className={`warehouse-order-state${complete ? " complete" : ""}`} aria-label={`${complete ? t.complete : t.incomplete}`}>{complete ? t.complete : t.incomplete}</span></header>
+                  <span className={`warehouse-order-state${complete ? " complete" : ""}`}>{item.is_opening ? (language === "en" ? "Opening" : "رصيد افتتاحي") : complete ? t.complete : t.incomplete}</span></header>
                 <div className="warehouse-order-product"><strong>{nameOf(item, language)}</strong><span>{customerOfStock(item, language)}</span></div>
                 {canWrite && <label className="warehouse-order-select"><input type="checkbox" checked={checked} disabled={!allowed} onChange={event => toggle(item, event.target.checked)} /><span>{t.select}</span></label>}
                 <div className="warehouse-order-metrics">
