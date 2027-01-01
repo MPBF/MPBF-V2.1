@@ -953,7 +953,7 @@ const english: Record<string, string> = {
   "حسابات النظام": "System accounts",
   "مستخدم": "User",
   "تعذر تحميل قوائم العلاقات. أعد المحاولة قبل الحفظ لتجنب تغيير العلاقات دون قصد.": "Could not load relation lists. Retry before saving to avoid changing relations unintentionally.",
-  "تأكيد حذف المستخدم؟": "Delete this user?",
+  "حذف المستخدم نهائيًا؟ يُمسح حضوره وانصرافه وراتبه، وتبقى سجلات الإنتاج باسم النظام. لا يمكن التراجع.": "Delete this user permanently? Attendance and salary data are erased; production records stay under System. This cannot be undone.",
   "تغيير صلاحية مدير النظام قد يمنح وصولاً كاملاً للنظام أو يزيله. هل تريد المتابعة؟": "Changing the system administrator permission can grant or remove full system access. Continue?",
   "اسم الدور مطلوب": "Role name is required",
   "لا يمكنك منح صلاحيات لا تملكها": "You cannot grant permissions you do not have",

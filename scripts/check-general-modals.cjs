@@ -250,7 +250,7 @@ const WebSocket = require("ws");
       await assertFocus("#admin-panel-roles .page-heading .btn-primary");
       await navigationAfterClose(width);
       for (const [tab, label, message] of [
-        ["users", "حذف المستخدم", "تأكيد حذف المستخدم"],
+        ["users", "حذف المستخدم", "حذف المستخدم نهائيًا"],
         ["roles", "حذف دور", "تأكيد حذف الدور"],
         ["sections", "حذف قسم", "تأكيد حذف السجل"],
       ]) {

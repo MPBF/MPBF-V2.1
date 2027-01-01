@@ -44,6 +44,7 @@ import {
   users,
 } from "@shared/schema";
 import { db, pool, withDbRetry } from "./db";
+import { deleteUserAccount, SYSTEM_ACCOUNT } from "./user-deletion";
 import { nextCategoryId } from "./category-id";
 import { nextItemId } from "./item-id";
 import { nextSectionId } from "./section-id";
@@ -903,7 +904,7 @@ router.get("/users", usersRead, async (req, res, next) => {
       .from(users)
       .leftJoin(roles, eq(users.role_id, roles.id))
       .leftJoin(sections, eq(users.section_id, sections.id))
-      .where(where)
+      .where(and(where, sql`${users.username} IS DISTINCT FROM ${SYSTEM_ACCOUNT}`))
       .orderBy(desc(users.id))
       .limit(limit)
       .offset(offset);
@@ -952,9 +953,11 @@ router.put("/users/:id", usersRead, async (req, res, next) => {
     const row: any[] = await db.transaction(async (tx) => {
       const [target] = await tx.select({
         id: users.id, role_id: users.role_id, section_id: users.section_id, is_system_user: users.is_system_user,
+        username: users.username,
       }).from(users)
         .where(eq(users.id, id)).for("update").limit(1);
       if (!target) return [];
+      if (target.username === SYSTEM_ACCOUNT) throw adminValidationError("حساب «النظام» محجوز ولا يمكن تعديله", 409);
       if (Object.prototype.hasOwnProperty.call(body, "is_system_user") &&
         body.is_system_user !== target.is_system_user &&
         !actorHasAdminPermission(req.user?.permissions)) {
@@ -988,24 +991,17 @@ router.delete("/users/:id", admin, async (req, res, next) => {
     if (!target) return res.status(404).json({ message: "المستخدم غير موجود" });
     if (target.is_system_user) return res.status(409).json({ message: "لا يمكن حذف مستخدم النظام" });
 
-    const row = await db.transaction(async (tx) => {
-      // These are historical/assignment references and should survive deleting
-      // the login account. Clear them explicitly because the live database uses
-      // NO ACTION/RESTRICT for these nullable foreign keys.
-      await tx.update(customers).set({ sales_rep_id: null }).where(eq(customers.sales_rep_id, id));
-      // Compatibility for databases not yet migrated: old rolls.created_by
-      // restricts user deletion. The development database no longer has rolls.
-      const legacyRolls = await tx.execute<{ table_name: string | null }>(
-        sql`SELECT to_regclass('public.rolls')::text AS table_name`,
-      );
-      if (legacyRolls.rows[0]?.table_name) {
-        await tx.execute(sql`UPDATE public.rolls SET created_by = NULL WHERE created_by = ${id}`);
-      }
-      await tx.update(system_settings).set({ updated_by: null }).where(eq(system_settings.updated_by, id));
-      return (await tx.delete(users).where(eq(users.id, id)).returning({ id: users.id }))[0];
-    });
-    if (!row) return res.status(404).json({ message: "المستخدم غير موجود" });
-    res.json({ success: true, id: row.id });
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const deleted = await deleteUserAccount(client, id);
+      await client.query("COMMIT");
+      if (!deleted) return res.status(404).json({ message: "المستخدم غير موجود" });
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally { client.release(); }
+    res.json({ success: true, id });
   } catch (error) { next(error); }
 });
 
