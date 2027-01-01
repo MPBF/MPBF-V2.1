@@ -1,6 +1,7 @@
 import i18n, { intlLocale, localizedName, translate } from "../i18n";
 import QRCode from "react-qr-code";
 import MasterBatchSwatch from "./MasterBatchSwatch";
+import { TSHIRT_BAG_PATH } from "./PunchingIcon";
 
 import type { BrandingSnapshot } from "../lib/branding";
 import { displayValue, formatOrderDate, orderStatusLabel, personName, publicOrderPrintUrl } from "../lib/order-details";
@@ -40,13 +41,16 @@ function PunchingIcon({ type }: { type: string }) {
   const hook = normalized.includes("hook") || normalized.includes("t-shirt") || normalized.includes("علاقي") || normalized.includes("علاقة");
   const banana = normalized.includes("banana") || normalized.includes("بنانة") || normalized.includes("بنان");
   if (!hook && !banana) return <span className="opp-no-punch">{safeText(type)}</span>;
-  return <svg className="opp-punch-icon" viewBox="0 0 52 60" role="img" aria-label={hook ? translate("تخريم علاقي") : translate("تخريم بنانة")}>
+  if (hook) return <svg className="opp-punch-icon" viewBox="0 0 52 60" role="img" aria-label={translate("تخريم علاقي")}>
+    <path d={TSHIRT_BAG_PATH} fill="#e2eae6" stroke="#405b53" strokeWidth="2.5" strokeLinejoin="round" />
+    <path d="M11 18v36M41 18v36" stroke="#a7b7ae" strokeWidth="1.5" />
+    <text x="26" y="45" textAnchor="middle" fontSize="10" fontWeight="700" fill="#315d52">{translate("علاقي")}</text>
+  </svg>;
+  return <svg className="opp-punch-icon" viewBox="0 0 52 60" role="img" aria-label={translate("تخريم بنانة")}>
     <rect x="4" y="5" width="44" height="50" rx="3" fill="#e2eae6" stroke="#405b53" strokeWidth="2" />
-    {hook
-      ? <path d="M16 16h20v11c0 6-4 10-10 10s-10-4-10-10z" fill="#fff" stroke="#435d55" strokeWidth="2" />
-      : <rect x="12" y="15" width="28" height="12" rx="6" fill="#fff" stroke="#435d55" strokeWidth="2" />}
+    <rect x="12" y="15" width="28" height="12" rx="6" fill="#fff" stroke="#435d55" strokeWidth="2" />
     <path d="M8 49h36" stroke="#a7b7ae" strokeWidth="1" strokeDasharray="2 2" />
-    <text x="26" y="44" textAnchor="middle" fontSize="7" fontWeight="700" fill="#315d52">{hook ? translate("علاقي") : translate("بنانة")}</text>
+    <text x="26" y="44" textAnchor="middle" fontSize="7" fontWeight="700" fill="#315d52">{translate("بنانة")}</text>
   </svg>;
 }
 

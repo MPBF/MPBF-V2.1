@@ -450,6 +450,8 @@ export const customer_products = pgTable(
     notes: text("notes"),
     status: varchar("status", { length: 20 }).default("active"),
     created_at: timestamp("created_at").defaultNow(),
+    // Set by the server only; NULL for products added before it was recorded.
+    created_by: integer("created_by").references(() => users.id, { onDelete: "set null" }),
   },
   (table) => [
     index("idx_customer_products_customer_id").on(table.customer_id),
@@ -707,6 +709,7 @@ export const insertCustomerProductSchema = createInsertSchema(customer_products,
   bags_per_kilo: true,
   package_weight_kg: true,
   is_printed: true,
+  created_by: true,
 });
 export const insertMachineSchema = createInsertSchema(machines).omit({ id: true });
 export const insertNewOrderSchema = createInsertSchema(orders).omit({ id: true, created_at: true });
