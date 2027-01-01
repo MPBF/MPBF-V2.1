@@ -36,6 +36,7 @@ function PageHero(props: ComponentProps<typeof LazyPageHero>) {
   return <DeferredContent><LazyPageHero {...props} /></DeferredContent>;
 }
 const HumanResources = lazy(() => import("./pages/HumanResources"));
+const ProductCorrections = lazy(() => import("./components/ProductCorrections"));
 const ProductionPage = lazy(() => import("./pages/production/ProductionPage"));
 const RawMixingPage = lazy(() => import("./pages/production/RawMixingPage"));
 const ProductionMonitoringPage = lazy(() => import("./pages/production/ProductionMonitoringPage"));
@@ -991,6 +992,16 @@ function OrdersPage({ user }: { user: Row }) {
   </>;
 }
 
+function ProductsTab({ user, refreshToken }: { user: Row; refreshToken: number }) {
+  const [correcting, setCorrecting] = useState(false);
+  const admin = Boolean(user.permissions?.includes("admin"));
+  return <>
+    {admin && <div className="page-heading"><button type="button" className="btn btn-muted" aria-pressed={correcting} onClick={() => setCorrecting(!correcting)}>{correcting ? translate("رجوع إلى الجدول") : translate("تصحيح البيانات")}</button></div>}
+    {admin && correcting ? <DeferredContent><ProductCorrections refreshToken={refreshToken} /></DeferredContent>
+      : <EntityPage kind="products" user={user} refreshToken={refreshToken} showHero={false} />}
+  </>;
+}
+
 function CustomersPage({ user }: { user: Row }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [refreshToken, setRefreshToken] = useState(0);
@@ -1057,6 +1068,8 @@ function CustomersPage({ user }: { user: Row }) {
             } : undefined}
           />
         </DeferredContent>
+      ) : tab === "products" ? (
+        <ProductsTab user={user} refreshToken={refreshToken} />
       ) : (
         <EntityPage key={tab} kind={tab} user={user} refreshToken={refreshToken} showHero={false} />
       )}

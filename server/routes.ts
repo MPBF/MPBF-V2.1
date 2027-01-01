@@ -1,6 +1,7 @@
 import { productionRoleBindingSchema } from "../shared/production-role";
 import { ensureProductionRoleBinding, resolveProductionRoleBinding, saveProductionRoleBinding, productionRoleSettingPrefix } from "./production-role";
 import { Router, type Request, type Response } from "express";
+import { productCorrectionsRouter } from "./product-corrections";
 import { releaseOrderToProduction } from "./order-production-release";
 import { emitWebhookEvent } from "./integrations/events";
 import { deleteOrderProduction, lockOrderProductionDeletion } from "./order-production-delete";
@@ -335,6 +336,10 @@ function normalizeCustomerProductInput(input: Record<string, any>) {
   for (const field of ["cutting_length_cm", "unit_quantity"] as const) {
     if (typeof normalized[field] === "string") normalized[field] = Number(normalized[field]);
   }
+  // An empty facing means no facing; a partial edit that omits it stays untouched.
+  for (const field of ["left_facing", "right_facing"] as const) {
+    if (field in normalized && (normalized[field] === null || normalized[field] === undefined || normalized[field] === "")) normalized[field] = "0";
+  }
   return normalized;
 }
 
@@ -388,7 +393,7 @@ async function createCustomerProductInTransaction(
   } = {},
 ) {
   const product = normalizeCustomerProductInput(
-    customerProductInputSchema.omit({ customer_id: true }).parse(rawProduct),
+    { left_facing: null, right_facing: null, ...customerProductInputSchema.omit({ customer_id: true }).parse(rawProduct) },
   );
   product.customer_id = customerId;
 
@@ -1465,6 +1470,8 @@ router.post("/customers/translate-name", businessWrite, async (req, res, next) =
   } catch (error) { next(error); }
 });
 
+router.use(productCorrectionsRouter);
+
 router.get("/customer-products/form-options", customerProductsRead, async (_req, res, next) => {
   try {
     const rows = await db.selectDistinct({ printing_cylinder: customer_products.printing_cylinder })
@@ -1919,10 +1926,13 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
           validateProductImage(merged.cliche_front_design, current.cliche_front_design);
           validateProductImage(merged.cliche_back_design, current.cliche_back_design);
 
+          const sourceChanged = (field: string) => field === "left_facing" || field === "right_facing"
+            ? Number((input as any)[field] ?? 0) !== Number((current as any)[field] ?? 0)
+            : (input as any)[field] !== (current as any)[field];
           const sizeSourcesChanged = ["width", "left_facing", "right_facing", "printing_cylinder", "cutting_length_cm", "category_id"]
-            .some((field) => Object.prototype.hasOwnProperty.call(input, field) && input[field] !== (current as any)[field]);
+            .some((field) => Object.prototype.hasOwnProperty.call(input, field) && sourceChanged(field));
           const bagSourcesChanged = ["width", "left_facing", "right_facing", "thickness", "density", "printing_cylinder", "cutting_length_cm", "category_id"]
-            .some((field) => Object.prototype.hasOwnProperty.call(input, field) && input[field] !== (current as any)[field]);
+            .some((field) => Object.prototype.hasOwnProperty.call(input, field) && sourceChanged(field));
           const packageSourcesChanged = ["unit_weight_kg", "unit_quantity"]
             .some((field) => Object.prototype.hasOwnProperty.call(input, field) && input[field] !== (current as any)[field]);
           const cylinderUnchanged = merged.printing_cylinder === current.printing_cylinder;

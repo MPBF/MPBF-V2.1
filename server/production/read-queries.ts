@@ -39,15 +39,15 @@ export const liveProduct = `jsonb_build_object('id',cp.id,'item_id',cp.item_id,'
 export const snapshotWithDisplayThickness = `CASE WHEN cp.id IS NULL OR e.product ? 'thickness' THEN e.product
   ELSE e.product || jsonb_build_object('thickness',
     CASE WHEN (e.product->>'width') IS NOT DISTINCT FROM cp.width::text
-      AND (e.product->>'left_facing') IS NOT DISTINCT FROM cp.left_facing::text
-      AND (e.product->>'right_facing') IS NOT DISTINCT FROM cp.right_facing::text
+      AND COALESCE(e.product->>'left_facing','0') IS NOT DISTINCT FROM COALESCE(cp.left_facing::text,'0')
+      AND COALESCE(e.product->>'right_facing','0') IS NOT DISTINCT FROM COALESCE(cp.right_facing::text,'0')
       AND (e.product->>'universal_thickness') IS NOT DISTINCT FROM cp.universal_thickness::text
     THEN cp.thickness::text ELSE NULL END) END`;
 const displayedProduct = `${snapshotWithDisplayThickness} ||
   CASE WHEN e.product ? 'size_caption' THEN '{}'::jsonb ELSE jsonb_build_object('size_caption',
     CASE WHEN (e.product->>'width') IS NOT DISTINCT FROM cp.width::text
-      AND (e.product->>'left_facing') IS NOT DISTINCT FROM cp.left_facing::text
-      AND (e.product->>'right_facing') IS NOT DISTINCT FROM cp.right_facing::text
+      AND COALESCE(e.product->>'left_facing','0') IS NOT DISTINCT FROM COALESCE(cp.left_facing::text,'0')
+      AND COALESCE(e.product->>'right_facing','0') IS NOT DISTINCT FROM COALESCE(cp.right_facing::text,'0')
     THEN cp.size_caption ELSE NULL END) END ||
   CASE WHEN e.product ? 'master_batch' THEN '{}'::jsonb ELSE jsonb_build_object('master_batch',${masterBatchJSON}) END ||
   CASE WHEN e.product ? 'plate_drawer_code' THEN '{}'::jsonb ELSE jsonb_build_object('plate_drawer_code',c.plate_drawer_code) END`;
