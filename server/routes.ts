@@ -1493,10 +1493,15 @@ router.get("/customer-products/form-options", customerProductsRead, async (_req,
 
 router.get("/customer-products/filter-options", customerProductsRead, async (_req, res, next) => {
   try {
-    const [itemRows, weightRows, creators] = await Promise.all([
-      db.selectDistinct({ id: items.id, name: items.name, name_ar: items.name_ar })
+    const [categoryRows, itemRows, weightRows, creators] = await Promise.all([
+      db.selectDistinct({ id: categories.id, name: categories.name, name_ar: categories.name_ar })
+        .from(customer_products).innerJoin(categories, eq(customer_products.category_id, categories.id))
+        .orderBy(asc(categories.name_ar), asc(categories.id)),
+      // Grouped by the categories the products actually use, so the item list can follow the category.
+      db.select({ id: items.id, name: items.name, name_ar: items.name_ar,
+        category_ids: sql<string[]>`array_remove(array_agg(DISTINCT ${customer_products.category_id}), NULL)` })
         .from(customer_products).innerJoin(items, eq(customer_products.item_id, items.id))
-        .orderBy(asc(items.name_ar), asc(items.id)),
+        .groupBy(items.id).orderBy(asc(items.name_ar), asc(items.id)),
       db.selectDistinct({ weight: customer_products.package_weight_kg }).from(customer_products)
         .where(isNotNull(customer_products.package_weight_kg))
         .orderBy(asc(customer_products.package_weight_kg)),
@@ -1504,7 +1509,7 @@ router.get("/customer-products/filter-options", customerProductsRead, async (_re
         .from(customer_products).innerJoin(users, eq(customer_products.created_by, users.id))
         .orderBy(asc(users.display_name_ar), asc(users.id)),
     ]);
-    res.json({ items: itemRows, package_weights: weightRows.map((row) => row.weight), creators });
+    res.json({ categories: categoryRows, items: itemRows, package_weights: weightRows.map((row) => row.weight), creators });
   } catch (error) { next(error); }
 });
 
@@ -1552,7 +1557,8 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
         ].map((column) => ilike(column, term));
         const itemId = parsed(z.string().trim().max(20).optional(), req.query.item_id);
         const packageWeight = parsed(z.string().regex(/^\d{1,6}(\.\d{1,2})?$/).optional(), req.query.package_weight);
-        const createdBy = parsed(z.string().regex(/^(unknown|[1-9]\d{0,8})$/).optional(), req.query.created_by);
+        const createdBy = parsed(z.string().regex(/^(system|[1-9]\d{0,8})$/).optional(), req.query.created_by);
+        const categoryId = parsed(z.string().trim().max(20).optional(), req.query.category_id);
         rows = await db.select({
           ...getTableColumns(customer_products),
           customer_name: customers.name,
@@ -1570,9 +1576,10 @@ for (const [path, table] of Object.entries(entities) as [Entity, any][]) {
           .leftJoin(items, eq(customer_products.item_id, items.id))
           .leftJoin(master_batch_colors, eq(customer_products.master_batch_id, master_batch_colors.id))
           .where(and(
+            categoryId ? eq(customer_products.category_id, categoryId) : undefined,
             itemId ? eq(customer_products.item_id, itemId) : undefined,
             packageWeight ? eq(customer_products.package_weight_kg, packageWeight) : undefined,
-            createdBy === "unknown" ? isNull(customer_products.created_by)
+            createdBy === "system" ? isNull(customer_products.created_by)
               : createdBy ? eq(customer_products.created_by, Number(createdBy)) : undefined,
             search ? or(...conditions) : undefined,
           ))
